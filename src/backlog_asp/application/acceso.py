@@ -21,6 +21,7 @@ CARGAS = {                                              # quién carga cada arch
     "inventario": ("admin", "supervisor"),
     "precios": ("admin", "comprador"),
     "partes": ("admin", "comprador"),
+    "sustitutos": ("admin", "comprador"),
     "shipto": ("admin", "supervisor", "atencion"),
 }
 INTERNOS = ROLES_INTERNOS

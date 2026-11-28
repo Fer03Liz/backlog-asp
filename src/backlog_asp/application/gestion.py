@@ -12,6 +12,7 @@ from datetime import timedelta
 from ..domain.calendario import today
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
+from . import bloqueos
 from .acceso import APROBADORES
 from .auditoria import audit, now_iso
 
@@ -29,6 +30,7 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
     row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
     if not row:
         raise GestionError("Caso no encontrado.", 404)
+    bloqueos.exigir(conn, user, key)
     old = dict(row)
     changes = normalizar(body)
     bloq = protegidas_bloqueadas(user, old, changes)
@@ -37,6 +39,9 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
         raise GestionError(f"La {nombres} ya está registrada. Para cambiarla, use «Solicitar cambio» y justifique; "
                            "un supervisor o administrador la aprueba.", 403)
     diff = calcular(old, changes)
+    if diff and "responsable" not in changes and old["source_status"] == "abierto" and not old["fecha_despacho"]:
+        changes["responsable"] = bloqueos.nombre_de(user)      # quien edita un caso pendiente queda como responsable
+        diff = calcular(old, changes)
     guardar(conn, user, key, diff)
     return len(diff)
 
@@ -60,6 +65,7 @@ def solicitar(conn, user, key: str, campo: str, valor_nuevo, motivo: str) -> int
         raise GestionError("La fecha nueva es igual a la actual.", 422)
     if len(motivo) < 10:
         raise GestionError("Explique el motivo del cambio (al menos 10 caracteres).", 422)
+    bloqueos.exigir(conn, user, key)
     if pendiente:
         raise GestionError("Ya hay una solicitud pendiente para esta fecha.", 409)
     cur = conn.execute(
@@ -129,10 +135,14 @@ def _plan(conn, user, keys: list, cambios: dict):
         for r in conn.execute(f"SELECT * FROM cases WHERE key_notif IN ({','.join('?' * len(parte))})", parte):
             existentes[r["key_notif"]] = dict(r)
     plan, omitidos = [], []
+    en_uso = bloqueos.de_otros(conn, user, unicas)
     for key in unicas:
         old = existentes.get(key)
         if old is None:
             omitidos.append({"key": key, "motivo": "no existe"})
+            continue
+        if key in en_uso:
+            omitidos.append({"key": key, "motivo": f"lo tiene abierto {en_uso[key]}"})
             continue
         propios = dict(cambios)
         bloq = protegidas_bloqueadas(user, old, propios)

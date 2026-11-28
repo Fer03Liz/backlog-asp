@@ -11,6 +11,7 @@ from ..domain.casos import enrich
 from ..domain.errores import MiamiError
 from ..domain.gestion import recepcion
 from ..domain.partes import norm_part
+from . import bloqueos
 from .auditoria import audit, get_settings, now_iso
 
 
@@ -37,6 +38,7 @@ def registrar(conn, key, body: dict, user) -> dict:
     if not case:
         raise MiamiError("Caso no encontrado.", 404)
     case = case[0]
+    bloqueos.exigir(conn, user, key)
     if activa:
         raise MiamiError("Este caso ya tiene una compra en Miami activa. Márquela recibida o cancélela primero.", 409)
     fecha = _fecha(body.get("fecha_compra"), "la fecha de compra", obligatoria=True)
@@ -70,6 +72,7 @@ def actualizar(conn, pid: int, body: dict, user) -> dict:
     if not row:
         raise MiamiError("Compra no encontrada.", 404)
     old = dict(row)
+    bloqueos.exigir(conn, user, old["key_notif"])
     accion = body.get("accion")
     hoy = today().isoformat()
     now = now_iso()

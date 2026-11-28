@@ -1,0 +1,100 @@
+"""Casos, comentarios, guías y exportación."""
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from ....application import acceso, bloqueos, casos, contexto, gestion
+from ..dependencias import EDITORS, INTERNOS, current_user, date_or_none, get_db
+
+router = APIRouter()
+
+
+@router.get("/api/cases")
+def list_cases(incluir_cerrados: int = 0, user=Depends(current_user), conn=Depends(get_db)):
+    ctx = contexto.Context(conn)
+    return {"hoy": ctx.today.isoformat(), "kgb_fecha": ctx.kgb_date,
+            "casos": contexto.load_cases(conn, ctx, include_closed=bool(incluir_cerrados))}
+
+
+@router.get("/api/export/cases.csv")
+def export_cases(user=Depends(current_user), conn=Depends(get_db)):
+    ctx = contexto.Context(conn)
+    body = casos.exportar_csv(conn, user, ctx)
+    conn.commit()
+    return Response(body, media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="backlog_{ctx.today.isoformat()}.csv"'})
+
+
+@router.get("/api/cases/{key}")
+def case_detail(key: str, user=Depends(current_user), conn=Depends(get_db)):
+    return casos.detalle(conn, user, key)
+
+
+class CaseUpdate(BaseModel):
+    estado: str | None = None
+    responsable: str | None = Field(None, max_length=80)
+    fecha_recepcion: str | None = None
+    fecha_despacho: str | None = None
+    novedad_despacho: str | None = Field(None, max_length=500)
+    propuesta: str | None = None
+    aprobacion_kam: str | None = None
+    sku_reemplazo: str | None = Field(None, max_length=60)
+
+
+@router.patch("/api/cases/{key}")
+def update_case(key: str, body: CaseUpdate, user=Depends(EDITORS), conn=Depends(get_db)):
+    n = gestion.cambiar_caso(conn, user, key, body.model_dump(exclude_unset=True))
+    conn.commit()
+    return {"ok": True, "cambios": n}
+
+
+@router.post("/api/cases/{key}/abrir")
+def open_case(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
+    """Toma el caso mientras se ve en pantalla (se repite cada ~40 s) y deja a quien lo abre como responsable."""
+    r = bloqueos.abrir(conn, user, key)
+    conn.commit()
+    return r
+
+
+class LiberarIn(BaseModel):
+    forzar: bool = False
+
+
+@router.post("/api/cases/{key}/liberar")
+def release_case(key: str, body: LiberarIn, user=Depends(EDITORS), conn=Depends(get_db)):
+    if body.forzar and user["role"] not in acceso.APROBADORES:
+        raise HTTPException(403, "Solo un supervisor o un administrador libera un caso de otra persona.")
+    bloqueos.liberar(conn, user, key, body.forzar)
+    conn.commit()
+    return {"ok": True}
+
+
+class CommentIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    visibilidad: str = "interno"     # sin uso externo: la ACM ya no entra a la app
+
+
+@router.post("/api/cases/{key}/comments")
+def add_comment(key: str, body: CommentIn, user=Depends(INTERNOS), conn=Depends(get_db)):
+    casos.comentar(conn, user, key, body.text, body.visibilidad)
+    conn.commit()
+    return {"ok": True}
+
+
+@router.get("/api/guides")
+def guides(user=Depends(current_user), conn=Depends(get_db)):
+    return casos.guias(conn)
+
+
+class ArrivalIn(BaseModel):
+    fecha: str
+
+
+@router.post("/api/guides/{tracking}/arrival")
+def guide_arrival(tracking: str, body: ArrivalIn, user=Depends(EDITORS), conn=Depends(get_db)):
+    fecha = date_or_none(body.fecha, "fecha")
+    if not fecha:
+        raise HTTPException(422, "Indique la fecha de llegada.")
+    r = casos.llegada_guia(conn, user, tracking, fecha)
+    conn.commit()
+    return {"ok": True, **r}

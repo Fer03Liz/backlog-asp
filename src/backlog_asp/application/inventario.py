@@ -95,13 +95,17 @@ def asignar(ctx, pendientes: list) -> dict:
     """Reparte el inventario entre los casos pendientes por prioridad. Devuelve {key_notif: {parte, via}}."""
     libre = dict(ctx.inv_por_parte)
     asignado = {}
+    for c in [c for c in pendientes if c.get("reserva_sku")]:     # lo reservado para un reemplazo no se reparte a otros
+        n = norm_part(c["reserva_sku"])
+        if libre.get(n, 0) >= 1:
+            libre[n] -= 1
+            asignado[c["key_notif"]] = {"parte": n, "via": "reserva"}
+    pendientes = [c for c in pendientes if c["key_notif"] not in asignado]
     pendientes.sort(key=lambda c: (c["option_jenny"] != "OH", (c["repair_strategy"] or "").upper() != "Z8.2",
                                    c["eta_jenny"] or "9999", c["created_on"] or "9999"))
     for c in pendientes:
         p = norm_part(c["assembly"])
-        master = ctx.parts_norm.get(p) or {}
-        sub = norm_part(master.get("substitute")) if master.get("substitute") else None
-        for parte, via in ((p, "parte"), (sub, "sustituto")):
+        for parte, via in [(p, "parte"), *((x["norm"], "sustituto") for x in ctx.sustitutos(p))]:
             if parte and libre.get(parte, 0) >= 1:
                 libre[parte] -= 1
                 asignado[c["key_notif"]] = {"parte": parte, "via": via}

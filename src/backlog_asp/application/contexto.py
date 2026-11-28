@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from ..domain.calendario import Calendar, iso, today
 from ..domain.casos import enrich
+from ..domain.partes import norm_part
 from . import inventario
 
 _CONSULTAS = [
@@ -13,6 +14,7 @@ _CONSULTAS = [
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
+    ("sustitutos", "SELECT part_norm, sustituto, sustituto_norm, prioridad FROM sustitutos ORDER BY prioridad"),
     ("arrivals", "SELECT tracking, arrived_on FROM guide_arrivals"),
     ("shipto", "SELECT * FROM shipto"),
     ("alias", "SELECT ship_to, ship_to_archivo FROM shipto_alias"),
@@ -20,12 +22,19 @@ _CONSULTAS = [
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
     ("inv", "SELECT part_norm, SUM(cantidad) q FROM inventario GROUP BY part_norm"),
-    ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy FROM cases
+    ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku FROM cases
                           WHERE source_status='abierto' AND fecha_despacho IS NULL AND fecha_recepcion IS NULL"""),
 ]
 
 
 class Context:
+    def sustitutos(self, pnorm: str) -> list:
+        """Sustitutos oficiales de una parte (norm), en orden de prioridad: [{parte, norm, prioridad}]."""
+        if self.lista_oficial:
+            return self.sust_por_parte.get(pnorm, [])
+        sub = (self.parts_norm.get(pnorm) or {}).get("substitute")
+        return [{"parte": sub, "norm": norm_part(sub), "prioridad": "R1"}] if sub and norm_part(sub) != pnorm else []
+
     def __init__(self, conn):
         f = dict(zip((k for k, _ in _CONSULTAS), conn.select_many([(sql, ()) for _, sql in _CONSULTAS])))
         self.settings = {r["key"]: r["value"] for r in f["settings"]}
@@ -61,6 +70,11 @@ class Context:
         self.parts_norm = {}
         for p in self.parts.values():
             self.parts_norm.setdefault(p["part_norm"], p)
+        # Listado oficial de sustitutos (R1, R2...); si aún no se ha cargado, vale el sustituto del Parts Data
+        self.sust_por_parte = defaultdict(list)
+        for r in f["sustitutos"]:
+            self.sust_por_parte[r["part_norm"]].append({"parte": r["sustituto"], "norm": r["sustituto_norm"], "prioridad": r["prioridad"]})
+        self.lista_oficial = bool(f["sustitutos"])
         self.arrivals = {r["tracking"]: r["arrived_on"] for r in f["arrivals"]}
 
         # Tiendas: las del backlog asociadas por nombre toman los datos de la tienda de Ingram

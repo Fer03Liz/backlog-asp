@@ -139,14 +139,34 @@ def test_flujo_completo(app):
         assert r.status_code == 200 and r.json()["resultado"]["tiendas_asociadas"] == 6, r.text
         inv = "Parte,Cantidad,Bodega\n661-40001,3,BOG\n661-40005,1,BOG\n"
         assert c.post("/api/upload/inventario", files={"file": (f"inv_{F0:%Y_%m_%d}.csv", inv.encode())}, headers=H).status_code == 200
+        sust = _xlsx(Hoja=pd.DataFrame([
+            {"PrimaryPartNumber": "661-40001", "ITCPartNumber": "661-40001", "Priority": "R0", "DeletionIndicator": None},
+            {"PrimaryPartNumber": "661-40001", "ITCPartNumber": "661-49001", "Priority": "R1", "DeletionIndicator": None},
+            {"PrimaryPartNumber": "661-40001", "ITCPartNumber": "661-49002", "Priority": "R2", "DeletionIndicator": None},
+            {"PrimaryPartNumber": "661-40002", "ITCPartNumber": "661-49003", "Priority": "R1", "DeletionIndicator": "X"}]))
+        r = c.post("/api/upload/sustitutos", files={"file": ("sustitutos.xlsx", sust)}, headers=H)
+        assert r.status_code == 200 and r.json()["resultado"]["sustitutos"] == 2 and r.json()["resultado"]["ignoradas"] == 2, r.text
 
     casos = c.get("/api/cases").json()["casos"]
     assert casos and all("alerts" in x for x in casos)
     assert any(x["kgb_match"].startswith("guia") for x in casos)
+    assert any(x["sustitutos_oficiales"] == ["661-49001", "661-49002"] for x in casos if x["assembly"] == "661-40001")
+    assert all(x["sustitutos_oficiales"] == [] for x in casos if x["assembly"] == "661-40002")
+    assert all(isinstance(x["kgb_trae"], list) and isinstance(x["subs_clasif"], list) for x in casos)
     key = next(x["key_notif"] for x in casos if not x["fecha_despacho"])
 
     # Gestión, comentarios y detalle
     assert c.patch(f"/api/cases/{key}", json={"estado": "En gestión", "responsable": "Torre de control"}, headers=H).status_code == 200
+    assert c.get("/api/me").json()["tema"] == "claro"
+    assert c.put("/api/me/perfil", json={"full_name": "Admin Prueba", "firma": "", "tema": "verde"}, headers=H).status_code == 422
+    assert c.put("/api/me/perfil", json={"full_name": "Admin Prueba", "firma": "", "tema": "oscuro"}, headers=H).status_code == 200
+    assert c.get("/api/me").json()["tema"] == "oscuro"
+    assert c.put("/api/me/perfil", json={"full_name": "Admin Prueba", "firma": ""}, headers=H).status_code == 200
+    assert c.get("/api/me").json()["tema"] == "oscuro"
+    assert any(x["fecha_resolucion"] for x in casos if x["pendiente"])
+    assert c.patch(f"/api/cases/{key}", json={"motivo": "Inventado"}, headers=H).status_code == 422
+    assert c.patch(f"/api/cases/{key}", json={"motivo": "Supply chain"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{key}").json()["caso"]["motivo"] == "Supply chain"
     assert c.post(f"/api/cases/{key}/comments", json={"text": "Confirmado con bodega <b>ok</b> ñ"}, headers=H).status_code == 200
     det = c.get(f"/api/cases/{key}").json()
     assert det["caso"]["estado"] == "En gestión" and det["comentarios"][0]["text"].endswith("ñ") and det["gestion"]
@@ -272,3 +292,123 @@ def test_flujo_completo(app):
         assert conn.execute("SELECT COUNT(*) n FROM audit_log").fetchone()["n"] > 20
     finally:
         conn.close()
+
+
+def _usuario(rol, nombre, clave):
+    conn = database.connect()
+    try:
+        sesiones.create_user(conn, f"{rol}.{uuid.uuid4().hex[:6]}", nombre, clave, rol, must_change=False)
+        conn.commit()
+        return conn.execute("SELECT username FROM users ORDER BY id DESC").fetchone()["username"]
+    finally:
+        conn.close()
+
+
+def test_contactos_aprobacion_bloqueo_y_perfil(app):
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    abiertos = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"]]
+    assert len(abiertos) >= 3
+    k1, k2 = abiertos[0]["key_notif"], abiertos[1]["key_notif"]
+    ship = abiertos[0]["ship_to"]
+
+    # --- Contactos: los crea atención, el comprador no; se suman al correo y no se repiten
+    ua = _usuario("atencion", "Ana Atención", "ClaveAtencion2027")
+    ca, ha = entrar(app, ua, "ClaveAtencion2027")
+    uc = _usuario("comprador", "Carlos Compras", "ClaveCompras2027")
+    cc, hc = entrar(app, uc, "ClaveCompras2027")
+    nuevo = {"ship_to": ship, "email": " Jefe@Tienda.com ", "tipo": "Para", "nombre": "Jefe de tienda", "cargo": "Gerente"}
+    assert cc.post("/api/contactos", json=nuevo, headers=hc).status_code == 403
+    r = ca.post("/api/contactos", json=nuevo, headers=ha)
+    assert r.status_code == 200, r.text
+    assert ca.post("/api/contactos", json=nuevo, headers=ha).status_code == 409
+    assert ca.post("/api/contactos", json={**nuevo, "email": "no-es-correo"}, headers=ha).status_code == 422
+    assert ca.post("/api/contactos", json={**nuevo, "ship_to": "NO-EXISTE"}, headers=ha).status_code == 422
+    copia = ca.post("/api/contactos", json={**nuevo, "email": "copia@tienda.com", "tipo": "CC"}, headers=ha).json()["id"]
+    lista = cc.get("/api/contactos").json()
+    assert any(x["email"] == "jefe@tienda.com" for x in lista["contactos"]) and any(t["ship_to"] == ship for t in lista["tiendas"])
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert "jefe@tienda.com" in grupo["email"] and "copia@tienda.com" in grupo["cc"]
+    assert ca.patch(f"/api/contactos/{copia}", json={"activo": False}, headers=ha).status_code == 200
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert "copia@tienda.com" not in (grupo["cc"] or "")
+    assert ca.delete(f"/api/contactos/{copia}", headers=ha).status_code == 200
+
+    # --- Reemplazo (WUR, Upgrade, FG): aprobación de la ACM, confirmación del cliente, reserva y correos
+    sug = c.get(f"/api/cases/{k1}/sugerencias").json()
+    assert sug["candidatas"] and sug["candidatas"][0]["parte"] and "libres" in sug["candidatas"][0]
+    assert c.patch(f"/api/cases/{k1}", json={"propuesta": "Upgrade", "sku_reemplazo": " 661-40001 ", "reemplazo_tipo": "Modelo superior"},
+                   headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k1}").json()["caso"]
+    assert caso["sku_reemplazo"] == "661-40001" and caso["aprobacion_kam"] == "Pendiente" and caso["estado"] == "En autorización"
+    assert caso["confirmacion_cliente"] == "Pendiente" and caso["reemplazo_pendiente"]
+    assert c.patch(f"/api/cases/{k1}", json={"reemplazo_tipo": "Otro"}, headers=H).status_code == 422
+    # la ACM aún no aprueba: en la tienda sale como «en gestión» (sin fecha) y la ACM recibe su correo
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert k1 in grupo["casos"] and k1 not in grupo["fechas"] and "Confirme con su cliente" not in grupo["body"]
+    internos = ca.get("/api/emails-internos").json()
+    assert k1 in internos["acm"]["casos"] and "661-40001" in internos["acm"]["body"] and "Modelo superior" in internos["acm"]["body"]
+    assert ca.post("/api/emails-internos/acm", headers=ha).status_code == 200
+    assert "acm" not in ca.get("/api/emails-internos").json()           # ya se pidió la aprobación
+    # la ACM aprueba -> la tienda debe confirmar con su cliente
+    assert c.patch(f"/api/cases/{k1}", json={"aprobacion_kam": "Aprobada"}, headers=H).status_code == 200
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert "Confirme con su cliente" in grupo["body"] and "Modelo superior" in grupo["body"] and grupo["conteo"]["confirmar"] >= 1
+    # reservar: solo quien gestiona; el correo al jefe de logística sale con el SKU
+    assert ca.post(f"/api/cases/{k1}/reserva", json={"sku": "661-40001"}, headers=ha).status_code == 403
+    assert c.post(f"/api/cases/{k1}/reserva", json={"sku": "661-77777"}, headers=H).status_code == 409   # sin unidades libres
+    assert c.post(f"/api/cases/{k1}/reserva", json={"sku": "661-40001"}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k1}").json()["caso"]
+    assert caso["reserva_sku"] == "661-40001" and caso["inventario"]["via"] == "reserva"
+    sug = c.get(f"/api/cases/{k1}/sugerencias").json()
+    assert next(x for x in sug["candidatas"] if x["parte"] == "661-40001")["reservada_aqui"]
+    internos = ca.get("/api/emails-internos").json()
+    assert k1 in internos["logistica"]["casos"] and "661-40001" in internos["logistica"]["body"] and "IWM" in internos["logistica"]["subject"]
+    assert ca.post("/api/emails-internos/logistica", headers=ha).status_code == 200
+    assert "logistica" not in ca.get("/api/emails-internos").json()
+    # el cliente confirma -> deja de estar en aprobación
+    assert c.patch(f"/api/cases/{k1}", json={"confirmacion_cliente": "Aprobada"}, headers=H).status_code == 200
+    assert not c.get(f"/api/cases/{k1}").json()["caso"]["reemplazo_pendiente"]
+    assert c.delete(f"/api/cases/{k1}/reserva", headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k1}").json()["caso"]["reserva_sku"] is None
+    assert c.patch(f"/api/cases/{k1}", json={"propuesta": "Mantener", "sku_reemplazo": ""}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k1}").json()["caso"]
+    assert caso["sku_reemplazo"] is None and caso["confirmacion_cliente"] == "No requiere"
+
+    # --- Bloqueo: abrir bloquea pero no cambia nada; el responsable lo fija la primera edición
+    antes = c.get(f"/api/cases/{k2}").json()["caso"]["responsable"]
+    ab = c.post(f"/api/cases/{k2}/abrir", headers=H).json()
+    assert ab == {"bloqueado": False}
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == antes
+    assert cc.get(f"/api/cases/{k2}").json()["bloqueo"]["por"] == "Admin Prueba"
+    ocupado = cc.post(f"/api/cases/{k2}/abrir", headers=hc).json()
+    assert ocupado["bloqueado"] and ocupado["por"] == "Admin Prueba"
+    r = cc.patch(f"/api/cases/{k2}", json={"estado": "En gestión"}, headers=hc)
+    assert r.status_code == 423 and "Admin Prueba" in r.json()["detail"]
+    assert cc.post(f"/api/cases/{k2}/miami", json={"fecha_compra": HOY.isoformat()}, headers=hc).status_code == 423
+    prev = cc.post("/api/lote/vista-previa", json={"keys": [k2], "cambios": {"estado": "En gestión"}}, headers=hc)
+    assert prev.status_code == 200 and prev.json()["omitidos"] and "Admin Prueba" in prev.json()["omitidos"][0]["motivo"]
+    assert ca.post(f"/api/cases/{k2}/abrir", headers=ha).status_code == 403          # atención no gestiona casos
+    assert cc.post(f"/api/cases/{k2}/liberar", json={"forzar": True}, headers=hc).status_code == 403
+    assert c.post(f"/api/cases/{k2}/abrir", headers=H).json()["bloqueado"] is False   # renovar no cambia nada
+    assert c.post(f"/api/cases/{k2}/liberar", json={}, headers=H).status_code == 200
+    assert cc.post(f"/api/cases/{k2}/abrir", headers=hc).json() == {"bloqueado": False}
+    assert c.patch(f"/api/cases/{k2}", json={"estado": "En gestión"}, headers=H).status_code == 423
+    assert c.post(f"/api/cases/{k2}/liberar", json={"forzar": True}, headers=H).status_code == 200   # el admin libera
+    assert c.patch(f"/api/cases/{k2}", json={"estado": "En gestión"}, headers=H).status_code == 200
+    # un bloqueo sin señal vence solo
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE case_locks SET heartbeat=? WHERE key_notif=?", ("2000-01-01T00:00:00", k2))
+        conn.commit()
+    finally:
+        conn.close()
+    assert cc.patch(f"/api/cases/{k2}", json={"estado": "En cotización"}, headers=hc).status_code == 200
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Carlos Compras"       # quien edita queda como responsable
+
+    # --- Perfil: nombre y firma propios en el correo
+    r = ca.put("/api/me/perfil", json={"full_name": "Ana María Pérez", "firma": "Ana María Pérez\nAtención al cliente ASP\nTel. 300 000 0000"}, headers=ha)
+    assert r.status_code == 200, r.text
+    me = ca.get("/api/me").json()
+    assert me["full_name"] == "Ana María Pérez" and "Atención al cliente ASP" in me["firma"]
+    assert "Tel. 300 000 0000" in next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)["body"]
+    assert ca.put("/api/me/perfil", json={"full_name": " ", "firma": ""}, headers=ha).status_code == 422

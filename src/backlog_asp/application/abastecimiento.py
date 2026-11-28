@@ -283,8 +283,8 @@ def por_parte(conn, ctx, incluir_sin_casos: bool = False) -> dict:
         dm = dem.get(p) or {"casos": 0, "necesitan": 0, "miami": 0, "rojos": 0, "opciones": Counter(), "limite": None,
                             "parte": None, "desc": None}
         master = ctx.parts_norm.get(p) or {}
-        sub = norm_part(master.get("substitute")) if master.get("substitute") else None
-        grupo = [p] + ([sub] if sub and sub != p else [])
+        sustitutos = [x["norm"] for x in ctx.sustitutos(p)]
+        grupo = [p] + [x for x in sustitutos if x != p]
         o = _suma(grupo, oo, ("qty", "lineas", "salida", "llegada", "sin_fecha", "ordenes"))
         k = _suma(grupo, kg, ("con_guia", "sin_guia", "edd", "guias"))
         inv_qty = sum(ctx.inv_por_parte.get(x, 0) for x in grupo)
@@ -315,7 +315,7 @@ def por_parte(conn, ctx, incluir_sin_casos: bool = False) -> dict:
         filas.append({
             "parte": dm["parte"] or (oo[p]["part"] if p in oo else None) or p,
             "part_norm": p, "descripcion": dm["desc"] or master.get("description") or (oo[p]["desc"] if p in oo else None),
-            "sustituto": master.get("substitute"), "casos": dm["casos"], "necesitan": dm["necesitan"], "rojos": dm["rojos"],
+            "sustituto": ", ".join(x["parte"] for x in ctx.sustitutos(p)) or None, "casos": dm["casos"], "necesitan": dm["necesitan"], "rojos": dm["rojos"],
             "opciones": dict(dm["opciones"]), "limite": dm["limite"],
             "kgb_con_guia": k["con_guia"], "kgb_sin_guia": k["sin_guia"], "kgb_edd": k["edd"], "kgb_guias": k["guias"],
             "oo_qty": o["qty"], "oo_lineas": o["lineas"], "oo_ordenes": len(o["ordenes"]), "oo_salida": o["salida"],
@@ -348,8 +348,7 @@ def detalle_parte(conn, ctx, part: str) -> dict:
     """Open Orders, KGB, salidas recientes e historia de una parte (y su sustituto oficial)."""
     p = norm_part(part)
     master = ctx.parts_norm.get(p) or {}
-    sub = norm_part(master.get("substitute")) if master.get("substitute") else None
-    grupo = [p] + ([sub] if sub and sub != p else [])
+    grupo = [p] + [x["norm"] for x in ctx.sustitutos(p) if x["norm"] != p]
     marcas = ",".join("?" * len(grupo))
     oo, kgb_rows, hist, abiertos = conn.select_many([
         (f"SELECT * FROM open_orders WHERE part_norm IN ({marcas}) ORDER BY COALESCE(salida_est, '9999'), sales_ord, item", grupo),
@@ -362,6 +361,6 @@ def detalle_parte(conn, ctx, part: str) -> dict:
            for r in kgb_rows]
     salidas = [x for x in _salidas(conn)["lineas"] if x["part_norm"] in grupo]
     casos = sum(1 for r in abiertos if norm_part(r["assembly"]) in grupo)
-    return {"parte": part, "part_norm": p, "sustituto": master.get("substitute"), "casos_pendientes": casos,
+    return {"parte": part, "part_norm": p, "sustituto": ", ".join(x["parte"] for x in ctx.sustitutos(p)) or None, "casos_pendientes": casos,
             "open_orders": [dict(r) for r in oo], "kgb": kgb, "historia": [dict(r) for r in hist], "salidas": salidas,
             "transito_dias": int(ctx.settings.get("oo_transit_days", "22"))}

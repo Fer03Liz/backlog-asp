@@ -51,6 +51,8 @@ TABLAS = {
         battery {N}, display {N}, display_backglass {N}, backglass {N}, addon {N}""",
     "parts": f"""part {K} PRIMARY KEY, part_norm {K}, description {T}, product {T}, component_group {T},
         substitute {T}, updated_at {D}""",
+    "sustitutos": f"""part_norm {K} NOT NULL, sustituto {K} NOT NULL, sustituto_norm {K} NOT NULL, prioridad {T},
+        programa {T}, descripcion {T}, origen {T}, updated_at {D}, PRIMARY KEY (part_norm, sustituto_norm)""",
     "shipto": f"""ship_to {K} PRIMARY KEY, name {T}, email NVARCHAR(1000), city {T}, updated_at {D},
         cc_email NVARCHAR(1000), cliente {T}""",
     "guide_arrivals": f"tracking {K} PRIMARY KEY, arrived_on {D} NOT NULL, user_id INT, at {D} NOT NULL",
@@ -88,6 +90,14 @@ TABLAS = {
         despacho_posible {D}, fecha_recepcion {D}, fecha_despacho {D}, novedad_despacho {TX}, limite_fr {D},
         dias_limite INT, edad INT, nivel NVARCHAR(10), alertas INT, alertas_texto {TX}, prioridad INT, super_asp INT,
         propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL""",
+    # Contactos de correo de cada tienda (Para o CC); se suman al correo del archivo de tiendas.
+    "contactos": f"""id INT IDENTITY(1,1) PRIMARY KEY, ship_to {K} NOT NULL, nombre {T}, cargo {T},
+        email NVARCHAR(254) NOT NULL, tipo NVARCHAR(10) NOT NULL DEFAULT 'Para' CHECK(tipo IN ('Para','CC')),
+        activo INT NOT NULL DEFAULT 1, creado_por NVARCHAR(64), created_at {D} NOT NULL, updated_at {D},
+        CONSTRAINT uq_contactos UNIQUE(ship_to, email)""",
+    # Quién tiene un caso abierto en pantalla (se renueva cada ~40 s; vence a los 2 minutos sin señal).
+    "case_locks": f"""key_notif {K} PRIMARY KEY, user_id INT NOT NULL, username NVARCHAR(64) NOT NULL, nombre {T},
+        since {D} NOT NULL, heartbeat {D} NOT NULL""",
     "lotes": f"""id INT IDENTITY(1,1) PRIMARY KEY, at {D} NOT NULL, user_id INT, username NVARCHAR(64),
         cambios {TX} NOT NULL, casos {TX} NOT NULL, comentarios {TX}, deshecho_at {D}, deshecho_por NVARCHAR(64)""",
 }
@@ -107,7 +117,16 @@ INDICES = [
 ]
 
 # Columnas agregadas después de crear la base: (tabla, columna, tipo). Se agregan solas al arrancar.
-MIGRACIONES: list = [("cases", "novedad_despacho", TX)]
+MIGRACIONES: list = [
+    ("cases", "novedad_despacho", TX), ("cases", "sku_reemplazo", T), ("users", "firma", TX),
+    ("cases", "reemplazo_tipo", T),                       # motivo del Upgrade: color, almacenamiento o modelo superior
+    ("cases", "confirmacion_cliente", "NVARCHAR(30)"),    # el cliente de la tienda confirma el Upgrade (vacío = no requiere)
+    ("cases", "kam_enviado", D),                          # día en que se pidió la aprobación a la ACM por correo
+    ("cases", "reserva_sku", T), ("cases", "reserva_at", D), ("cases", "reserva_por", "NVARCHAR(64)"),
+    ("users", "tema", "NVARCHAR(20)"),                   # color de fondo que eligió la persona (catálogo TEMAS)
+    ("cases", "motivo", "NVARCHAR(60)"),                  # motivo del backlog (catálogo MOTIVOS)
+    ("cases", "reserva_correo", D),                       # día del correo al jefe de logística para reservar en IWM
+]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
 
 SOLO_LECTURA = [

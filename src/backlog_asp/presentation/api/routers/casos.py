@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import casos, contexto, gestion
+from ....application import acceso, bloqueos, casos, contexto, gestion, reemplazos
 from ..dependencias import EDITORS, INTERNOS, current_user, date_or_none, get_db
 
 router = APIRouter()
@@ -38,6 +38,10 @@ class CaseUpdate(BaseModel):
     novedad_despacho: str | None = Field(None, max_length=500)
     propuesta: str | None = None
     aprobacion_kam: str | None = None
+    sku_reemplazo: str | None = Field(None, max_length=60)
+    reemplazo_tipo: str | None = Field(None, max_length=40)
+    confirmacion_cliente: str | None = None
+    motivo: str | None = Field(None, max_length=60)
 
 
 @router.patch("/api/cases/{key}")
@@ -45,6 +49,51 @@ def update_case(key: str, body: CaseUpdate, user=Depends(EDITORS), conn=Depends(
     n = gestion.cambiar_caso(conn, user, key, body.model_dump(exclude_unset=True))
     conn.commit()
     return {"ok": True, "cambios": n}
+
+
+@router.get("/api/cases/{key}/sugerencias")
+def case_suggestions(key: str, sku: str | None = None, user=Depends(current_user), conn=Depends(get_db)):
+    return reemplazos.sugerencias(conn, contexto.Context(conn), key, sku)
+
+
+class ReservaIn(BaseModel):
+    sku: str = Field(..., max_length=60)
+
+
+@router.post("/api/cases/{key}/reserva")
+def reserve_part(key: str, body: ReservaIn, user=Depends(EDITORS), conn=Depends(get_db)):
+    """Aparta una unidad del inventario propio para este caso; el jefe de logística la reserva en IWM."""
+    reemplazos.reservar(conn, user, key, body.sku)
+    conn.commit()
+    return {"ok": True}
+
+
+@router.delete("/api/cases/{key}/reserva")
+def release_part(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
+    reemplazos.liberar_reserva(conn, user, key)
+    conn.commit()
+    return {"ok": True}
+
+
+@router.post("/api/cases/{key}/abrir")
+def open_case(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
+    """Toma el caso mientras se ve en pantalla (se repite cada ~40 s) y deja a quien lo abre como responsable."""
+    r = bloqueos.abrir(conn, user, key)
+    conn.commit()
+    return r
+
+
+class LiberarIn(BaseModel):
+    forzar: bool = False
+
+
+@router.post("/api/cases/{key}/liberar")
+def release_case(key: str, body: LiberarIn, user=Depends(EDITORS), conn=Depends(get_db)):
+    if body.forzar and user["role"] not in acceso.APROBADORES:
+        raise HTTPException(403, "Solo un supervisor o un administrador libera un caso de otra persona.")
+    bloqueos.liberar(conn, user, key, body.forzar)
+    conn.commit()
+    return {"ok": True}
 
 
 class CommentIn(BaseModel):

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 
 from .. import config
 from ..domain import seguridad
-from ..domain.catalogos import ROLES
+from ..domain.catalogos import ROLES, TEMAS
 from ..domain.errores import ErrorNegocio
 from .auditoria import audit, now_iso
 
@@ -32,7 +32,7 @@ def create_session(conn, user_id: int) -> str:
 def load_session(conn, token: str):
     row = conn.execute(
         """SELECT s.token_hash, s.csrf, s.last_seen, s.expires_at, u.id, u.username, u.full_name, u.role,
-                  u.active, u.must_change_pw
+                  u.active, u.must_change_pw, u.firma, u.tema
            FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?""",
         (seguridad.token_hash(token),),
     ).fetchone()
@@ -125,6 +125,21 @@ def create_user(conn, username: str, full_name: str, password: str, role: str, m
 def list_users(conn) -> list:
     return [dict(r) for r in conn.execute(
         "SELECT id, username, full_name, role, active, must_change_pw, locked_until, created_at FROM users ORDER BY username")]
+
+
+def actualizar_perfil(conn, user, full_name: str, firma: str, tema: str | None = None) -> None:
+    """Cada persona define su nombre y su firma (la firma de los correos que genera)."""
+    full_name, firma = (full_name or "").strip(), (firma or "").strip()
+    if len(full_name) < 2:
+        raise ErrorNegocio("Escriba su nombre.", 422)
+    if len(firma) > 600:
+        raise ErrorNegocio("La firma es demasiado larga (máximo 600 caracteres).", 422)
+    if tema is not None and tema not in TEMAS:
+        raise ErrorNegocio("Color de fondo no válido.", 422)
+    conn.execute("UPDATE users SET full_name=?, firma=?, tema=COALESCE(?, tema) WHERE id=?",
+                 (full_name[:120], firma or None, tema, user["id"]))
+    audit(conn, user, "perfil", user["username"], {"nombre": {"antes": user.get("full_name"), "ahora": full_name[:120]},
+                                                  "firma": bool(firma)})
 
 
 def update_user(conn, admin, uid: int, role=None, active=None, new_password=None, unlock=None) -> None:

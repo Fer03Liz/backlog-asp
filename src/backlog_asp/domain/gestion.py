@@ -2,7 +2,8 @@
 from datetime import date
 
 from .calendario import today
-from .catalogos import APROBACION_KAM, ESTADOS, PROPUESTAS
+from .catalogos import APROBACION_KAM, ESTADOS, MOTIVOS, PROPUESTAS, TIPOS_UPGRADE
+from .partes import APRUEBA_CLIENTE as REEMPLAZOS
 from .errores import GestionError
 
 PROTEGIDAS = ("fecha_recepcion", "fecha_despacho")
@@ -40,6 +41,18 @@ def normalizar(changes: dict) -> dict:
         out["novedad_despacho"] = (out["novedad_despacho"] or "").strip()[:500] or None
     if "propuesta" in out:
         out["propuesta"] = out["propuesta"] or None
+    if "reemplazo_tipo" in out and (out["reemplazo_tipo"] or "") not in ["", *TIPOS_UPGRADE]:
+        raise GestionError("Tipo de reemplazo no válido.", 422)
+    if "reemplazo_tipo" in out:
+        out["reemplazo_tipo"] = out["reemplazo_tipo"] or None
+    if "motivo" in out and (out["motivo"] or "") not in ["", *MOTIVOS]:
+        raise GestionError("Motivo no válido.", 422)
+    if "motivo" in out:
+        out["motivo"] = out["motivo"] or None
+    if "confirmacion_cliente" in out and out["confirmacion_cliente"] not in APROBACION_KAM:
+        raise GestionError("Valor de confirmación no válido.", 422)
+    if "sku_reemplazo" in out:
+        out["sku_reemplazo"] = (out["sku_reemplazo"] or "").strip().upper()[:60] or None
     return out
 
 
@@ -63,14 +76,24 @@ def calcular(old: dict, changes: dict) -> dict:
         changes["estado"] = "Despachado"
     elif changes.get("fecha_recepcion") and not old["fecha_recepcion"] and sin_cambio_estado and old["estado"] in PRE_RECEPCION:
         changes["estado"] = "Recibido"
+    nueva = changes.get("propuesta")
+    if nueva in REEMPLAZOS and nueva != old["propuesta"]:      # proponer un reemplazo pide la aprobación de la ACM
+        if "aprobacion_kam" not in changes and old["aprobacion_kam"] in (None, "No requiere", "Rechazada"):
+            changes["aprobacion_kam"] = "Pendiente"
+        if changes.get("estado", old["estado"]) in ("Nuevo", "En gestión"):
+            changes["estado"] = "En autorización"
+        if nueva == "Upgrade" and "confirmacion_cliente" not in changes and (old.get("confirmacion_cliente") or "No requiere") == "No requiere":
+            changes["confirmacion_cliente"] = "Pendiente"      # el cliente de la tienda también debe aceptarlo
+    if "propuesta" in changes and nueva != "Upgrade" and old["propuesta"] == "Upgrade" and "confirmacion_cliente" not in changes:
+        changes["confirmacion_cliente"] = "No requiere"
     if changes.get("estado") == "En autorización" and "aprobacion_kam" not in changes:
         changes["aprobacion_kam"] = "Pendiente"
     if "aprobacion_kam" in changes and changes["aprobacion_kam"] != old["aprobacion_kam"]:
         if changes["aprobacion_kam"] == "Pendiente":
-            changes["kam_solicitado"], changes["kam_respuesta"] = hoy, None
+            changes["kam_solicitado"], changes["kam_respuesta"], changes["kam_enviado"] = hoy, None, None
         elif changes["aprobacion_kam"] in ("Aprobada", "Rechazada"):
             changes["kam_respuesta"] = hoy
-    return {k: {"antes": old[k], "ahora": v} for k, v in changes.items() if old[k] != v}
+    return {k: {"antes": old.get(k), "ahora": v} for k, v in changes.items() if old.get(k) != v}
 
 
 def recepcion(case: dict, fecha_llegada: str) -> dict:

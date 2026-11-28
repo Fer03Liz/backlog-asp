@@ -241,6 +241,47 @@ def load_parts(conn, data: bytes, name: str, user) -> dict:
     return stats
 
 
+def load_sustitutos(conn, data: bytes, name: str, user) -> dict:
+    """Listado oficial de sustitutos de Apple (reemplaza al Parts Data). Se ignoran las filas marcadas para borrar
+    (DeletionIndicator X) y la prioridad R0 (es la misma parte); R1, R2... son los sustitutos, en ese orden."""
+    import openpyxl
+    if not name.lower().endswith((".xlsx", ".xlsm")):
+        raise LoadError("El listado de sustitutos debe ser un archivo .xlsx.")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as exc:
+        raise LoadError(f"No se pudo leer el archivo: {exc.__class__.__name__}.") from exc
+    rows = wb.worksheets[0].iter_rows(values_only=True)
+    header = [str(h).strip() if h is not None else "" for h in next(rows, [])]
+    idx = {h: i for i, h in enumerate(header)}
+    missing = [c for c in ("PrimaryPartNumber", "ITCPartNumber", "Priority") if c not in idx]
+    if missing:
+        raise LoadError(f"Al listado de sustitutos le faltan columnas: {', '.join(missing)}.")
+    get = lambda r, col: to_str(r[idx[col]]) if col in idx and idx[col] < len(r) else None
+    pares, ignoradas = {}, 0
+    for r in rows:
+        prim, sust, prio = get(r, "PrimaryPartNumber"), get(r, "ITCPartNumber"), (get(r, "Priority") or "").upper()
+        if not prim or not sust:
+            continue
+        if get(r, "DeletionIndicator") or prio == "R0" or norm_part(prim) == norm_part(sust):
+            ignoradas += 1
+            continue
+        pares[(norm_part(prim), norm_part(sust))] = (norm_part(prim), sust.upper(), norm_part(sust), prio, get(r, "ProgramID"),
+                                                       get(r, "ITCPartNumberDescription"), get(r, "CountryOfOrigin"))
+    wb.close()
+    if not pares:
+        raise LoadError("El listado no tiene sustitutos vigentes (R1/R2 sin marca de borrado).")
+    now = now_iso()
+    conn.execute("DELETE FROM sustitutos")
+    conn.executemany(
+        "INSERT INTO sustitutos(part_norm, sustituto, sustituto_norm, prioridad, programa, descripcion, origen, updated_at) VALUES(?,?,?,?,?,?,?,?)",
+        [(*v, now) for v in pares.values()])
+    stats = {"partes": len({k[0] for k in pares}), "sustitutos": len(pares), "ignoradas": ignoradas}
+    register_load(conn, "sustitutos", name, hashlib.sha256(data).hexdigest() + now, date.today().isoformat(), user, len(pares), stats)
+    audit(conn, user, "load_sustitutos", name, stats)
+    return stats
+
+
 def load_shipto(conn, data: bytes, name: str, user) -> dict:
     """Tiendas (AASP): nombre, ciudad, correo principal (Service manager) y copia (Coordinador).
     La dirección no se guarda porque los correos solo llevan tiempos."""

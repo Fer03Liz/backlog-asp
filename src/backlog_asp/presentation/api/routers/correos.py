@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import administracion, contexto, correos
+from ....application import administracion, contexto, correos, reemplazos
 from ..dependencias import CORREOS, current_user, get_db
 
 router = APIRouter()
@@ -13,6 +13,27 @@ router = APIRouter()
 def emails(user=Depends(current_user), conn=Depends(get_db)):
     ctx = contexto.Context(conn)
     return {"fecha": ctx.today.isoformat(), "grupos": correos.email_groups(conn, ctx, correos.signature(conn, user))}
+
+
+@router.get("/api/emails-internos")
+def internal_emails(user=Depends(CORREOS), conn=Depends(get_db)):
+    """Correos pendientes para la ACM (aprobar reemplazos) y para el jefe de logística (reservar en IWM)."""
+    ctx = contexto.Context(conn)
+    return reemplazos.correos_internos(conn, ctx, correos.signature(conn, user))
+
+
+@router.post("/api/emails-internos/{tipo}")
+def internal_email_register(tipo: str, user=Depends(CORREOS), conn=Depends(get_db)):
+    if tipo not in ("acm", "logistica"):
+        raise HTTPException(404, "Tipo de correo no válido.")
+    ctx = contexto.Context(conn)
+    grupo = reemplazos.correos_internos(conn, ctx, correos.signature(conn, user)).get(tipo)
+    if not grupo:
+        raise HTTPException(404, "No hay nada pendiente por enviar.")
+    reemplazos.marcar_enviado(conn, user, tipo, grupo)
+    conn.commit()
+    return Response(reemplazos.eml(grupo), media_type="message/rfc822",
+                    headers={"Content-Disposition": f'attachment; filename="correo_{tipo}.eml"'})
 
 
 class EmailIn(BaseModel):
