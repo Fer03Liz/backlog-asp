@@ -7,7 +7,7 @@ import json
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
-from .partes import OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion
+from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion
 
 
 def _alert(code, level, text):
@@ -186,6 +186,12 @@ def enrich(c: dict, ctx) -> dict:
             alerts.append(_alert("POSIBLE_DOBLE_COMPRA", "ambar",
                                  f"Esta parte (o su sustituto) viene en el KGB: {int(part_ref['qty'])} unid., primera llegada {fmt(d(part_ref['edd']))}."))
         alerts.extend(alertas_miami(c, ctx, compra, limite, pnorm, sustituto))
+        if c.get("propuesta") in APRUEBA_CLIENTE and c.get("aprobacion_kam") != "Rechazada" and not c.get("reserva_sku"):
+            if not c.get("sku_reemplazo"):
+                alerts.append(_alert("REEMPLAZO_SIN_SKU", "ambar", "Falta el SKU del reemplazo: sin él no se puede reservar la pieza."))
+            else:
+                alerts.append(_alert("RESERVA_PENDIENTE", "ambar", f"No hay unidades libres de {c['sku_reemplazo']}: la reserva queda "
+                                     "pendiente y se hace sola cuando llegue inventario."))
         alerts.extend(alertas_inventario(c, ctx, inv))
         if c.get("aprobacion_kam") == "Pendiente":
             sol = d(c.get("kam_solicitado"))

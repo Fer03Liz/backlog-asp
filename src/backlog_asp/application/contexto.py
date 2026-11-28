@@ -29,11 +29,11 @@ _CONSULTAS = [
 
 class Context:
     def sustitutos(self, pnorm: str) -> list:
-        """Sustitutos oficiales de una parte (norm), en orden de prioridad: [{parte, norm, prioridad}]."""
-        if self.lista_oficial:
-            return self.sust_por_parte.get(pnorm, [])
-        sub = (self.parts_norm.get(pnorm) or {}).get("substitute")
-        return [{"parte": sub, "norm": norm_part(sub), "prioridad": "R1"}] if sub and norm_part(sub) != pnorm else []
+        """Sustitutos oficiales de una parte (norm), en orden de prioridad: [{parte, norm, prioridad}].
+
+        Solo salen del listado oficial de Apple (SOW 6.1.8): sin listado cargado no hay sustitutos, y el sustituto
+        del Parts Data no se usa nunca."""
+        return self.sust_por_parte.get(pnorm, [])
 
     def __init__(self, conn):
         f = dict(zip((k for k, _ in _CONSULTAS), conn.select_many([(sql, ()) for _, sql in _CONSULTAS])))
@@ -70,7 +70,7 @@ class Context:
         self.parts_norm = {}
         for p in self.parts.values():
             self.parts_norm.setdefault(p["part_norm"], p)
-        # Listado oficial de sustitutos (R1, R2...); si aún no se ha cargado, vale el sustituto del Parts Data
+        # Listado oficial de sustitutos (R1, R2...): única fuente de sustitutos (SOW 6.1.8)
         self.sust_por_parte = defaultdict(list)
         for r in f["sustitutos"]:
             self.sust_por_parte[r["part_norm"]].append({"parte": r["sustituto"], "norm": r["sustituto_norm"], "prioridad": r["prioridad"]})

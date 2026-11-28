@@ -12,10 +12,13 @@ from datetime import timedelta
 from ..domain.calendario import today
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
-from . import bloqueos
+from . import bloqueos, reemplazos
 from .acceso import APROBADORES
-from .auditoria import audit, now_iso
+from .auditoria import audit, get_settings, now_iso
 
+
+
+CAMPOS_RESERVA = ("propuesta", "sku_reemplazo", "aprobacion_kam", "estado")
 
 
 def guardar(conn, user, key: str, diff: dict, origen: str = None) -> None:
@@ -26,6 +29,17 @@ def guardar(conn, user, key: str, diff: dict, origen: str = None) -> None:
     audit(conn, user, "case_update", key, {**diff, **({"origen": origen} if origen else {})})
 
 
+def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
+    """El motivo «Miss» (responsabilidad de TSL, SOW 6.1.2) solo lo clasifica el administrador o los usuarios autorizados."""
+    if "motivo" not in changes or (changes["motivo"] or "") == (old.get("motivo") or ""):
+        return
+    if not any((v or "").startswith("Miss") for v in (changes["motivo"], old.get("motivo"))):
+        return
+    autorizados = {u.strip().lower() for u in get_settings(conn).get("miss_usuarios", "").split(";") if u.strip()}
+    if user["role"] != "admin" and user["username"].lower() not in autorizados:
+        raise GestionError("El motivo «Miss» solo lo clasifica el administrador o un usuario autorizado en Parámetros.", 403)
+
+
 def cambiar_caso(conn, user, key: str, body: dict) -> int:
     row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
     if not row:
@@ -33,6 +47,7 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
     bloqueos.exigir(conn, user, key)
     old = dict(row)
     changes = normalizar(body)
+    _exigir_miss(conn, user, old, changes)
     bloq = protegidas_bloqueadas(user, old, changes)
     if bloq:
         nombres = " y ".join(NOMBRE[f] for f in bloq)
@@ -43,6 +58,11 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
         changes["responsable"] = bloqueos.nombre_de(user)      # quien edita un caso pendiente queda como responsable
         diff = calcular(old, changes)
     guardar(conn, user, key, diff)
+    if any(k in diff for k in CAMPOS_RESERVA):
+        if "sku_reemplazo" in diff or "propuesta" in diff:   # cambió el SKU o la solución: vale de nuevo la reserva automática
+            conn.defer("UPDATE cases SET reserva_por=NULL WHERE key_notif=? AND reserva_por IN (?, ?)",
+                       (key, reemplazos.LIBERADA, reemplazos.VENCIDA))
+        reemplazos.sincronizar_reservas(conn, user)
     return len(diff)
 
 
@@ -193,6 +213,8 @@ def lote_aplicar(conn, user, keys: list, cambios: dict, comentario: str = None, 
                (json.dumps(hechos, ensure_ascii=False), json.dumps(coment_ids), lid))
     audit(conn, user, "lote", str(lid), {"casos": len(plan), "con_cambios": len(hechos), "comentarios": len(coment_ids),
                                          "omitidos": len(omitidos)})
+    if any(k in h["diff"] for h in hechos for k in CAMPOS_RESERVA):
+        reemplazos.sincronizar_reservas(conn, user)
     return {"id": lid, "con_cambios": len(hechos), "comentarios": len(coment_ids), "omitidos": omitidos}
 
 
@@ -243,4 +265,5 @@ def lote_deshacer(conn, user, lid: int) -> dict:
     ids = json.loads(r["comentarios"] or "[]")       # los comentarios no se borran (bitácora): quedan
     conn.defer("UPDATE lotes SET deshecho_at=?, deshecho_por=? WHERE id=?", (now_iso(), user["username"], lid))
     audit(conn, user, "lote_deshecho", str(lid), {"casos": revertidos, "campos_saltados": saltados})
+    reemplazos.sincronizar_reservas(conn, user)
     return {"casos": revertidos, "campos_saltados": saltados, "comentarios_quedan": len(ids)}

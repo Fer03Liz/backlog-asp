@@ -64,6 +64,13 @@ def email_groups(conn, ctx, firma: str) -> list:
     def ref(c):
         return f"Notificación {c['notifctn']}-{int(c['line_item'] or 0):02d} | Parte {c.get('assembly') or '—'}"
 
+    def eta(c):
+        """ETA estimada = ETA de Apple + el plazo de tolerancia (2 días). Solo si aún no pasó: una fecha vencida no se promete."""
+        lim = d(c.get("limite_fr"))
+        if not lim:       # Apple aún no da ETA: se promete una fecha a N días hábiles, marcada como estimada
+            lim = ctx.cal.add_business_days(t, int(ctx.settings.get("eta_sin_fecha_dias", "10")))
+        return f" | ETA estimada: {fmt(lim)}" if lim >= t else ""
+
     out = []
     for ship_to, g in groups.items():
         for rows in g.values():
@@ -75,7 +82,7 @@ def email_groups(conn, ctx, firma: str) -> list:
             def confirmar(c):
                 tipo = f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else ""
                 sku = f" | Reemplazo: {c['sku_reemplazo']}" if c.get("sku_reemplazo") else ""
-                return f"- {ref(c)} | Solución: {c['propuesta']}{tipo}{sku}"
+                return f"- {ref(c)} | Solución: {c['propuesta']}{tipo}{sku}{eta(c)}"
             parts.append("Confirme con su cliente (Apple ya aprobó el reemplazo; necesitamos que su cliente acepte el cambio "
                          "y nos responda este correo)\n" + "\n".join(confirmar(c) for c in g["confirmar"]))
         if g["fecha"]:
@@ -83,10 +90,10 @@ def email_groups(conn, ctx, firma: str) -> list:
                 f"- {ref(c)} | Despacho estimado: {fmt(d(c['fecha_cliente']))}" for c in g["fecha"]))
         if g["arribo"]:
             parts.append("En espera de arribo de la pieza a Colombia (ya viene en tránsito; le damos la fecha cuando llegue)\n" + "\n".join(
-                f"- {ref(c)}" + (f" | Reemplazo: {c['sku_reemplazo']}" if c.get("sku_reemplazo") else "") for c in g["arribo"]))
+                f"- {ref(c)}" + (f" | Reemplazo: {c['sku_reemplazo']}" if c.get("sku_reemplazo") else "") + eta(c) for c in g["arribo"]))
         if g["gestion"]:
-            parts.append("En gestión (le informaremos la fecha cuando tengamos el repuesto)\n" + "\n".join(
-                f"- {ref(c)}" for c in g["gestion"]))
+            parts.append("En gestión (la ETA es estimada; le confirmaremos la fecha cuando tengamos el repuesto)\n" + "\n".join(
+                f"- {ref(c)}{eta(c)}" for c in g["gestion"]))
         if g["despachados"]:
             parts.append("Despachados\n" + "\n".join(
                 f"- {ref(c)} | Despachado el {fmt(d(c['fecha_despacho']))}" for c in g["despachados"]))

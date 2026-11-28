@@ -16,7 +16,7 @@ N = "FLOAT"
 TABLAS = {
     "users": f"""id INT IDENTITY(1,1) PRIMARY KEY, username NVARCHAR(64) NOT NULL UNIQUE, full_name {T},
         pw_hash NVARCHAR(200) NOT NULL,
-        role NVARCHAR(10) NOT NULL CONSTRAINT ck_users_role CHECK(role IN ('admin','supervisor','comprador','atencion')),
+        role NVARCHAR(10) NOT NULL CONSTRAINT ck_users_role CHECK(role IN ('admin','supervisor','comprador','atencion','logistica')),
         active INT NOT NULL DEFAULT 1, failed_attempts INT NOT NULL DEFAULT 0, locked_until {D},
         must_change_pw INT NOT NULL DEFAULT 0, created_at {D} NOT NULL""",
     "sessions": f"""token_hash NVARCHAR(64) PRIMARY KEY, user_id INT NOT NULL REFERENCES [{{s}}].[users](id),
@@ -125,6 +125,7 @@ MIGRACIONES: list = [
     ("cases", "reserva_sku", T), ("cases", "reserva_at", D), ("cases", "reserva_por", "NVARCHAR(64)"),
     ("users", "tema", "NVARCHAR(20)"),                   # color de fondo que eligió la persona (catálogo TEMAS)
     ("cases", "motivo", "NVARCHAR(60)"),                  # motivo del backlog (catálogo MOTIVOS)
+    ("cases", "reserva_iwm", D),                          # día en que logística confirmó la reserva hecha en IWM
     ("cases", "reserva_correo", D),                       # día del correo al jefe de logística para reservar en IWM
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
@@ -158,7 +159,7 @@ def _migrar_roles(conn, s: str) -> None:
     """Roles nuevos (admin, supervisor, comprador, atención). Idempotente: no hace nada si ya está migrado."""
     hay = conn.execute(
         "SELECT 1 x FROM sys.check_constraints WHERE name = N'ck_users_role' AND parent_object_id = OBJECT_ID(?) "
-        "AND definition LIKE N'%supervisor%'", (f"[{s}].[users]",)).fetchone()
+        "AND definition LIKE N'%logistica%'", (f"[{s}].[users]",)).fetchone()
     if hay:
         return
     viejas = conn.execute(

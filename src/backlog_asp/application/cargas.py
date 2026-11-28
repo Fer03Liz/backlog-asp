@@ -12,7 +12,7 @@ from ..domain.abastecimiento import date_from_name
 from ..domain.errores import LoadError
 from ..domain.partes import norm_part, parse_parts, parse_tracking
 from .archivos import _empty, columns, pick, read_raw, read_table, require, to_date, to_num, to_str
-from .auditoria import audit, now_iso
+from .auditoria import audit, get_settings, now_iso
 
 BACKLOG_REQUIRED = ["Key_Notif", "Notifctn", "Line_item", "Assembly", "Description_Assembly", "Created_on",
                     "PO_Number", "Ship_to", "List_Name", "Warranty_coverage", "Report_date", "Repair Strategy",
@@ -186,6 +186,13 @@ def load_prices(conn, data: bytes, name: str, user) -> dict:
         if not any(vals.values()):
             continue
         precios[part.upper()] = vals
+    # Un archivo con muchas menos partes que la tabla actual (por ejemplo con #DIV/0!) no reemplaza los precios vigentes.
+    actuales = conn.execute("SELECT COUNT(*) n FROM prices").fetchone()["n"]
+    max_caida = int(get_settings(conn).get("precios_caida_max_pct", "20"))
+    if actuales and len(precios) < actuales * (100 - max_caida) / 100:
+        raise LoadError(f"El archivo de precios trae {len(precios)} partes y la tabla actual tiene {actuales}: "
+                        f"es más de {max_caida}% menos. Revise que no tenga errores (#DIV/0!) o filtros; "
+                        "los precios vigentes no se cambiaron.")
     conn.execute("DELETE FROM prices")
     conn.executemany(
         """INSERT INTO prices(part, part_norm, stocking, exchange, battery, display, display_backglass,

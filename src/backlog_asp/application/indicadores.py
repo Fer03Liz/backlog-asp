@@ -1,4 +1,4 @@
-"""Indicadores del tablero: fill rate, aging, flujo diario, tiendas y valor del backlog."""
+"""Indicadores del tablero: cumplimiento de la primera ETA (la clave `fill_rate` se conserva; no es el Fill Rate del SOW), aging, flujo diario, tiendas y valor del backlog."""
 import json
 from collections import defaultdict
 from datetime import timedelta
@@ -23,7 +23,7 @@ def kpis(conn, ctx) -> dict:
         vals = [c["precio"] for c in rows if c["precio"] is not None]
         return {"total": round(sum(vals), 2), "con_precio": len(vals), "sin_precio": len(rows) - len(vals)}
 
-    # Fill rate: líneas cuya primera ETA de Apple ya pasó (últimos 30 días); a tiempo si se despacharon
+    # Cumplimiento de 1ª ETA (clave fill_rate; NO es el Fill Rate del SOW, que mide disponibilidad en inventario): líneas cuya primera ETA de Apple ya pasó (últimos 30 días); a tiempo si se despacharon
     # en esa ETA o antes. La primera ETA no se mueve aunque Apple la corra después.
     first = primera[0]["m"] if primera else None
     start = max(t - timedelta(days=30), d(first)) if first else t - timedelta(days=30)

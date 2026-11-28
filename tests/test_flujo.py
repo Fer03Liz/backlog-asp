@@ -249,7 +249,7 @@ def test_flujo_completo(app):
     assert c.get(f"/api/cases/{k2}").json()["caso"]["fecha_despacho"] == otra
     assert cs.get("/api/users").status_code == 403 and cs.get("/api/settings").status_code == 200
     assert cs.patch(f"/api/cases/{k2}", json={"fecha_despacho": me["hoy"]}, headers=hs).status_code == 200   # supervisor sí puede
-    assert c.get("/api/me").json()["roles"] == ["admin", "supervisor", "comprador", "atencion"]
+    assert c.get("/api/me").json()["roles"] == ["admin", "supervisor", "comprador", "atencion", "logistica"]
     assert c.post("/api/users", json={"username": "x.acm", "full_name": "x", "password": "ClaveXacm20261", "role": "acm"}, headers=H).status_code == 422
 
     # caso_calculado (la que lee Power BI): una fila por caso y con estado de la tienda
@@ -412,3 +412,163 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert me["full_name"] == "Ana María Pérez" and "Atención al cliente ASP" in me["firma"]
     assert "Tel. 300 000 0000" in next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)["body"]
     assert ca.put("/api/me/perfil", json={"full_name": " ", "firma": ""}, headers=ha).status_code == 422
+
+
+def test_ajustes_sow1(app):
+    """Cambios de la rama sow1: motivo Crédito, sin sustituto del Parts Data, precios protegidos y ETA + 2 días en el correo."""
+    from backlog_asp.application.contexto import Context
+    from backlog_asp.domain.calendario import fmt, d
+
+    # El sustituto del Parts Data ya no cuenta (SOW 6.1.8): solo vale el listado oficial de Apple
+    ctx = Context.__new__(Context)
+    ctx.sust_por_parte, ctx.lista_oficial = {}, False
+    ctx.parts_norm = {"661-1": {"substitute": "661-2"}}
+    assert ctx.sustitutos("661-1") == []
+
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    ua = _usuario("atencion", "Ana Sow1", "ClaveAtencion2028")
+    ca, ha = entrar(app, ua, "ClaveAtencion2028")
+    casos = c.get("/api/cases").json()["casos"]
+    abierto = next(x for x in casos if not x["fecha_despacho"] and x["source_status"] == "abierto")
+    assert "Crédito (cuenta retenida)" in c.get("/api/me").json()["motivos"]
+
+    # Motivo Crédito: lo acepta el catálogo
+    k = abierto["key_notif"]
+    c.post(f"/api/cases/{k}/liberar", json={"forzar": True}, headers=H)
+    r = c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Crédito (cuenta retenida)"
+
+    # Precios: un archivo con muchas menos partes que la tabla vigente se rechaza y no la reemplaza
+    pocos = "Part,Precio de inventario,Precio de intercambio\n661-40000,100000,50000\n"
+    r = c.post("/api/upload/precios", files={"file": ("precios_malo.csv", pocos.encode())}, headers=H)
+    assert r.status_code >= 400 and "menos" in r.text, r.text
+    assert c.get("/api/cases").json()["casos"], "los casos siguen ahí tras el rechazo"
+
+    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció
+    por_ref = {f"Notificación {x['notifctn']}-{int(x['line_item'] or 0):02d}": x for x in casos}
+    vistas = 0
+    for g in ca.get("/api/emails").json()["grupos"]:
+        for linea in g["body"].splitlines():
+            if not linea.startswith("- Notificación") or "Despacho estimado" in linea or "Despachado el" in linea:
+                continue
+            x = por_ref[linea[2:].split(" | ")[0]]
+            lim = d(x["limite_fr"])
+            if lim and lim >= HOY:
+                assert f"ETA estimada: {fmt(lim)}" in linea, linea
+                vistas += 1
+            else:
+                assert "ETA estimada" not in linea, linea
+    assert vistas > 0
+
+
+def test_reserva_automatica_sow1(app):
+    """Un reemplazo propuesto reserva solo una unidad libre; sin unidades queda pendiente y se reserva al liberarse."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    libres = [x for x in c.get("/api/cases").json()["casos"]
+              if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta") and not x.get("reserva_sku")]
+    a, b = libres[-1]["key_notif"], libres[-2]["key_notif"]
+    sku = "661-40005"                                   # el inventario de prueba tiene 1 unidad
+    assert c.patch(f"/api/cases/{a}", json={"propuesta": "WUR", "sku_reemplazo": sku}, headers=H).status_code == 200
+    ca_ = c.get(f"/api/cases/{a}").json()["caso"]
+    assert ca_["reserva_sku"] == sku and ca_["reserva_por"] == "Automática" and ca_["aprobacion_kam"] == "Pendiente"
+    # el segundo no tiene unidad libre: reserva pendiente con alerta
+    assert c.patch(f"/api/cases/{b}", json={"propuesta": "FG", "sku_reemplazo": sku}, headers=H).status_code == 200
+    cb = c.get(f"/api/cases/{b}").json()["caso"]
+    assert not cb["reserva_sku"] and any(x["code"] == "RESERVA_PENDIENTE" for x in cb["alerts"])
+    # sin SKU no hay qué reservar: alerta
+    libres2 = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta")]
+    k3 = libres2[-1]["key_notif"]
+    assert c.patch(f"/api/cases/{k3}", json={"propuesta": "WUR"}, headers=H).status_code == 200
+    assert any(x["code"] == "REEMPLAZO_SIN_SKU" for x in c.get(f"/api/cases/{k3}").json()["caso"]["alerts"])
+    # la ACM rechaza el primero: se libera y la unidad pasa al segundo
+    assert c.patch(f"/api/cases/{a}", json={"aprobacion_kam": "Rechazada"}, headers=H).status_code == 200
+    assert not c.get(f"/api/cases/{a}").json()["caso"]["reserva_sku"]
+    assert c.get(f"/api/cases/{b}").json()["caso"]["reserva_sku"] == sku
+    # la reserva automática aparece en el correo a logística
+    assert b in c.get("/api/emails-internos").json()["logistica"]["casos"]
+    # liberada a mano, el sistema no la vuelve a hacer
+    assert c.delete(f"/api/cases/{b}/reserva", headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{b}", json={"estado": "En autorización"}, headers=H).status_code in (200,)
+    assert not c.get(f"/api/cases/{b}").json()["caso"]["reserva_sku"]
+
+
+def test_inventario_formato_boh_sap(app):
+    """El informe BOH de SAP trae Material Number (código SAP) y MPN: la parte es el MPN y la cantidad, Available Quantity."""
+    import io
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Material Number", "Material Description", "Manufacturer Part Number (MPN)", "Available Quantity",
+               "OH received", "Committed Quantity", "Quantity Door Logged not Received", "Maximum Stock Level"])
+    ws.append(["2774317", "SVC,ADAPTER,60W", "661-6403", "                  0", "0", "                  0", "                  0", 0])
+    ws.append(["2774999", "SVC,TEST", "661-21991", "                  2", "2", "                  0", "                  0", 5])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = c.post("/api/upload/inventario", files={"file": ("CO_ASP_BOH.xlsx", buf.getvalue())}, data={"fecha": "2026-11-28"}, headers=H)
+    assert r.status_code == 200, r.text
+    res = r.json()["resultado"]
+    assert res["partes"] == 1 and res["unidades"] == 2 and "reservas" in res
+
+
+def test_decisiones_ferxxo_28nov(app):
+    """Vencimiento de reservas (15 días), «Miss» restringido, rol logística y festivos de EE. UU."""
+    from datetime import date
+    from backlog_asp.domain.calendario import holidays_us
+    assert date(2026, 11, 26) in holidays_us(2026) and date(2026, 7, 3) in holidays_us(2026)   # Thanksgiving; 4-jul sábado → viernes
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    libres = [x for x in c.get("/api/cases").json()["casos"]
+              if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta") and not x.get("reserva_sku")]
+    k = libres[-3]["key_notif"]
+    miss = "Miss (estaba en el TSL y no se pidió)"
+    assert c.patch(f"/api/cases/{k}", json={"motivo": miss}, headers=H).status_code == 200            # admin sí
+    uj = _usuario("comprador", "Jose Sow1", "ClaveJose2028")
+    cj, HJ = entrar(app, uj, "ClaveJose2028")
+    k2 = libres[-4]["key_notif"]
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 403            # no autorizado
+    assert c.put("/api/settings", json={"settings": {"miss_usuarios": uj}}, headers=H).status_code == 200
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 200            # ya autorizado
+    # logística: confirma la reserva en IWM pero no edita casos
+    ul = _usuario("logistica", "Logi Sow1", "ClaveLogi2028")
+    cl, HL = entrar(app, ul, "ClaveLogi2028")
+    sku = "661-40009"
+    assert c.post("/api/upload/inventario", files={"file": ("inv_extra.csv", b"Parte,Cantidad\n661-40009,2\n")}, data={"fecha": "2099-01-01"}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "WUR", "sku_reemplazo": sku}, headers=H).status_code == 200
+    _c = c.get(f"/api/cases/{k}").json()["caso"]
+    assert _c["reserva_sku"] == sku, (_c["alerts"], _c["propuesta"], _c["sku_reemplazo"], _c["aprobacion_kam"])
+    assert cl.patch(f"/api/cases/{k}", json={"estado": "En gestión"}, headers=HL).status_code == 403
+    assert cl.post(f"/api/cases/{k}/reserva-iwm", headers=HL).status_code == 200
+    # a los 15 días sin aprobación de la ACM, la reserva vence y no se rehace sola
+    from backlog_asp.application import reemplazos
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET reserva_at='2000-01-01' WHERE key_notif=?", (k,))
+        conn.commit()
+        out = reemplazos.sincronizar_reservas(conn, {"id": 1, "username": "sistema", "role": "admin"})
+        conn.commit()
+    finally:
+        conn.close()
+    assert k in out["liberadas"]
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert not caso["reserva_sku"] and caso["reserva_por"] == "Vencida"
+
+
+def test_inventario_formato_onhand_ceva(app):
+    """Informe ONHAND de CEVA: disponible = Qty On Hand − Qty Allocated; ignora ONHAND-REAL y el pendiente por ingresar."""
+    import io
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["SKU", "Description", "ONHAND-REAL", "Qty On Hand", "Qty Allocated", "Pendiente por ingresar", "TSL"])
+    ws.append(["661-21991", "BATTERY IPHONE 13", 489, 503, 14, 0, 903])
+    ws.append(["LZ661-45269", "SVC,IPHONE 16", 1, 1, 1, 0, 0])
+    ws.append(["661-17555", "20W ADAPTER", 12, 8, 0, 4, 22])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = c.post("/api/upload/inventario", files={"file": ("ONHANDCEVA-DICIEMBRE01.xlsx", buf.getvalue())}, data={"fecha": "2099-02-01"}, headers=H)
+    assert r.status_code == 200, r.text
+    res = r.json()["resultado"]
+    assert res["partes"] == 2 and res["unidades"] == 489 + 8
+

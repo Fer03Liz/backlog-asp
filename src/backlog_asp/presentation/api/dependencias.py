@@ -45,6 +45,7 @@ def require(*roles):
 
 EDITORS = require(*acceso.EDITORES)
 APROBADORES = require(*acceso.APROBADORES)
+LOGISTICA = require(*acceso.LOGISTICA)
 CORREOS = require(*acceso.CORREOS)
 ADMINS = require("admin")
 INTERNOS = require(*acceso.ROLES_INTERNOS)

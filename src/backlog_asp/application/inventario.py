@@ -1,7 +1,7 @@
 """Inventario propio (on hand de Ingram): carga, asignación a casos y resumen.
 
 Todavía no hay un formato oficial, así que la carga reconoce columnas por nombre:
-parte (Material, Part Number, Número de pieza, SKU…), cantidad (Libre utilización, Unrestricted, On hand,
+parte (MPN del informe BOH de SAP, Material, Part Number, Número de pieza, SKU…), cantidad (Available Quantity del BOH, Libre utilización, Unrestricted, On hand,
 Cantidad, Qty…) y, si vienen, bodega y descripción. El encabezado puede estar en cualquiera de las 10 primeras filas.
 
 Con el inventario cargado, las unidades se reparten entre los casos pendientes por prioridad
@@ -25,10 +25,10 @@ from .archivos import read_raw, to_num, to_str
 from .auditoria import audit
 from .cargas import check_order, register_load
 
-COL_PARTE = ("material", "material num", "material number", "numero de material", "material no", "part", "part number",
+COL_PARTE = ("manufacturer part number (mpn)", "manufacturer part number", "mpn", "material", "material num", "material number", "numero de material", "material no", "part", "part number",
              "parte", "numero de parte", "numero de pieza", "sku", "assembly", "prod_id", "item", "codigo", "referencia")
 COL_CANT = ("libre utilizacion", "unrestricted", "unrestricted stock", "unrestr. use", "on hand", "onhand", "oh",
-            "disponible", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo")
+            "disponible", "available quantity", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo")
 COL_BODEGA = ("almacen", "storage location", "sloc", "bodega", "location", "ubicacion", "centro", "plant")
 COL_DESC = ("descripcion", "texto breve de material", "material description", "description", "part description")
 
@@ -55,8 +55,14 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
     for i in range(min(10, len(raw))):
         headers = [_norm(v) for v in raw.iloc[i].tolist()]
         p, q = _col(headers, COL_PARTE), _col(headers, COL_CANT)
+        # Informe ONHAND de CEVA: lo que se puede despachar es lo físico (Qty On Hand) menos lo ya asignado a pedidos (Qty Allocated)
+        fis, asig = _col(headers, ("qty on hand",)), _col(headers, ("qty allocated",))
+        if p is not None and fis is not None and asig is not None:
+            q = fis
+        else:
+            asig = None
         if p is not None and q is not None:
-            fila, cols = i, {"parte": p, "cantidad": q, "bodega": _col(headers, COL_BODEGA), "desc": _col(headers, COL_DESC)}
+            fila, cols = i, {"parte": p, "cantidad": q, "bodega": _col(headers, COL_BODEGA), "desc": _col(headers, COL_DESC), "asignada": asig}
             nombres = [str(v).replace("\n", " ").strip() for v in raw.iloc[i].tolist()]
             break
     if fila is None:
@@ -67,6 +73,8 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
     for row in raw.iloc[fila + 1:].itertuples(index=False):
         part = (to_str(row[cols["parte"]]) or "").upper()
         qty = to_num(row[cols["cantidad"]])
+        if qty is not None and cols["asignada"] is not None:
+            qty -= to_num(row[cols["asignada"]]) or 0
         if not part or qty is None or qty <= 0 or not re.search(r"\d", part):
             continue
         bodega = to_str(row[cols["bodega"]]) if cols["bodega"] is not None else None

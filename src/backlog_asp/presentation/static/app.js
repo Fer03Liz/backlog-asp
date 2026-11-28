@@ -101,7 +101,7 @@ function pintarFuentes() {
   vaciar($('#fuentes')).append(
     h('span', {}, 'Hoy: ', h('strong', {}, fecha(hoyISO()))),
     item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('Precios', u.precios), item('Sustitutos', u.sustitutos || u.partes), item('Tiendas', u.shipto),
-    h('span', {}, `Fill rate: despachado en la primera ETA o antes · Plazo de alertas: ETA + ${S.me.tolerancia} días`),
+    h('span', {}, `Cumplimiento de 1ª ETA: despachado en la primera ETA o antes · Plazo de alertas: ETA + ${S.me.tolerancia} días`),
   );
 }
 
@@ -475,7 +475,7 @@ async function abrirDetalle(key) {
     dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente})`),
     dato(c.fecha_despacho ? 'Despachado' : 'Despacho posible', fechaLarga(c.despacho_posible)),
     dato('Límite (ETA + tolerancia)', fechaLarga(c.limite_fr)),
-    dato('Meta de fill rate (primera ETA)', fechaLarga(c.eta_first || c.eta_jenny)),
+    dato('Meta de cumplimiento (primera ETA)', fechaLarga(c.eta_first || c.eta_jenny)),
     dato('Fecha para la tienda', fechaLarga(c.fecha_cliente), c.fecha_comunicada ? ` (última comunicada: ${fechaLarga(c.fecha_comunicada)})` : ''),
     dato('Edad', c.edad === null ? '—' : `${c.edad} días desde la creación`),
     dato(c.fecha_despacho ? 'Edad al despacho' : 'Edad al despacho (proyectada)', c.edad_despacho === null ? '—' : `${c.edad_despacho} días`),
@@ -672,14 +672,14 @@ async function pintarIndicadores() {
   v.append(h('div', { class: 'tira' },
     cifra(k.aging.backlog_prom === null ? '—' : `${k.aging.backlog_prom} d`, `aging promedio del backlog (${k.aging.backlog_lineas} líneas por despachar)`, 'principal'),
     cifra(k.aging.despacho_prom === null ? '—' : `${k.aging.despacho_prom} d`, k.aging.despacho_prom === null ? 'aging promedio de despacho: registre fechas de despacho' : `aging promedio de despacho (${k.aging.despachadas_30d} despachadas en 30 días)`),
-    cifra(fr.valor === null ? '—' : `${fr.valor}%`, fr.valor === null ? 'fill rate: registre fechas de despacho para calcularlo' : `fill rate: despachadas en la ETA o antes (${fr.a_tiempo} de ${fr.evaluadas})`),
+    cifra(fr.valor === null ? '—' : `${fr.valor}%`, fr.valor === null ? 'cumplimiento de 1ª ETA: registre fechas de despacho para calcularlo' : `cumplimiento de 1ª ETA: despachadas en la ETA o antes (${fr.a_tiempo} de ${fr.evaluadas})`),
     cifra(k.proyeccion.en_riesgo, `en riesgo de ${k.proyeccion.vencen_7d} que vencen en 7 días`, k.proyeccion.en_riesgo ? 'alerta-cifra' : ''),
     cifra(k.pendientes_despacho, `líneas por despachar (${k.reparaciones} reparaciones)`),
     S.me.ver_precios ? cifra(dinero(k.valor.total, k.moneda), k.valor.sin_precio ? `valor pendiente (${k.valor.sin_precio} líneas sin precio)` : 'valor pendiente') : null,
     cifra(k.oh.total, `OH por despachar (${k.oh.demorados} demorados)`, k.oh.demorados ? 'alerta-cifra' : ''),
     cifra(k.kam.pendientes, k.kam.dias_prom === null ? 'esperando al Apple Care Manager' : `esperando al Apple Care Manager (${k.kam.dias_prom} días prom.)`),
   ));
-  v.append(h('p', { class: 'nota' }, `Aging del backlog: días promedio desde la creación de las líneas por despachar. Aging de despacho: días promedio de la creación al despacho, en lo despachado los últimos 30 días. Fill rate: líneas cuya primera ETA de Apple pasó desde el ${fecha(fr.desde)}; a tiempo si se despacharon en esa ETA o antes.`,
+  v.append(h('p', { class: 'nota' }, `Aging del backlog: días promedio desde la creación de las líneas por despachar. Aging de despacho: días promedio de la creación al despacho, en lo despachado los últimos 30 días. Cumplimiento de 1ª ETA (no es el Fill Rate del SOW): líneas cuya primera ETA de Apple pasó desde el ${fecha(fr.desde)}; a tiempo si se despacharon en esa ETA o antes.`,
     fr.sin_registro ? ` ${fr.sin_registro} líneas salieron del reporte sin fecha de despacho y no se cuentan.` : ''));
 
   const ti = k.tiendas;
@@ -1343,7 +1343,7 @@ function resumenCarga(kind, r) {
   return `${r.tiendas} tiendas cargadas${r.inactivas_omitidas ? ` (${r.inactivas_omitidas} inactivas omitidas)` : ''}${r.con_copia ? ', con correo y copia' : ''}.`;
 }
 
-const ROL_NOMBRE = { admin: 'Administrador', supervisor: 'Supervisor', comprador: 'Comprador', atencion: 'Atención al cliente' };
+const ROL_NOMBRE = { admin: 'Administrador', supervisor: 'Supervisor', comprador: 'Comprador', atencion: 'Atención al cliente', logistica: 'Logística' };
 
 const intentarHist = intentar(async () => {
   const el = $('#historial'); if (!el) return;

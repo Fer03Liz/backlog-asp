@@ -4,7 +4,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ....application import acceso, bloqueos, casos, contexto, gestion, reemplazos
-from ..dependencias import EDITORS, INTERNOS, current_user, date_or_none, get_db
+from ..dependencias import EDITORS, INTERNOS, LOGISTICA, current_user, date_or_none, get_db
 
 router = APIRouter()
 
@@ -64,6 +64,14 @@ class ReservaIn(BaseModel):
 def reserve_part(key: str, body: ReservaIn, user=Depends(EDITORS), conn=Depends(get_db)):
     """Aparta una unidad del inventario propio para este caso; el jefe de logística la reserva en IWM."""
     reemplazos.reservar(conn, user, key, body.sku)
+    conn.commit()
+    return {"ok": True}
+
+
+@router.post("/api/cases/{key}/reserva-iwm")
+def confirm_iwm(key: str, user=Depends(LOGISTICA), conn=Depends(get_db)):
+    """Logística confirma que reservó la pieza en IWM."""
+    reemplazos.confirmar_iwm(conn, user, key)
     conn.commit()
     return {"ok": True}
 
