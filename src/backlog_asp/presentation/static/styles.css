@@ -371,4 +371,10 @@ tr.fila .punto.ok { background: var(--verde); }
 .t-claro .muestra { background: #f1f4f8; }
 .t-oscuro .muestra { background: #12171d; }
 .t-morado .muestra { background: #6a35c2; }
-.t-rosado .muestra { background: #e8639a; }
+.t-rosado .muestra { background: #e8639a; }
+
+/* ---------- reportes */
+#v-reportes .rejilla .bloque { border: 1px solid var(--linea); border-radius: var(--radio); }
+#v-reportes .bloque p { margin: 0 0 6px; font-size: 13px; }
+#reporte-vista .marco { max-height: 60vh; }
+#reporte-vista td, #reporte-vista th { white-space: nowrap; font-size: 12.5px; padding: 6px 8px; }

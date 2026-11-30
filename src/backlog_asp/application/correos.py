@@ -32,13 +32,39 @@ def _lista(*valores) -> list:
     return out
 
 
+def eta_estimada(c, ctx) -> tuple:
+    """ETA que se le promete a la tienda (SOW 6.1.7: una ETA por parte). ETA de Apple + el plazo de tolerancia;
+    si Apple no da ETA o esa fecha ya pasó, N días hábiles desde hoy (una fecha vencida no se promete)."""
+    lim = d(c.get("limite_fr"))
+    if lim and lim >= ctx.today:
+        return lim, "apple"
+    return ctx.cal.add_business_days(ctx.today, int(ctx.settings.get("eta_sin_fecha_dias", "10"))), "sin_eta"
+
+
+def grupo_tienda(c, ctx, transit_days: int, horizon) -> str:
+    """Bloque del correo a la tienda para un caso pendiente: confirmar, fecha (por despachar), arribo o gestión."""
+    if c["reemplazo_pendiente"]:       # la ACM aún no aprueba (o rechazó) o falta el visto bueno del cliente
+        aprobado = c.get("aprobacion_kam") == "Aprobada" and c.get("confirmacion_cliente") == "Pendiente"
+        return "confirmar" if aprobado else "gestion"
+    en_bodega = c["llegada_fuente"] in ("Recibido", "En inventario", "Inventario propio")
+    transito = (transit_days > 0 and c["llegada_fuente"] == "KGB (guía)" and c["nivel"] != "rojo"
+                and d(c["llegada"]) <= horizon)
+    sku = norm_part(c.get("sku_reemplazo"))
+    trazada = c["kgb_match"] in ("guia_parte", "guia_sustituto") or bool(sku and sku in ctx.kgb_by_part)
+    return "fecha" if en_bodega or transito else "arribo" if trazada else "gestion"
+
+
+def parametros_tienda(ctx) -> tuple:
+    transit_days = int(ctx.settings.get("email_transit_days", "0"))
+    return transit_days, ctx.cal.add_business_days(ctx.today, transit_days)
+
+
 def email_groups(conn, ctx, firma: str) -> list:
     t = ctx.today
-    transit_days = int(ctx.settings.get("email_transit_days", "0"))
+    transit_days, horizon = parametros_tienda(ctx)
     last_sent = {r["ship_to"]: r["at"][:10] for r in conn.execute(
         "SELECT ship_to, MAX(at) at FROM emails_log GROUP BY ship_to")}
     default_since = iso(ctx.cal.prev_business_before(t))
-    horizon = ctx.cal.add_business_days(t, transit_days)
     contactos = defaultdict(lambda: {"Para": [], "CC": []})
     for r in conn.execute("SELECT ship_to, email, tipo FROM contactos WHERE activo=1 ORDER BY id"):
         contactos[r["ship_to"]][r["tipo"]].append(r["email"])
@@ -49,27 +75,13 @@ def email_groups(conn, ctx, firma: str) -> list:
             if c["fecha_despacho"] >= last_sent.get(c["ship_to"], default_since):
                 groups[c["ship_to"]]["despachados"].append(c)
         elif c["pendiente"]:
-            g = groups[c["ship_to"]]
-            if c["reemplazo_pendiente"]:   # la ACM aún no aprueba (o rechazó) o falta el visto bueno del cliente
-                aprobado = c.get("aprobacion_kam") == "Aprobada" and c.get("confirmacion_cliente") == "Pendiente"
-                g["confirmar" if aprobado else "gestion"].append(c)
-                continue
-            en_bodega = c["llegada_fuente"] in ("Recibido", "En inventario", "Inventario propio")
-            transito = (transit_days > 0 and c["llegada_fuente"] == "KGB (guía)" and c["nivel"] != "rojo"
-                        and d(c["llegada"]) <= horizon)
-            sku = norm_part(c.get("sku_reemplazo"))
-            trazada = c["kgb_match"] in ("guia_parte", "guia_sustituto") or bool(sku and sku in ctx.kgb_by_part)
-            g["fecha" if en_bodega or transito else "arribo" if trazada else "gestion"].append(c)
+            groups[c["ship_to"]][grupo_tienda(c, ctx, transit_days, horizon)].append(c)
 
     def ref(c):
         return f"Notificación {c['notifctn']}-{int(c['line_item'] or 0):02d} | Parte {c.get('assembly') or '—'}"
 
     def eta(c):
-        """ETA estimada = ETA de Apple + el plazo de tolerancia (2 días). Solo si aún no pasó: una fecha vencida no se promete."""
-        lim = d(c.get("limite_fr"))
-        if not lim:       # Apple aún no da ETA: se promete una fecha a N días hábiles, marcada como estimada
-            lim = ctx.cal.add_business_days(t, int(ctx.settings.get("eta_sin_fecha_dias", "10")))
-        return f" | ETA estimada: {fmt(lim)}" if lim >= t else ""
+        return f" | ETA estimada: {fmt(eta_estimada(c, ctx)[0])}"
 
     out = []
     for ship_to, g in groups.items():

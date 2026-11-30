@@ -105,7 +105,7 @@ function pintarFuentes() {
   );
 }
 
-const vistas = { casos: pintarCasos, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
+const vistas = { casos: pintarCasos, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
 function mostrar(tab) {
   if (tab !== 'casos') soltarCaso();
   document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
@@ -738,6 +738,87 @@ async function pintarIndicadores() {
         h('tbody', {}, k.top_tiendas.map((p) => h('tr', {}, h('td', {}, p.desc), h('td', { class: 'num' }, p.lineas),
           h('td', { class: 'num' }, p.rojas), h('td', { class: 'num' }, dinero(p.valor, k.moneda))))))),
   ));
+}
+
+// ------------------------------------------------------------------ reportes del SOW
+const R = { cat: null, vista: null, params: {} };
+const COBERTURA = { completo: ['Completo', 'despachado'], parcial: ['Parcial', 'novedad'] };
+
+async function pintarReportes() {
+  const v = vaciar($('#v-reportes'));
+  R.cat = await api('GET', '/api/reportes');
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Reportes del SOW'),
+    h('p', {}, 'Reportes que pide Apple (sección 11 y 6.1.7). Previsualice, revise las advertencias y descargue el Excel. '
+      + 'Los diarios son de la actividad del día hábil anterior y deben estar listos al inicio del día hábil siguiente; '
+      + 'cada reporte tarde o inexacto descuenta COP 105.000. Las descargas quedan en la bitácora.'),
+    h('div', { class: 'rejilla' }, R.cat.reportes.map(tarjetaReporte))));
+  v.append(h('div', { id: 'reporte-vista' }));
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Lo que no sale de la herramienta'),
+    h('p', {}, 'Estos reportes también los pide el SOW, pero necesitan datos que la herramienta no recibe.'),
+    h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Reporte', 'Cláusula', 'Frecuencia', 'Qué hace falta'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, R.cat.no_cubiertos.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.nombre)), h('td', {}, r.clausula),
+        h('td', {}, r.frecuencia), h('td', {}, r.necesita)))))));
+  if (R.vista) pintarVistaReporte(R.vista);
+}
+
+function tarjetaReporte(r) {
+  const p = R.params[r.id] || (R.params[r.id] = { desde: R.cat.desde, hasta: R.cat.hasta });
+  const [cob, cls] = COBERTURA[r.cobertura] || [r.cobertura, ''];
+  const ver = intentar(async (boton) => {
+    boton.disabled = true;
+    try {
+      const q = r.periodo ? `?desde=${p.desde}&hasta=${p.hasta}` : '';
+      R.vista = await api('GET', `/api/reportes/${r.id}${q}`);
+      pintarVistaReporte(R.vista);
+      $('#reporte-vista').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } finally { boton.disabled = false; }
+  });
+  const boton = h('button', { class: 'btn', type: 'button', onclick: () => ver(boton) }, 'Previsualizar');
+  return h('div', { class: 'bloque' },
+    h('h3', {}, r.nombre, ' ', h('span', { class: `etiqueta ${cls}` }, cob)),
+    h('p', { class: 'nota' }, `${r.clausula} · ${r.frecuencia}`),
+    h('p', {}, r.descripcion),
+    r.falta ? h('p', { class: 'nota' }, `Falta: ${r.falta}`) : null,
+    r.periodo ? h('div', { class: 'acciones' },
+      h('label', { class: 'campo' }, 'Desde', h('input', { type: 'date', value: p.desde, onchange: (e) => { p.desde = e.target.value; } })),
+      h('label', { class: 'campo' }, 'Hasta', h('input', { type: 'date', value: p.hasta, onchange: (e) => { p.hasta = e.target.value; } }))) : null,
+    h('div', { class: 'acciones' }, boton));
+}
+
+function celdaReporte(v, tipo) {
+  if (v === null || v === undefined || v === '') return h('td', {}, '—');
+  if (tipo === 'fecha') return h('td', { class: 'fecha' }, fechaLarga(String(v)));
+  if (tipo === 'num') return h('td', { class: 'num' }, Number(v).toLocaleString('es-CO', { maximumFractionDigits: 2 }));
+  return h('td', {}, String(v));
+}
+
+function pintarVistaReporte(rep) {
+  const caja = $('#reporte-vista');
+  if (!caja) return;
+  const periodo = rep.periodo ? (rep.desde === rep.hasta ? fechaLarga(rep.desde) : `${fechaLarga(rep.desde)} a ${fechaLarga(rep.hasta)}`) : `corte de hoy (${fechaLarga(rep.desde)})`;
+  const fuentes = Object.entries(rep.fuentes || {}).filter(([k]) => ['backlog', 'kgb', 'openorders', 'inventario'].includes(k))
+    .map(([k, f]) => `${{ backlog: 'Backlog', kgb: 'KGB', openorders: 'Open Orders', inventario: 'BOH' }[k]} ${fecha(f)}`).join(' · ');
+  const bajar = intentar(async (boton) => {
+    boton.disabled = true;
+    try {
+      const q = rep.periodo ? `?desde=${rep.desde}&hasta=${rep.hasta}` : '';
+      const r = await api('GET', `/api/reportes/${rep.id}/excel${q}`, undefined, true);
+      const nombre = (r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/);
+      descargar(await r.blob(), nombre ? nombre[1] : `${rep.id}.xlsx`);
+      aviso('Reporte descargado.');
+    } finally { boton.disabled = false; }
+  });
+  const boton = h('button', { class: 'btn', type: 'button', onclick: () => bajar(boton) }, 'Descargar Excel');
+  vaciar(caja).append(h('div', { class: 'panel' },
+    h('h2', {}, `Vista previa: ${rep.nombre}`),
+    h('p', {}, `${periodo} · ${rep.total} líneas · ${fuentes || 'sin archivos cargados'}`),
+    rep.advertencias.length ? h('div', {}, h('p', { class: 'resumen' }, h('b', {}, 'Revise antes de enviar')),
+      rep.advertencias.map((a) => h('div', { class: 'alerta ambar' }, a))) : h('div', { class: 'alerta info' }, 'Sin advertencias.'),
+    h('div', { class: 'acciones' }, boton, h('button', { class: 'btn sec', type: 'button', onclick: () => { R.vista = null; vaciar(caja); } }, 'Cerrar vista previa')),
+    rep.total ? h('div', { class: 'marco' }, h('table', {},
+      h('thead', {}, h('tr', {}, rep.columnas.map((c) => h('th', {}, c.titulo)))),
+      h('tbody', {}, rep.filas.map((f) => h('tr', {}, rep.columnas.map((c) => celdaReporte(f[c.titulo], c.tipo))))))) : h('p', { class: 'vacio' }, 'El reporte no tiene líneas para este periodo.'),
+    rep.recortado ? h('p', { class: 'nota' }, `La vista previa muestra las primeras ${rep.filas.length} líneas; el Excel trae las ${rep.total}.`) : null));
 }
 
 // ------------------------------------------------------------------ abastecimiento (bloque B)

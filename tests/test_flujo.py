@@ -554,8 +554,8 @@ def test_decisiones_ferxxo_28nov(app):
     assert not caso["reserva_sku"] and caso["reserva_por"] == "Vencida"
 
 
-def test_inventario_formato_onhand_ceva(app):
-    """Informe ONHAND de CEVA: disponible = Qty On Hand − Qty Allocated; ignora ONHAND-REAL y el pendiente por ingresar."""
+def test_inventario_rechaza_onhand_ceva(app):
+    """El ONHAND de CEVA es lo disponible para comprar: no se acepta como inventario propio."""
     import io
     import openpyxl
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
@@ -563,12 +563,46 @@ def test_inventario_formato_onhand_ceva(app):
     ws = wb.active
     ws.append(["SKU", "Description", "ONHAND-REAL", "Qty On Hand", "Qty Allocated", "Pendiente por ingresar", "TSL"])
     ws.append(["661-21991", "BATTERY IPHONE 13", 489, 503, 14, 0, 903])
-    ws.append(["LZ661-45269", "SVC,IPHONE 16", 1, 1, 1, 0, 0])
-    ws.append(["661-17555", "20W ADAPTER", 12, 8, 0, 4, 22])
     buf = io.BytesIO()
     wb.save(buf)
     r = c.post("/api/upload/inventario", files={"file": ("ONHANDCEVA-DICIEMBRE01.xlsx", buf.getvalue())}, data={"fecha": "2099-02-01"}, headers=H)
-    assert r.status_code == 200, r.text
-    res = r.json()["resultado"]
-    assert res["partes"] == 2 and res["unidades"] == 489 + 8
+    assert r.status_code >= 400 and "CEVA" in r.text
+
+
+def test_reportes_sow(app):
+    """Sección Reportes: catálogo, vista previa de cada reporte y descarga en Excel con la hoja de información."""
+    import io
+    from datetime import date, timedelta
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    cat = c.get("/api/reportes").json()
+    ids = [r["id"] for r in cat["reportes"]]
+    assert ids == ["backlog", "eta_tiendas", "inventario", "faltas", "despachos"] and cat["no_cubiertos"]
+    hoy = date.fromisoformat(cat["hoy"])
+    desde, hasta = (hoy - timedelta(days=30)).isoformat(), hoy.isoformat()
+    for rid in ids:
+        v = c.get(f"/api/reportes/{rid}", params={"desde": desde, "hasta": hasta})
+        assert v.status_code == 200, (rid, v.text)
+        v = v.json()
+        assert v["columnas"] and isinstance(v["advertencias"], list) and v["total"] >= len(v["filas"])
+        r = c.get(f"/api/reportes/{rid}/excel", params={"desde": desde, "hasta": hasta})
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
+        wb = openpyxl.load_workbook(io.BytesIO(r.content))
+        assert wb.sheetnames[1] == "Información"
+        assert wb.worksheets[0].max_row == v["total"] + 1
+        assert [x.value for x in wb.worksheets[0][1]] == [x["titulo"] for x in v["columnas"]]
+    back = c.get("/api/reportes/backlog").json()
+    pend = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
+    assert back["total"] == len(pend) and all(f["Resolution date"] for f in back["filas"])
+    assert c.get("/api/reportes/inventario").json()["total"] >= 1          # el inventario de prueba tiene partes
+    assert c.get("/api/reportes/faltas", params={"desde": hasta, "hasta": desde}).status_code == 422
+    assert c.get("/api/reportes/faltas", params={"desde": "2026-01-01", "hasta": "2026-03-01"}).status_code == 422
+    assert c.get("/api/reportes/nada").status_code == 404
+    from backlog_asp.application.reportes import _valor
+    assert _valor("=HYPERLINK(1)", "texto") == "'=HYPERLINK(1)"
+    conn = database.connect()
+    try:
+        assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE action='reporte_descarga'").fetchone()["n"] >= 5
+    finally:
+        conn.close()
 
