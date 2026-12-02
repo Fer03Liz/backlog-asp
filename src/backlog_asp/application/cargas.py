@@ -12,7 +12,7 @@ from ..domain.abastecimiento import date_from_name
 from ..domain.errores import LoadError
 from ..domain.partes import norm_part, parse_parts, parse_tracking
 from .archivos import _empty, columns, pick, read_raw, read_table, require, to_date, to_num, to_str
-from .auditoria import audit, now_iso
+from .auditoria import audit, get_settings, now_iso
 
 BACKLOG_REQUIRED = ["Key_Notif", "Notifctn", "Line_item", "Assembly", "Description_Assembly", "Created_on",
                     "PO_Number", "Ship_to", "List_Name", "Warranty_coverage", "Report_date", "Repair Strategy",
@@ -186,6 +186,13 @@ def load_prices(conn, data: bytes, name: str, user) -> dict:
         if not any(vals.values()):
             continue
         precios[part.upper()] = vals
+    # Un archivo con muchas menos partes que la tabla actual (por ejemplo con #DIV/0!) no reemplaza los precios vigentes.
+    actuales = conn.execute("SELECT COUNT(*) n FROM prices").fetchone()["n"]
+    max_caida = int(get_settings(conn).get("precios_caida_max_pct", "20"))
+    if actuales and len(precios) < actuales * (100 - max_caida) / 100:
+        raise LoadError(f"El archivo de precios trae {len(precios)} partes y la tabla actual tiene {actuales}: "
+                        f"es más de {max_caida}% menos. Revise que no tenga errores (#DIV/0!) o filtros; "
+                        "los precios vigentes no se cambiaron.")
     conn.execute("DELETE FROM prices")
     conn.executemany(
         """INSERT INTO prices(part, part_norm, stocking, exchange, battery, display, display_backglass,
@@ -238,6 +245,47 @@ def load_parts(conn, data: bytes, name: str, user) -> dict:
     stats = {"partes": len(parts), "con_sustituto": sum(1 for v in parts.values() if v["substitute"])}
     register_load(conn, "partes", name, hashlib.sha256(data).hexdigest(), date.today().isoformat(), user, len(parts), stats)
     audit(conn, user, "load_parts", name, stats)
+    return stats
+
+
+def load_sustitutos(conn, data: bytes, name: str, user) -> dict:
+    """Listado oficial de sustitutos de Apple (reemplaza al Parts Data). Se ignoran las filas marcadas para borrar
+    (DeletionIndicator X) y la prioridad R0 (es la misma parte); R1, R2... son los sustitutos, en ese orden."""
+    import openpyxl
+    if not name.lower().endswith((".xlsx", ".xlsm")):
+        raise LoadError("El listado de sustitutos debe ser un archivo .xlsx.")
+    try:
+        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except Exception as exc:
+        raise LoadError(f"No se pudo leer el archivo: {exc.__class__.__name__}.") from exc
+    rows = wb.worksheets[0].iter_rows(values_only=True)
+    header = [str(h).strip() if h is not None else "" for h in next(rows, [])]
+    idx = {h: i for i, h in enumerate(header)}
+    missing = [c for c in ("PrimaryPartNumber", "ITCPartNumber", "Priority") if c not in idx]
+    if missing:
+        raise LoadError(f"Al listado de sustitutos le faltan columnas: {', '.join(missing)}.")
+    get = lambda r, col: to_str(r[idx[col]]) if col in idx and idx[col] < len(r) else None
+    pares, ignoradas = {}, 0
+    for r in rows:
+        prim, sust, prio = get(r, "PrimaryPartNumber"), get(r, "ITCPartNumber"), (get(r, "Priority") or "").upper()
+        if not prim or not sust:
+            continue
+        if get(r, "DeletionIndicator") or prio == "R0" or norm_part(prim) == norm_part(sust):
+            ignoradas += 1
+            continue
+        pares[(norm_part(prim), norm_part(sust))] = (norm_part(prim), sust.upper(), norm_part(sust), prio, get(r, "ProgramID"),
+                                                       get(r, "ITCPartNumberDescription"), get(r, "CountryOfOrigin"))
+    wb.close()
+    if not pares:
+        raise LoadError("El listado no tiene sustitutos vigentes (R1/R2 sin marca de borrado).")
+    now = now_iso()
+    conn.execute("DELETE FROM sustitutos")
+    conn.executemany(
+        "INSERT INTO sustitutos(part_norm, sustituto, sustituto_norm, prioridad, programa, descripcion, origen, updated_at) VALUES(?,?,?,?,?,?,?,?)",
+        [(*v, now) for v in pares.values()])
+    stats = {"partes": len({k[0] for k in pares}), "sustitutos": len(pares), "ignoradas": ignoradas}
+    register_load(conn, "sustitutos", name, hashlib.sha256(data).hexdigest() + now, date.today().isoformat(), user, len(pares), stats)
+    audit(conn, user, "load_sustitutos", name, stats)
     return stats
 
 

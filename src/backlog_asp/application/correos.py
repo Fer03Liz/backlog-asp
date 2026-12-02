@@ -9,58 +9,115 @@ from collections import defaultdict
 from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt, iso
+from ..domain.partes import norm_part
 from . import contexto
 from .auditoria import audit, get_settings, now_iso
 
 
 def signature(conn, user) -> str:
-    sig = get_settings(conn).get("email_signature", "")
+    """Nombre de quien envía y su firma personal (si no la definió, la firma general de los parámetros)."""
+    sig = (user.get("firma") or "").strip() or get_settings(conn).get("email_signature", "")
     return f"{user['full_name']}\n{sig}" if user.get("full_name") else sig
+
+
+def _lista(*valores) -> list:
+    """Correos únicos (sin distinguir mayúsculas), en orden; acepta varios por texto separados por ; o ,."""
+    vistos, out = set(), []
+    for v in valores:
+        for e in (v or "").replace(",", ";").split(";"):
+            e = e.strip()
+            if e and e.lower() not in vistos:
+                vistos.add(e.lower())
+                out.append(e)
+    return out
+
+
+def eta_estimada(c, ctx) -> tuple:
+    """ETA que se le promete a la tienda (SOW 6.1.7: una ETA por parte). ETA de Apple + el plazo de tolerancia;
+    si Apple no da ETA o esa fecha ya pasó, N días hábiles desde hoy (una fecha vencida no se promete)."""
+    lim = d(c.get("limite_fr"))
+    if lim and lim >= ctx.today:
+        return lim, "apple"
+    return ctx.cal.add_business_days(ctx.today, int(ctx.settings.get("eta_sin_fecha_dias", "10"))), "sin_eta"
+
+
+def grupo_tienda(c, ctx, transit_days: int, horizon) -> str:
+    """Bloque del correo a la tienda para un caso pendiente: confirmar, fecha (por despachar), arribo o gestión."""
+    if c["reemplazo_pendiente"]:       # la ACM aún no aprueba (o rechazó) o falta el visto bueno del cliente
+        aprobado = c.get("aprobacion_kam") == "Aprobada" and c.get("confirmacion_cliente") == "Pendiente"
+        return "confirmar" if aprobado else "gestion"
+    en_bodega = c["llegada_fuente"] in ("Recibido", "En inventario", "Inventario propio")
+    transito = (transit_days > 0 and c["llegada_fuente"] == "KGB (guía)" and c["nivel"] != "rojo"
+                and d(c["llegada"]) <= horizon)
+    sku = norm_part(c.get("sku_reemplazo"))
+    trazada = c["kgb_match"] in ("guia_parte", "guia_sustituto") or bool(sku and sku in ctx.kgb_by_part)
+    return "fecha" if en_bodega or transito else "arribo" if trazada else "gestion"
+
+
+def parametros_tienda(ctx) -> tuple:
+    transit_days = int(ctx.settings.get("email_transit_days", "0"))
+    return transit_days, ctx.cal.add_business_days(ctx.today, transit_days)
 
 
 def email_groups(conn, ctx, firma: str) -> list:
     t = ctx.today
-    transit_days = int(ctx.settings.get("email_transit_days", "0"))
+    transit_days, horizon = parametros_tienda(ctx)
     last_sent = {r["ship_to"]: r["at"][:10] for r in conn.execute(
         "SELECT ship_to, MAX(at) at FROM emails_log GROUP BY ship_to")}
     default_since = iso(ctx.cal.prev_business_before(t))
-    horizon = ctx.cal.add_business_days(t, transit_days)
+    contactos = defaultdict(lambda: {"Para": [], "CC": []})
+    for r in conn.execute("SELECT ship_to, email, tipo FROM contactos WHERE activo=1 ORDER BY id"):
+        contactos[r["ship_to"]][r["tipo"]].append(r["email"])
 
-    groups = defaultdict(lambda: {"fecha": [], "gestion": [], "despachados": []})
+    groups = defaultdict(lambda: {"confirmar": [], "fecha": [], "arribo": [], "gestion": [], "despachados": []})
     for c in contexto.load_cases(conn, ctx, include_closed=True, closed_days=10):
         if c["fecha_despacho"]:
             if c["fecha_despacho"] >= last_sent.get(c["ship_to"], default_since):
                 groups[c["ship_to"]]["despachados"].append(c)
         elif c["pendiente"]:
-            en_bodega = c["llegada_fuente"] in ("Recibido", "En inventario", "Inventario propio")
-            transito = (transit_days > 0 and c["llegada_fuente"] == "KGB (guía)" and c["nivel"] != "rojo"
-                        and d(c["llegada"]) <= horizon)
-            groups[c["ship_to"]]["fecha" if en_bodega or transito else "gestion"].append(c)
+            groups[c["ship_to"]][grupo_tienda(c, ctx, transit_days, horizon)].append(c)
 
     def ref(c):
         return f"Notificación {c['notifctn']}-{int(c['line_item'] or 0):02d} | Parte {c.get('assembly') or '—'}"
+
+    def eta(c):
+        return f" | ETA estimada: {fmt(eta_estimada(c, ctx)[0])}"
 
     out = []
     for ship_to, g in groups.items():
         for rows in g.values():
             rows.sort(key=lambda c: (c["notifctn"] or "", c["line_item"] or 0))
-        todos = g["fecha"] + g["gestion"] + g["despachados"]
+        todos = g["confirmar"] + g["fecha"] + g["arribo"] + g["gestion"] + g["despachados"]
         store = (todos[0]["list_name"] or ship_to).strip()
         parts = [f"Buenos días,\n\nEste es el estado de sus casos de repuesto al {fmt(t)}:"]
+        if g["confirmar"]:
+            def confirmar(c):
+                tipo = f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else ""
+                sku = f" | Reemplazo: {c['sku_reemplazo']}" if c.get("sku_reemplazo") else ""
+                return f"- {ref(c)} | Solución: {c['propuesta']}{tipo}{sku}{eta(c)}"
+            parts.append("Confirme con su cliente (Apple ya aprobó el reemplazo; necesitamos que su cliente acepte el cambio "
+                         "y nos responda este correo)\n" + "\n".join(confirmar(c) for c in g["confirmar"]))
         if g["fecha"]:
             parts.append("Por despachar\n" + "\n".join(
                 f"- {ref(c)} | Despacho estimado: {fmt(d(c['fecha_cliente']))}" for c in g["fecha"]))
+        if g["arribo"]:
+            parts.append("En espera de arribo de la pieza a Colombia (ya viene en tránsito; le damos la fecha cuando llegue)\n" + "\n".join(
+                f"- {ref(c)}" + (f" | Reemplazo: {c['sku_reemplazo']}" if c.get("sku_reemplazo") else "") + eta(c) for c in g["arribo"]))
         if g["gestion"]:
-            parts.append("En gestión (le informaremos la fecha cuando tengamos el repuesto)\n" + "\n".join(
-                f"- {ref(c)}" for c in g["gestion"]))
+            parts.append("En gestión (la ETA es estimada; le confirmaremos la fecha cuando tengamos el repuesto)\n" + "\n".join(
+                f"- {ref(c)}{eta(c)}" for c in g["gestion"]))
         if g["despachados"]:
             parts.append("Despachados\n" + "\n".join(
                 f"- {ref(c)} | Despachado el {fmt(d(c['fecha_despacho']))}" for c in g["despachados"]))
         parts.append("Saludos,\n" + firma)
         info = ctx.shipto.get(ship_to) or {}
-        out.append({"ship_to": ship_to, "tienda": store, "email": info.get("email"), "cc": info.get("cc_email"),
+        extra = contactos.get(ship_to, {"Para": [], "CC": []})
+        para = _lista(info.get("email"), *extra["Para"])
+        cc = [e for e in _lista(info.get("cc_email"), *extra["CC"]) if e.lower() not in {x.lower() for x in para}]
+        out.append({"ship_to": ship_to, "tienda": store, "email": "; ".join(para) or None, "cc": "; ".join(cc) or None,
                     "conteo": {k: len(v) for k, v in g.items()},
                     "casos": [c["key_notif"] for c in todos],
+                    "partes": [c.get("assembly") for c in todos],
                     "fechas": {c["key_notif"]: c["fecha_cliente"] for c in g["fecha"]},
                     "subject": f"Estado de sus casos de repuesto – {store} – {fmt(t)}",
                     "body": "\n\n".join(parts)})

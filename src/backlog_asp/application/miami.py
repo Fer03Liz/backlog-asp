@@ -6,11 +6,12 @@ para evaluar cancelar la compra. Cuando llegue el campo en el Open Orders, se en
 """
 from datetime import date, timedelta
 
-from ..domain.calendario import today
+from ..domain.calendario import holidays_us, today
 from ..domain.casos import enrich
 from ..domain.errores import MiamiError
 from ..domain.gestion import recepcion
 from ..domain.partes import norm_part
+from . import bloqueos
 from .auditoria import audit, get_settings, now_iso
 
 
@@ -37,13 +38,18 @@ def registrar(conn, key, body: dict, user) -> dict:
     if not case:
         raise MiamiError("Caso no encontrado.", 404)
     case = case[0]
+    bloqueos.exigir(conn, user, key)
     if activa:
         raise MiamiError("Este caso ya tiene una compra en Miami activa. Márquela recibida o cancélela primero.", 409)
     fecha = _fecha(body.get("fecha_compra"), "la fecha de compra", obligatoria=True)
     eta = _fecha(body.get("eta"), "la llegada esperada")
     if not eta:
         lead = int(get_settings(conn).get("miami_lead_days", "7"))
-        eta = (date.fromisoformat(fecha) + timedelta(days=lead)).isoformat()
+        # El proveedor está en EE. UU.: los festivos federales no cuentan como día de movimiento
+        base = date.fromisoformat(fecha)
+        eta = (base + timedelta(days=lead)).isoformat()
+        extra = sum(1 for k in range(lead + 1) if (base + timedelta(days=k)) in holidays_us((base + timedelta(days=k)).year))
+        eta = (date.fromisoformat(eta) + timedelta(days=extra)).isoformat()
     if eta < fecha:
         raise MiamiError("La llegada esperada no puede ser anterior a la compra.", 422)
     try:
@@ -70,6 +76,7 @@ def actualizar(conn, pid: int, body: dict, user) -> dict:
     if not row:
         raise MiamiError("Compra no encontrada.", 404)
     old = dict(row)
+    bloqueos.exigir(conn, user, old["key_notif"])
     accion = body.get("accion")
     hoy = today().isoformat()
     now = now_iso()

@@ -1,13 +1,13 @@
 """Reglas de un caso del backlog: cruce con el KGB, fechas, alertas, precio y prioridad.
 
 `ctx` es la foto de datos que arma la capa de aplicación (application/contexto.py): KGB, precios, partes,
-llegadas de guías, compras en Miami, inventario asignado, notas sin leer y parámetros.
+llegadas de guías, compras en Miami, inventario asignado y parámetros.
 """
 import json
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
-from .partes import OPTION_SHORT, norm_part
+from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion
 
 
 def _alert(code, level, text):
@@ -19,7 +19,7 @@ def nivel_de(alerts) -> str:
     return "rojo" if "rojo" in levels else "ambar" if "ambar" in levels else "info" if "info" in levels else "ok"
 
 
-# ---------------------------------------------------------------- alertas de Miami, inventario y notas de la ACM
+# ---------------------------------------------------------------- alertas de Miami e inventario
 def alertas_miami(c, ctx, compra, limite, pnorm, sustituto) -> list:
     """Alertas de Miami para un caso pendiente."""
     t, cal, out = ctx.today, ctx.cal, []
@@ -67,16 +67,6 @@ def alertas_inventario(c, ctx, inv) -> list:
     return []
 
 
-def alertas_notas(c, ctx) -> list:
-    """Notas de la ACM que nadie del equipo ha marcado leídas."""
-    n = ctx.notas_acm.get(c["key_notif"])
-    if not n:
-        return []
-    extra = f" (y {n['n'] - 1} más)" if n["n"] > 1 else ""
-    texto = n["text"] if len(n["text"]) <= 120 else n["text"][:117] + "…"
-    return [_alert("NOTA_ACM", "ambar", f"Nota nueva de la ACM ({n['username']}, {n['at'][:10]}){extra}: «{texto}»")]
-
-
 # ---------------------------------------------------------------- enriquecimiento
 def enrich(c: dict, ctx) -> dict:
     """Agrega fechas calculadas, cruce KGB, precio, alertas y prioridad a un caso."""
@@ -84,12 +74,17 @@ def enrich(c: dict, ctx) -> dict:
     opt = c.get("option_jenny") or ""
     eta = d(c.get("eta_jenny"))
     tokens = json.loads(c.get("tracking") or "[]")
-    subs_norm = {norm_part(p) for p in json.loads(c.get("subs") or "[]")}
+    comentadas = [p for p in json.loads(c.get("subs") or "[]") if norm_part(p) != norm_part(c.get("assembly"))]
     pnorm = norm_part(c.get("assembly"))
     master = ctx.parts.get((c.get("assembly") or "").upper()) or ctx.parts_norm.get(pnorm) or {}
-    sustituto = master.get("substitute")          # sustituto oficial según el Parts Data
-    if sustituto and norm_part(sustituto) != pnorm:
-        subs_norm.add(norm_part(sustituto))
+    oficiales = ctx.sustitutos(pnorm)              # listado oficial de Apple (R1, R2...)
+    oficiales_norm = {x["norm"] for x in oficiales}
+    sustituto = oficiales[0]["parte"] if oficiales else None
+    # Una parte citada en los comentarios de Apple es un sustituto si está en el listado oficial; si no, es un reemplazo
+    # (WUR, Upgrade, FG) y necesita aprobación de la ACM.
+    subs_clasif = [{"parte": p, "tipo": "sustituto" if norm_part(p) in oficiales_norm else "reemplazo"} for p in comentadas]
+    subs_norm = {norm_part(p) for p in comentadas} | oficiales_norm
+    reemplazos_norm = {norm_part(p) for p in comentadas} - oficiales_norm
     closed = c.get("source_status") == "cerrado"
     shipped = d(c.get("fecha_despacho"))
     pending = not closed and not shipped
@@ -98,18 +93,17 @@ def enrich(c: dict, ctx) -> dict:
 
     # --- Cruce con KGB por guía (número de tracking que escribe la KAM)
     guide_rows = [r for tk in tokens for r in ctx.kgb_by_trk.get(tk, [])]
-    mine = []
+    mine, trae = [], []
     if not tokens:
         match = "sin_guia"
     elif not guide_rows:
         match = "guia_no_kgb"
     else:
-        mine = [r for r in guide_rows if r["prod_norm"] == pnorm]
-        if mine:
-            match = "guia_parte"
-        else:
-            mine = [r for r in guide_rows if r["prod_norm"] in subs_norm]
-            match = "guia_sustituto" if mine else "guia_sin_parte"
+        # La guía puede traer la parte, un sustituto y/o un reemplazo a la vez: no es excluyente.
+        trae = [k for k, ok in (("parte", lambda x: x == pnorm), ("sustituto", lambda x: x in oficiales_norm),
+                                ("reemplazo", lambda x: x in reemplazos_norm)) if any(ok(r["prod_norm"]) for r in guide_rows)]
+        mine = [r for r in guide_rows if r["prod_norm"] == pnorm or r["prod_norm"] in subs_norm]
+        match = "guia_parte" if "parte" in trae else ("guia_sustituto" if trae else "guia_sin_parte")
     edds = sorted(r["edd"] for r in mine if r["edd"])
     kgb_edd = d(edds[0]) if edds else None
     kgb_event = next((r["current_event"] for r in mine if r["current_event"]), None)
@@ -117,7 +111,7 @@ def enrich(c: dict, ctx) -> dict:
     # solo informa, salvo que la EDD quede después de la ETA (eso lo cubre ETA_ANTES_KGB / GUIA_RETRASADA abajo).
     kgb_problem = next((r for r in mine if (r["current_event"] or "").lower().startswith("shipment delay") or r["issue"]), None)
     kgb_fuera_sla = next((r for r in mine if "out" in (r["sla_ind"] or "").lower()), None)
-    refs = [ctx.kgb_by_part[x] for x in {pnorm, norm_part(sustituto)} if x and x in ctx.kgb_by_part]
+    refs = [ctx.kgb_by_part[x] for x in {pnorm, *oficiales_norm} if x in ctx.kgb_by_part]
     part_ref = {"qty": sum(r["qty"] for r in refs), "edd": min((r["edd"] for r in refs if r["edd"]), default=None),
                 "guides": set().union(*(r["guides"] for r in refs))} if refs else None
 
@@ -151,7 +145,7 @@ def enrich(c: dict, ctx) -> dict:
         limite = cal.add_business_days(eta, ctx.tol)
     else:
         limite = eta + timedelta(days=ctx.tol)
-    fecha_cliente = d(c.get("fecha_objetivo")) or despacho
+    fecha_cliente = despacho
 
     # --- Alertas
     alerts = []
@@ -192,6 +186,12 @@ def enrich(c: dict, ctx) -> dict:
             alerts.append(_alert("POSIBLE_DOBLE_COMPRA", "ambar",
                                  f"Esta parte (o su sustituto) viene en el KGB: {int(part_ref['qty'])} unid., primera llegada {fmt(d(part_ref['edd']))}."))
         alerts.extend(alertas_miami(c, ctx, compra, limite, pnorm, sustituto))
+        if c.get("propuesta") in APRUEBA_CLIENTE and c.get("aprobacion_kam") != "Rechazada" and not c.get("reserva_sku"):
+            if not c.get("sku_reemplazo"):
+                alerts.append(_alert("REEMPLAZO_SIN_SKU", "ambar", "Falta el SKU del reemplazo: sin él no se puede reservar la pieza."))
+            else:
+                alerts.append(_alert("RESERVA_PENDIENTE", "ambar", f"No hay unidades libres de {c['sku_reemplazo']}: la reserva queda "
+                                     "pendiente y se hace sola cuando llegue inventario."))
         alerts.extend(alertas_inventario(c, ctx, inv))
         if c.get("aprobacion_kam") == "Pendiente":
             sol = d(c.get("kam_solicitado"))
@@ -201,8 +201,13 @@ def enrich(c: dict, ctx) -> dict:
         alerts.append(_alert("DESPACHADO_SIGUE", "info", "Despachado y sigue en el reporte; confirmar cierre con la tienda."))
     if c.get("reopened") and not closed:
         alerts.append(_alert("REABIERTO", "ambar", "El caso había salido del reporte y volvió a aparecer."))
-    alerts.extend(alertas_notas(c, ctx))
     nivel = nivel_de(alerts)
+    # Motivo sugerido (la persona lo confirma): tránsito demorado o en aduana = Supply chain
+    eventos = " ".join((r["current_event"] or "") + " " + (r["issue"] or "") for r in mine).lower()
+    motivo_sugerido = None
+    if pending and not c.get("motivo") and (any(a["code"] == "GUIA_RETRASADA" for a in alerts) or
+                                              any(x in eventos for x in ("customs", "aduana", "clearance"))):
+        motivo_sugerido = "Supply chain"
 
     # --- Precio: el caso siempre vale stocking. Fuera de garantía la tienda paga exchange y Apple la diferencia.
     pr = ctx.prices.get((c.get("assembly") or "").upper()) or ctx.prices_norm.get(pnorm)
@@ -234,6 +239,8 @@ def enrich(c: dict, ctx) -> dict:
     return {
         **c,
         "option_short": OPTION_SHORT.get(opt, opt or "—"),
+        "aprobacion_cliente": solucion_con_aprobacion(opt, c.get("propuesta")),
+        "reemplazo_pendiente": reemplazo_en_aprobacion(c.get("propuesta"), c.get("aprobacion_kam"), c.get("confirmacion_cliente")),
         "tracking_list": tokens,
         "subs_list": json.loads(c.get("subs") or "[]"),
         "super_asp": super_asp,
@@ -245,9 +252,14 @@ def enrich(c: dict, ctx) -> dict:
         "llegada_fuente": fuente,
         "despacho_posible": iso(despacho),
         "fecha_cliente": iso(fecha_cliente),
+        "fecha_resolucion": iso(shipped or despacho),   # Backlog diario del SOW: despacho real o, si falta, el despacho posible
         "edad": (t - d(c["created_on"])).days if c.get("created_on") else None,
         "edad_despacho": (despacho - d(c["created_on"])).days if despacho and c.get("created_on") else None,
         "sustituto_pd": sustituto,
+        "sustitutos_oficiales": [x["parte"] for x in oficiales],
+        "subs_clasif": subs_clasif,
+        "kgb_trae": trae,
+        "motivo_sugerido": motivo_sugerido,
         "descripcion_pd": master.get("description"),
         "kgb_match": match,
         "kgb_edd": iso(kgb_edd),
@@ -270,13 +282,17 @@ def enrich(c: dict, ctx) -> dict:
 
 
 # ---------------------------------------------------------------- vista de la tienda
-EN_GESTION = {"En gestión", "Cotización enviada", "Pendiente aprobación ACM", "Sin solución"}
+EN_GESTION = {"En gestión", "En cotización", "En autorización", "En tránsito por Miami", "Sin solución"}
 
 
 def estado_tienda(c: dict, hoy: str):
     """(estado, fecha, qué es la fecha). Fecha tentativa = ETA de Apple, salvo lo que está en gestión."""
+    if c.get("estado") == "Entregado":
+        return "Entregado", c.get("fecha_despacho"), "Despachado el"
     if c.get("fecha_despacho"):
         return "Despachado", c["fecha_despacho"], "Despachado el"
+    if c.get("reemplazo_pendiente"):
+        return "En gestión", None, None
     if c.get("llegada_fuente") in ("Recibido", "En inventario", "Inventario propio"):
         return "En bodega, por despachar", c.get("fecha_cliente"), "Despacho estimado"
     eta = c.get("eta_jenny")

@@ -1,4 +1,5 @@
 """Prueba de punta a punta contra SQL Server, en un esquema temporal que se borra al final (no toca `backlog`).
+Con BACKLOG_DB_ENGINE=sqlite corre igual contra una base SQLite temporal (ver PRUEBAS.md).
 
 Uso: poetry run pytest
 - Por defecto genera un backlog, un KGB, Open Orders, precios, tiendas e inventario de prueba.
@@ -24,7 +25,8 @@ from backlog_asp.application import sesiones  # noqa: E402
 from backlog_asp.infrastructure import database, esquema  # noqa: E402
 from backlog_asp.presentation.api.app import create_app  # noqa: E402
 
-pytestmark = pytest.mark.skipif(not config.DATABASE_URL, reason="Sin SQL_SERVER_STRING_CONNECTION")
+pytestmark = pytest.mark.skipif(not config.DATABASE_URL and config.DB_ENGINE != "sqlite",
+                                reason="Sin SQL_SERVER_STRING_CONNECTION ni BACKLOG_DB_ENGINE=sqlite")
 HOY = date.fromisoformat(os.environ["BACKLOG_HOY"])
 F0 = HOY - timedelta(days=1)
 
@@ -78,10 +80,9 @@ def app():
     try:
         esquema.init_db(conn)
         sesiones.create_user(conn, "admin.test", "Admin Prueba", "ClaveSegura2026", "admin", must_change=False)
-        sesiones.create_user(conn, "lector.test", "Lector", "ClaveLectura2026", "lector", must_change=False)
-        sesiones.create_user(conn, "editor.test", "Editor", "ClaveEditor2026", "editor", must_change=False)
-        sesiones.create_user(conn, "acm.test", "ACM", "ClaveAcm20261", "acm", must_change=False)
-        sesiones.create_user(conn, "tienda.test", "Tienda", "ClaveTienda2026", "tienda", must_change=False)
+        sesiones.create_user(conn, "atencion.test", "Atención", "ClaveAtencion2026", "atencion", must_change=False)
+        sesiones.create_user(conn, "comprador.test", "Comprador", "ClaveCompra2026", "comprador", must_change=False)
+        sesiones.create_user(conn, "supervisor.test", "Supervisor", "ClaveSuperv2026", "supervisor", must_change=False)
         conn.commit()
     finally:
         conn.close()
@@ -138,14 +139,34 @@ def test_flujo_completo(app):
         assert r.status_code == 200 and r.json()["resultado"]["tiendas_asociadas"] == 6, r.text
         inv = "Parte,Cantidad,Bodega\n661-40001,3,BOG\n661-40005,1,BOG\n"
         assert c.post("/api/upload/inventario", files={"file": (f"inv_{F0:%Y_%m_%d}.csv", inv.encode())}, headers=H).status_code == 200
+        sust = _xlsx(Hoja=pd.DataFrame([
+            {"PrimaryPartNumber": "661-40001", "ITCPartNumber": "661-40001", "Priority": "R0", "DeletionIndicator": None},
+            {"PrimaryPartNumber": "661-40001", "ITCPartNumber": "661-49001", "Priority": "R1", "DeletionIndicator": None},
+            {"PrimaryPartNumber": "661-40001", "ITCPartNumber": "661-49002", "Priority": "R2", "DeletionIndicator": None},
+            {"PrimaryPartNumber": "661-40002", "ITCPartNumber": "661-49003", "Priority": "R1", "DeletionIndicator": "X"}]))
+        r = c.post("/api/upload/sustitutos", files={"file": ("sustitutos.xlsx", sust)}, headers=H)
+        assert r.status_code == 200 and r.json()["resultado"]["sustitutos"] == 2 and r.json()["resultado"]["ignoradas"] == 2, r.text
 
     casos = c.get("/api/cases").json()["casos"]
     assert casos and all("alerts" in x for x in casos)
     assert any(x["kgb_match"].startswith("guia") for x in casos)
+    assert any(x["sustitutos_oficiales"] == ["661-49001", "661-49002"] for x in casos if x["assembly"] == "661-40001")
+    assert all(x["sustitutos_oficiales"] == [] for x in casos if x["assembly"] == "661-40002")
+    assert all(isinstance(x["kgb_trae"], list) and isinstance(x["subs_clasif"], list) for x in casos)
     key = next(x["key_notif"] for x in casos if not x["fecha_despacho"])
 
     # Gestión, comentarios y detalle
     assert c.patch(f"/api/cases/{key}", json={"estado": "En gestión", "responsable": "Torre de control"}, headers=H).status_code == 200
+    assert c.get("/api/me").json()["tema"] == "claro"
+    assert c.put("/api/me/perfil", json={"full_name": "Admin Prueba", "firma": "", "tema": "verde"}, headers=H).status_code == 422
+    assert c.put("/api/me/perfil", json={"full_name": "Admin Prueba", "firma": "", "tema": "oscuro"}, headers=H).status_code == 200
+    assert c.get("/api/me").json()["tema"] == "oscuro"
+    assert c.put("/api/me/perfil", json={"full_name": "Admin Prueba", "firma": ""}, headers=H).status_code == 200
+    assert c.get("/api/me").json()["tema"] == "oscuro"
+    assert any(x["fecha_resolucion"] for x in casos if x["pendiente"])
+    assert c.patch(f"/api/cases/{key}", json={"motivo": "Inventado"}, headers=H).status_code == 422
+    assert c.patch(f"/api/cases/{key}", json={"motivo": "Supply chain"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{key}").json()["caso"]["motivo"] == "Supply chain"
     assert c.post(f"/api/cases/{key}/comments", json={"text": "Confirmado con bodega <b>ok</b> ñ"}, headers=H).status_code == 200
     det = c.get(f"/api/cases/{key}").json()
     assert det["caso"]["estado"] == "En gestión" and det["comentarios"][0]["text"].endswith("ñ") and det["gestion"]
@@ -165,7 +186,7 @@ def test_flujo_completo(app):
     assert c.post("/api/emails-lote", headers=H).status_code == 200
     for url in ("/api/kpis", "/api/supply", "/api/kgb-colombia", "/api/miami", "/api/inventario/resumen", "/api/loads",
                 "/api/settings", "/api/audit?limit=50", "/api/avisos", "/api/solicitudes", "/api/tiendas-alias",
-                "/api/tiendas-disponibles", "/api/users", "/api/lotes", "/api/templates/precios"):
+                "/api/users", "/api/lotes", "/api/templates/precios"):
         assert c.get(url).status_code == 200, url
     parte = casos[0]["assembly"]
     assert c.get(f"/api/supply/{parte}").status_code == 200
@@ -191,10 +212,29 @@ def test_flujo_completo(app):
     assert r.status_code == 200 and r.json()["comentarios"] == 5, r.text
     assert c.post(f"/api/lote/{r.json()['id']}/deshacer", headers=H).json()["casos"] == 5
 
-    # Lector no edita; editor registra el despacho una vez y pide el cambio al administrador
-    cl, hl = entrar(app, "lector.test", "ClaveLectura2026")
+    # Estados nuevos y novedad en despacho (se deja el caso como estaba); "Fecha a comunicar" ya no existe
+    assert {"En cotización", "En autorización", "En tránsito por Miami", "Entregado"} <= set(me["estados"])
+    kn = claves[0]
+    antes = c.get(f"/api/cases/{kn}").json()["caso"]["estado"]
+    assert c.patch(f"/api/cases/{kn}", json={"estado": "En cotización", "novedad_despacho": "Caja golpeada"}, headers=H).status_code == 200
+    dn = c.get(f"/api/cases/{kn}").json()["caso"]
+    assert dn["estado"] == "En cotización" and dn["novedad_despacho"] == "Caja golpeada"
+    assert c.patch(f"/api/cases/{kn}", json={"estado": "Cotización enviada"}, headers=H).status_code == 422
+    assert c.patch(f"/api/cases/{kn}", json={"estado": antes, "novedad_despacho": ""}, headers=H).status_code == 200
+
+    # Atención no edita casos ni carga archivos de otros; el comprador registra el despacho una vez y pide el cambio;
+    # el supervisor aprueba (el comprador no) y la administración sigue siendo solo del admin
+    cl, hl = entrar(app, "atencion.test", "ClaveAtencion2026")
     assert cl.patch(f"/api/cases/{key}", json={"estado": "Despachado"}, headers=hl).status_code == 403
-    ce, he = entrar(app, "editor.test", "ClaveEditor2026")
+    assert cl.post("/api/upload/kgb", files={"file": ("kgb.csv", b"a,b\n1,2")}, headers=hl).status_code == 403
+    assert cl.get("/api/users").status_code == 403
+    perfil_a = cl.get("/api/me").json()
+    assert perfil_a["puede_correos"] and not perfil_a["puede_editar"] and perfil_a["cargas"] == ["shipto"]
+    assert cl.get("/api/emails").status_code == 200 and cl.get("/api/tienda/casos").status_code == 404
+    assert cl.post(f"/api/cases/{key}/comments", json={"text": "Nota de atención"}, headers=hl).status_code == 200
+    ce, he = entrar(app, "comprador.test", "ClaveCompra2026")
+    assert ce.get("/api/me").json()["puede_editar"] and not ce.get("/api/me").json()["puede_aprobar"]
+    assert ce.post(f"/api/emails/{ship}", json={"formato": "eml"}, headers=he).status_code == 403
     k2 = next(x["key_notif"] for x in c.get("/api/cases").json()["casos"] if not x["fecha_despacho"] and x["key_notif"] not in claves)
     assert ce.patch(f"/api/cases/{k2}", json={"fecha_despacho": me["hoy"]}, headers=he).status_code == 200
     otra = (HOY + timedelta(days=1)).isoformat()
@@ -203,23 +243,25 @@ def test_flujo_completo(app):
                                                       "motivo": "Prueba: se digitó mal la fecha"}, headers=he)
     assert r.status_code == 200, r.text
     assert ce.post(f"/api/solicitudes/{r.json()['id']}/resolver", json={"aprobar": True}, headers=he).status_code == 403
-    assert c.post(f"/api/solicitudes/{r.json()['id']}/resolver", json={"aprobar": True}, headers=H).status_code == 200
+    cs, hs = entrar(app, "supervisor.test", "ClaveSuperv2026")
+    assert cs.get("/api/avisos").json()["solicitudes"], "el supervisor ve las solicitudes pendientes"
+    assert cs.post(f"/api/solicitudes/{r.json()['id']}/resolver", json={"aprobar": True}, headers=hs).status_code == 200
     assert c.get(f"/api/cases/{k2}").json()["caso"]["fecha_despacho"] == otra
+    assert cs.get("/api/users").status_code == 403 and cs.get("/api/settings").status_code == 200
+    assert cs.patch(f"/api/cases/{k2}", json={"fecha_despacho": me["hoy"]}, headers=hs).status_code == 200   # supervisor sí puede
+    assert c.get("/api/me").json()["roles"] == ["admin", "supervisor", "comprador", "atencion", "logistica"]
+    assert c.post("/api/users", json={"username": "x.acm", "full_name": "x", "password": "ClaveXacm20261", "role": "acm"}, headers=H).status_code == 422
 
-    # ACM: notas con aviso al equipo, sin precios; tienda: solo su pantalla
-    ca, ha = entrar(app, "acm.test", "ClaveAcm20261")
-    assert ca.patch(f"/api/cases/{k2}", json={"estado": "Nuevo"}, headers=ha).status_code == 403
-    assert ca.get("/api/emails").status_code == 403
-    assert all(x["precio"] is None for x in ca.get("/api/cases").json()["casos"])
-    assert ca.post(f"/api/cases/{k2}/comments", json={"text": "Nota de prueba de la ACM"}, headers=ha).status_code == 200
-    av = c.get("/api/avisos").json()
-    assert av["total"] >= 1
-    assert c.post("/api/avisos/leidas", json={"ids": [n["id"] for n in av["notas"]]}, headers=H).json()["marcadas"] >= 1
-    uid = next(u["id"] for u in c.get("/api/users").json() if u["username"] == "tienda.test")
-    assert c.put(f"/api/users/{uid}/tiendas", json={"ship_tos": [ship]}, headers=H).status_code == 200
-    ct, _ = entrar(app, "tienda.test", "ClaveTienda2026")
-    assert ct.get("/api/cases").status_code == 403
-    assert ct.get("/api/tienda/casos").json()["casos"]
+    # caso_calculado (la que lee Power BI): una fila por caso y con estado de la tienda
+    from backlog_asp.application import calculado
+    conn = database.connect()
+    try:
+        n = calculado.refrescar(conn)
+        fila = conn.execute("SELECT * FROM caso_calculado WHERE key_notif=?", (k2,)).fetchone()
+        assert n >= len(claves) and fila["estado_tienda"] in ("Despachado", "Entregado") and fila["fecha_despacho"]
+        assert conn.execute("SELECT COUNT(*) n FROM caso_calculado").fetchone()["n"] == n
+    finally:
+        conn.close()
 
     # Segundo día: salen 10 casos, cambian 5 ETA y entra 1 nuevo
     if not real_b:
@@ -237,8 +279,8 @@ def test_flujo_completo(app):
     # Bloqueo tras intentos fallidos
     x = TestClient(app)
     for _ in range(5):
-        x.post("/api/login", json={"username": "lector.test", "password": "incorrecta"})
-    assert x.post("/api/login", json={"username": "lector.test", "password": "ClaveLectura2026"}).status_code == 423
+        x.post("/api/login", json={"username": "atencion.test", "password": "incorrecta"})
+    assert x.post("/api/login", json={"username": "atencion.test", "password": "ClaveAtencion2026"}).status_code == 423
 
     # Bitácora y comentarios no se pueden borrar
     conn = database.connect()
@@ -250,3 +292,317 @@ def test_flujo_completo(app):
         assert conn.execute("SELECT COUNT(*) n FROM audit_log").fetchone()["n"] > 20
     finally:
         conn.close()
+
+
+def _usuario(rol, nombre, clave):
+    conn = database.connect()
+    try:
+        sesiones.create_user(conn, f"{rol}.{uuid.uuid4().hex[:6]}", nombre, clave, rol, must_change=False)
+        conn.commit()
+        return conn.execute("SELECT username FROM users ORDER BY id DESC").fetchone()["username"]
+    finally:
+        conn.close()
+
+
+def test_contactos_aprobacion_bloqueo_y_perfil(app):
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    abiertos = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"]]
+    assert len(abiertos) >= 3
+    k1, k2 = abiertos[0]["key_notif"], abiertos[1]["key_notif"]
+    ship = abiertos[0]["ship_to"]
+
+    # --- Contactos: los crea atención, el comprador no; se suman al correo y no se repiten
+    ua = _usuario("atencion", "Ana Atención", "ClaveAtencion2027")
+    ca, ha = entrar(app, ua, "ClaveAtencion2027")
+    uc = _usuario("comprador", "Carlos Compras", "ClaveCompras2027")
+    cc, hc = entrar(app, uc, "ClaveCompras2027")
+    nuevo = {"ship_to": ship, "email": " Jefe@Tienda.com ", "tipo": "Para", "nombre": "Jefe de tienda", "cargo": "Gerente"}
+    assert cc.post("/api/contactos", json=nuevo, headers=hc).status_code == 403
+    r = ca.post("/api/contactos", json=nuevo, headers=ha)
+    assert r.status_code == 200, r.text
+    assert ca.post("/api/contactos", json=nuevo, headers=ha).status_code == 409
+    assert ca.post("/api/contactos", json={**nuevo, "email": "no-es-correo"}, headers=ha).status_code == 422
+    assert ca.post("/api/contactos", json={**nuevo, "ship_to": "NO-EXISTE"}, headers=ha).status_code == 422
+    copia = ca.post("/api/contactos", json={**nuevo, "email": "copia@tienda.com", "tipo": "CC"}, headers=ha).json()["id"]
+    lista = cc.get("/api/contactos").json()
+    assert any(x["email"] == "jefe@tienda.com" for x in lista["contactos"]) and any(t["ship_to"] == ship for t in lista["tiendas"])
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert "jefe@tienda.com" in grupo["email"] and "copia@tienda.com" in grupo["cc"]
+    assert ca.patch(f"/api/contactos/{copia}", json={"activo": False}, headers=ha).status_code == 200
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert "copia@tienda.com" not in (grupo["cc"] or "")
+    assert ca.delete(f"/api/contactos/{copia}", headers=ha).status_code == 200
+
+    # --- Reemplazo (WUR, Upgrade, FG): aprobación de la ACM, confirmación del cliente, reserva y correos
+    sug = c.get(f"/api/cases/{k1}/sugerencias").json()
+    assert sug["candidatas"] and sug["candidatas"][0]["parte"] and "libres" in sug["candidatas"][0]
+    assert c.patch(f"/api/cases/{k1}", json={"propuesta": "Upgrade", "sku_reemplazo": " 661-40001 ", "reemplazo_tipo": "Modelo superior"},
+                   headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k1}").json()["caso"]
+    assert caso["sku_reemplazo"] == "661-40001" and caso["aprobacion_kam"] == "Pendiente" and caso["estado"] == "En autorización"
+    assert caso["confirmacion_cliente"] == "Pendiente" and caso["reemplazo_pendiente"]
+    assert c.patch(f"/api/cases/{k1}", json={"reemplazo_tipo": "Otro"}, headers=H).status_code == 422
+    # la ACM aún no aprueba: en la tienda sale como «en gestión» (sin fecha) y la ACM recibe su correo
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert k1 in grupo["casos"] and k1 not in grupo["fechas"] and "Confirme con su cliente" not in grupo["body"]
+    internos = ca.get("/api/emails-internos").json()
+    assert k1 in internos["acm"]["casos"] and "661-40001" in internos["acm"]["body"] and "Modelo superior" in internos["acm"]["body"]
+    assert ca.post("/api/emails-internos/acm", headers=ha).status_code == 200
+    assert "acm" not in ca.get("/api/emails-internos").json()           # ya se pidió la aprobación
+    # la ACM aprueba -> la tienda debe confirmar con su cliente
+    assert c.patch(f"/api/cases/{k1}", json={"aprobacion_kam": "Aprobada"}, headers=H).status_code == 200
+    grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
+    assert "Confirme con su cliente" in grupo["body"] and "Modelo superior" in grupo["body"] and grupo["conteo"]["confirmar"] >= 1
+    # reservar: solo quien gestiona; el correo al jefe de logística sale con el SKU
+    assert ca.post(f"/api/cases/{k1}/reserva", json={"sku": "661-40001"}, headers=ha).status_code == 403
+    assert c.post(f"/api/cases/{k1}/reserva", json={"sku": "661-77777"}, headers=H).status_code == 409   # sin unidades libres
+    assert c.post(f"/api/cases/{k1}/reserva", json={"sku": "661-40001"}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k1}").json()["caso"]
+    assert caso["reserva_sku"] == "661-40001" and caso["inventario"]["via"] == "reserva"
+    sug = c.get(f"/api/cases/{k1}/sugerencias").json()
+    assert next(x for x in sug["candidatas"] if x["parte"] == "661-40001")["reservada_aqui"]
+    internos = ca.get("/api/emails-internos").json()
+    assert k1 in internos["logistica"]["casos"] and "661-40001" in internos["logistica"]["body"] and "IWM" in internos["logistica"]["subject"]
+    assert ca.post("/api/emails-internos/logistica", headers=ha).status_code == 200
+    assert "logistica" not in ca.get("/api/emails-internos").json()
+    # el cliente confirma -> deja de estar en aprobación
+    assert c.patch(f"/api/cases/{k1}", json={"confirmacion_cliente": "Aprobada"}, headers=H).status_code == 200
+    assert not c.get(f"/api/cases/{k1}").json()["caso"]["reemplazo_pendiente"]
+    assert c.delete(f"/api/cases/{k1}/reserva", headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k1}").json()["caso"]["reserva_sku"] is None
+    assert c.patch(f"/api/cases/{k1}", json={"propuesta": "Mantener", "sku_reemplazo": ""}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k1}").json()["caso"]
+    assert caso["sku_reemplazo"] is None and caso["confirmacion_cliente"] == "No requiere"
+
+    # --- Bloqueo: abrir bloquea pero no cambia nada; el responsable lo fija la primera edición
+    antes = c.get(f"/api/cases/{k2}").json()["caso"]["responsable"]
+    ab = c.post(f"/api/cases/{k2}/abrir", headers=H).json()
+    assert ab == {"bloqueado": False}
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == antes
+    assert cc.get(f"/api/cases/{k2}").json()["bloqueo"]["por"] == "Admin Prueba"
+    ocupado = cc.post(f"/api/cases/{k2}/abrir", headers=hc).json()
+    assert ocupado["bloqueado"] and ocupado["por"] == "Admin Prueba"
+    r = cc.patch(f"/api/cases/{k2}", json={"estado": "En gestión"}, headers=hc)
+    assert r.status_code == 423 and "Admin Prueba" in r.json()["detail"]
+    assert cc.post(f"/api/cases/{k2}/miami", json={"fecha_compra": HOY.isoformat()}, headers=hc).status_code == 423
+    prev = cc.post("/api/lote/vista-previa", json={"keys": [k2], "cambios": {"estado": "En gestión"}}, headers=hc)
+    assert prev.status_code == 200 and prev.json()["omitidos"] and "Admin Prueba" in prev.json()["omitidos"][0]["motivo"]
+    assert ca.post(f"/api/cases/{k2}/abrir", headers=ha).status_code == 403          # atención no gestiona casos
+    assert cc.post(f"/api/cases/{k2}/liberar", json={"forzar": True}, headers=hc).status_code == 403
+    assert c.post(f"/api/cases/{k2}/abrir", headers=H).json()["bloqueado"] is False   # renovar no cambia nada
+    assert c.post(f"/api/cases/{k2}/liberar", json={}, headers=H).status_code == 200
+    assert cc.post(f"/api/cases/{k2}/abrir", headers=hc).json() == {"bloqueado": False}
+    assert c.patch(f"/api/cases/{k2}", json={"estado": "En gestión"}, headers=H).status_code == 423
+    assert c.post(f"/api/cases/{k2}/liberar", json={"forzar": True}, headers=H).status_code == 200   # el admin libera
+    assert c.patch(f"/api/cases/{k2}", json={"estado": "En gestión"}, headers=H).status_code == 200
+    # un bloqueo sin señal vence solo
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE case_locks SET heartbeat=? WHERE key_notif=?", ("2000-01-01T00:00:00", k2))
+        conn.commit()
+    finally:
+        conn.close()
+    assert cc.patch(f"/api/cases/{k2}", json={"estado": "En cotización"}, headers=hc).status_code == 200
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Carlos Compras"       # quien edita queda como responsable
+
+    # --- Perfil: nombre y firma propios en el correo
+    r = ca.put("/api/me/perfil", json={"full_name": "Ana María Pérez", "firma": "Ana María Pérez\nAtención al cliente ASP\nTel. 300 000 0000"}, headers=ha)
+    assert r.status_code == 200, r.text
+    me = ca.get("/api/me").json()
+    assert me["full_name"] == "Ana María Pérez" and "Atención al cliente ASP" in me["firma"]
+    assert "Tel. 300 000 0000" in next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)["body"]
+    assert ca.put("/api/me/perfil", json={"full_name": " ", "firma": ""}, headers=ha).status_code == 422
+
+
+def test_ajustes_sow1(app):
+    """Cambios de la rama sow1: motivo Crédito, sin sustituto del Parts Data, precios protegidos y ETA + 2 días en el correo."""
+    from backlog_asp.application.contexto import Context
+    from backlog_asp.domain.calendario import fmt, d
+
+    # El sustituto del Parts Data ya no cuenta (SOW 6.1.8): solo vale el listado oficial de Apple
+    ctx = Context.__new__(Context)
+    ctx.sust_por_parte, ctx.lista_oficial = {}, False
+    ctx.parts_norm = {"661-1": {"substitute": "661-2"}}
+    assert ctx.sustitutos("661-1") == []
+
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    ua = _usuario("atencion", "Ana Sow1", "ClaveAtencion2028")
+    ca, ha = entrar(app, ua, "ClaveAtencion2028")
+    casos = c.get("/api/cases").json()["casos"]
+    abierto = next(x for x in casos if not x["fecha_despacho"] and x["source_status"] == "abierto")
+    assert "Crédito (cuenta retenida)" in c.get("/api/me").json()["motivos"]
+
+    # Motivo Crédito: lo acepta el catálogo
+    k = abierto["key_notif"]
+    c.post(f"/api/cases/{k}/liberar", json={"forzar": True}, headers=H)
+    r = c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Crédito (cuenta retenida)"
+
+    # Precios: un archivo con muchas menos partes que la tabla vigente se rechaza y no la reemplaza
+    pocos = "Part,Precio de inventario,Precio de intercambio\n661-40000,100000,50000\n"
+    r = c.post("/api/upload/precios", files={"file": ("precios_malo.csv", pocos.encode())}, headers=H)
+    assert r.status_code >= 400 and "menos" in r.text, r.text
+    assert c.get("/api/cases").json()["casos"], "los casos siguen ahí tras el rechazo"
+
+    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció
+    por_ref = {f"Notificación {x['notifctn']}-{int(x['line_item'] or 0):02d}": x for x in casos}
+    vistas = 0
+    for g in ca.get("/api/emails").json()["grupos"]:
+        for linea in g["body"].splitlines():
+            if not linea.startswith("- Notificación") or "Despacho estimado" in linea or "Despachado el" in linea:
+                continue
+            x = por_ref[linea[2:].split(" | ")[0]]
+            lim = d(x["limite_fr"])
+            if lim and lim >= HOY:
+                assert f"ETA estimada: {fmt(lim)}" in linea, linea
+                vistas += 1
+            else:
+                assert "ETA estimada" not in linea, linea
+    assert vistas > 0
+
+
+def test_reserva_automatica_sow1(app):
+    """Un reemplazo propuesto reserva solo una unidad libre; sin unidades queda pendiente y se reserva al liberarse."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    libres = [x for x in c.get("/api/cases").json()["casos"]
+              if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta") and not x.get("reserva_sku")]
+    a, b = libres[-1]["key_notif"], libres[-2]["key_notif"]
+    sku = "661-40005"                                   # el inventario de prueba tiene 1 unidad
+    assert c.patch(f"/api/cases/{a}", json={"propuesta": "WUR", "sku_reemplazo": sku}, headers=H).status_code == 200
+    ca_ = c.get(f"/api/cases/{a}").json()["caso"]
+    assert ca_["reserva_sku"] == sku and ca_["reserva_por"] == "Automática" and ca_["aprobacion_kam"] == "Pendiente"
+    # el segundo no tiene unidad libre: reserva pendiente con alerta
+    assert c.patch(f"/api/cases/{b}", json={"propuesta": "FG", "sku_reemplazo": sku}, headers=H).status_code == 200
+    cb = c.get(f"/api/cases/{b}").json()["caso"]
+    assert not cb["reserva_sku"] and any(x["code"] == "RESERVA_PENDIENTE" for x in cb["alerts"])
+    # sin SKU no hay qué reservar: alerta
+    libres2 = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta")]
+    k3 = libres2[-1]["key_notif"]
+    assert c.patch(f"/api/cases/{k3}", json={"propuesta": "WUR"}, headers=H).status_code == 200
+    assert any(x["code"] == "REEMPLAZO_SIN_SKU" for x in c.get(f"/api/cases/{k3}").json()["caso"]["alerts"])
+    # la ACM rechaza el primero: se libera y la unidad pasa al segundo
+    assert c.patch(f"/api/cases/{a}", json={"aprobacion_kam": "Rechazada"}, headers=H).status_code == 200
+    assert not c.get(f"/api/cases/{a}").json()["caso"]["reserva_sku"]
+    assert c.get(f"/api/cases/{b}").json()["caso"]["reserva_sku"] == sku
+    # la reserva automática aparece en el correo a logística
+    assert b in c.get("/api/emails-internos").json()["logistica"]["casos"]
+    # liberada a mano, el sistema no la vuelve a hacer
+    assert c.delete(f"/api/cases/{b}/reserva", headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{b}", json={"estado": "En autorización"}, headers=H).status_code in (200,)
+    assert not c.get(f"/api/cases/{b}").json()["caso"]["reserva_sku"]
+
+
+def test_inventario_formato_boh_sap(app):
+    """El informe BOH de SAP trae Material Number (código SAP) y MPN: la parte es el MPN y la cantidad, Available Quantity."""
+    import io
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Material Number", "Material Description", "Manufacturer Part Number (MPN)", "Available Quantity",
+               "OH received", "Committed Quantity", "Quantity Door Logged not Received", "Maximum Stock Level"])
+    ws.append(["2774317", "SVC,ADAPTER,60W", "661-6403", "                  0", "0", "                  0", "                  0", 0])
+    ws.append(["2774999", "SVC,TEST", "661-21991", "                  2", "2", "                  0", "                  0", 5])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = c.post("/api/upload/inventario", files={"file": ("CO_ASP_BOH.xlsx", buf.getvalue())}, data={"fecha": "2026-11-28"}, headers=H)
+    assert r.status_code == 200, r.text
+    res = r.json()["resultado"]
+    assert res["partes"] == 1 and res["unidades"] == 2 and "reservas" in res
+
+
+def test_decisiones_ferxxo_28nov(app):
+    """Vencimiento de reservas (15 días), «Miss» restringido, rol logística y festivos de EE. UU."""
+    from datetime import date
+    from backlog_asp.domain.calendario import holidays_us
+    assert date(2026, 11, 26) in holidays_us(2026) and date(2026, 7, 3) in holidays_us(2026)   # Thanksgiving; 4-jul sábado → viernes
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    libres = [x for x in c.get("/api/cases").json()["casos"]
+              if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta") and not x.get("reserva_sku")]
+    k = libres[-3]["key_notif"]
+    miss = "Miss (estaba en el TSL y no se pidió)"
+    assert c.patch(f"/api/cases/{k}", json={"motivo": miss}, headers=H).status_code == 200            # admin sí
+    uj = _usuario("comprador", "Jose Sow1", "ClaveJose2028")
+    cj, HJ = entrar(app, uj, "ClaveJose2028")
+    k2 = libres[-4]["key_notif"]
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 403            # no autorizado
+    assert c.put("/api/settings", json={"settings": {"miss_usuarios": uj}}, headers=H).status_code == 200
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 200            # ya autorizado
+    # logística: confirma la reserva en IWM pero no edita casos
+    ul = _usuario("logistica", "Logi Sow1", "ClaveLogi2028")
+    cl, HL = entrar(app, ul, "ClaveLogi2028")
+    sku = "661-40009"
+    assert c.post("/api/upload/inventario", files={"file": ("inv_extra.csv", b"Parte,Cantidad\n661-40009,2\n")}, data={"fecha": "2099-01-01"}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "WUR", "sku_reemplazo": sku}, headers=H).status_code == 200
+    _c = c.get(f"/api/cases/{k}").json()["caso"]
+    assert _c["reserva_sku"] == sku, (_c["alerts"], _c["propuesta"], _c["sku_reemplazo"], _c["aprobacion_kam"])
+    assert cl.patch(f"/api/cases/{k}", json={"estado": "En gestión"}, headers=HL).status_code == 403
+    assert cl.post(f"/api/cases/{k}/reserva-iwm", headers=HL).status_code == 200
+    # a los 15 días sin aprobación de la ACM, la reserva vence y no se rehace sola
+    from backlog_asp.application import reemplazos
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET reserva_at='2000-01-01' WHERE key_notif=?", (k,))
+        conn.commit()
+        out = reemplazos.sincronizar_reservas(conn, {"id": 1, "username": "sistema", "role": "admin"})
+        conn.commit()
+    finally:
+        conn.close()
+    assert k in out["liberadas"]
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert not caso["reserva_sku"] and caso["reserva_por"] == "Vencida"
+
+
+def test_inventario_rechaza_onhand_ceva(app):
+    """El ONHAND de CEVA es lo disponible para comprar: no se acepta como inventario propio."""
+    import io
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["SKU", "Description", "ONHAND-REAL", "Qty On Hand", "Qty Allocated", "Pendiente por ingresar", "TSL"])
+    ws.append(["661-21991", "BATTERY IPHONE 13", 489, 503, 14, 0, 903])
+    buf = io.BytesIO()
+    wb.save(buf)
+    r = c.post("/api/upload/inventario", files={"file": ("ONHANDCEVA-DICIEMBRE01.xlsx", buf.getvalue())}, data={"fecha": "2099-02-01"}, headers=H)
+    assert r.status_code >= 400 and "CEVA" in r.text
+
+
+def test_reportes_sow(app):
+    """Sección Reportes: catálogo, vista previa de cada reporte y descarga en Excel con la hoja de información."""
+    import io
+    from datetime import date, timedelta
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    cat = c.get("/api/reportes").json()
+    ids = [r["id"] for r in cat["reportes"]]
+    assert ids == ["backlog", "eta_tiendas", "inventario", "faltas", "despachos"] and cat["no_cubiertos"]
+    hoy = date.fromisoformat(cat["hoy"])
+    desde, hasta = (hoy - timedelta(days=30)).isoformat(), hoy.isoformat()
+    for rid in ids:
+        v = c.get(f"/api/reportes/{rid}", params={"desde": desde, "hasta": hasta})
+        assert v.status_code == 200, (rid, v.text)
+        v = v.json()
+        assert v["columnas"] and isinstance(v["advertencias"], list) and v["total"] >= len(v["filas"])
+        r = c.get(f"/api/reportes/{rid}/excel", params={"desde": desde, "hasta": hasta})
+        assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
+        wb = openpyxl.load_workbook(io.BytesIO(r.content))
+        assert wb.sheetnames[1] == "Información"
+        assert wb.worksheets[0].max_row == v["total"] + 1
+        assert [x.value for x in wb.worksheets[0][1]] == [x["titulo"] for x in v["columnas"]]
+    back = c.get("/api/reportes/backlog").json()
+    pend = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
+    assert back["total"] == len(pend) and all(f["Resolution date"] for f in back["filas"])
+    assert c.get("/api/reportes/inventario").json()["total"] >= 1          # el inventario de prueba tiene partes
+    assert c.get("/api/reportes/faltas", params={"desde": hasta, "hasta": desde}).status_code == 422
+    assert c.get("/api/reportes/faltas", params={"desde": "2026-01-01", "hasta": "2026-03-01"}).status_code == 422
+    assert c.get("/api/reportes/nada").status_code == 404
+    from backlog_asp.application.reportes import _valor
+    assert _valor("=HYPERLINK(1)", "texto") == "'=HYPERLINK(1)"
+    conn = database.connect()
+    try:
+        assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE action='reporte_descarga'").fetchone()["n"] >= 5
+    finally:
+        conn.close()
+

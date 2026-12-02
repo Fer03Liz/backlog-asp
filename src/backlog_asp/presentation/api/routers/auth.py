@@ -46,11 +46,24 @@ def me(user=Depends(current_user), conn=Depends(get_db)):
     cargas, tol = conn.select_many([("SELECT kind, MAX(file_date) file_date FROM loads GROUP BY kind", ()),
                                     ("SELECT value FROM settings WHERE [key]='fr_tolerance_days'", ())])
     last = {r["kind"]: r["file_date"] for r in cargas}
-    return {"username": user["username"], "full_name": user["full_name"], "role": user["role"],
+    return {"username": user["username"], "full_name": user["full_name"], "firma": user.get("firma") or "", "role": user["role"],
             "rol_nombre": acceso.NOMBRES.get(user["role"], user["role"]), **acceso.perfil(user["role"]),
             "csrf": user["csrf"], "must_change_pw": bool(user["must_change_pw"]), "hoy": today().isoformat(),
             "ultimas_cargas": last, "estados": catalogos.ESTADOS, "aprobacion": catalogos.APROBACION_KAM,
-            "propuestas": catalogos.PROPUESTAS, "roles": catalogos.ROLES, "tolerancia": int(tol[0]["value"]) if tol else 2}
+            "propuestas": catalogos.PROPUESTAS, "tipos_upgrade": catalogos.TIPOS_UPGRADE, "motivos": catalogos.MOTIVOS, "tema": user.get("tema") or "claro", "temas": catalogos.TEMAS, "roles": catalogos.ROLES, "tolerancia": int(tol[0]["value"]) if tol else 2}
+
+
+class PerfilIn(BaseModel):
+    full_name: str = Field(max_length=120)
+    firma: str = Field("", max_length=600)
+    tema: str | None = Field(None, max_length=20)
+
+
+@router.put("/api/me/perfil")
+def update_profile(body: PerfilIn, user=Depends(current_user), conn=Depends(get_db)):
+    sesiones.actualizar_perfil(conn, user, body.full_name, body.firma, body.tema)
+    conn.commit()
+    return {"ok": True}
 
 
 class PasswordIn(BaseModel):

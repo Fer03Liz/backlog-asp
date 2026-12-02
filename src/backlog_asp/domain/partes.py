@@ -16,6 +16,22 @@ OPTION_SHORT = {
 }
 
 
+APRUEBA_CLIENTE = ("WUR", "Upgrade", "FG")     # cambios de solución que necesitan la aprobación del cliente
+
+
+def reemplazo_en_aprobacion(propuesta, aprobacion_kam, confirmacion_cliente) -> bool:
+    """Reemplazo (WUR, Upgrade o FG) que aún espera a la ACM o a la confirmación del cliente: no se despacha ni se promete fecha."""
+    return propuesta in APRUEBA_CLIENTE and (aprobacion_kam in ("Pendiente", "Rechazada") or confirmacion_cliente == "Pendiente")
+
+
+def solucion_con_aprobacion(option_jenny, propuesta):
+    """WUR, Upgrade o FG si el caso va por una de esas soluciones (la propuesta del equipo manda sobre la de Apple)."""
+    if propuesta and propuesta != "Mantener":
+        return propuesta if propuesta in APRUEBA_CLIENTE else None
+    corta = OPTION_SHORT.get(option_jenny or "", option_jenny)
+    return corta if corta in APRUEBA_CLIENTE else None
+
+
 def norm_part(part) -> str:
     return PREFIX_RE.sub("", (part or "").strip().upper())
 

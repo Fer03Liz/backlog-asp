@@ -53,6 +53,34 @@ def holidays_co(year: int) -> frozenset:
     return frozenset(fixed) | frozenset(_next_monday(x) for x in movable) | frozenset(easter_based)
 
 
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    """El n-ésimo día de la semana del mes (n = -1: el último)."""
+    if n > 0:
+        first = date(year, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+    last = date(year + (month == 12), month % 12 + 1, 1) - timedelta(days=1)
+    return last - timedelta(days=(last.weekday() - weekday) % 7)
+
+
+@lru_cache(maxsize=None)
+def holidays_us(year: int) -> frozenset:
+    """Festivos federales de EE. UU. (el sábado se observa el viernes y el domingo, el lunes)."""
+    fijos = [date(year, 1, 1), date(year, 6, 19), date(year, 7, 4), date(year, 11, 11), date(year, 12, 25)]
+    fijos = [x - timedelta(days=1) if x.weekday() == 5 else x + timedelta(days=1) if x.weekday() == 6 else x for x in fijos]
+    moviles = [_nth_weekday(year, 1, 0, 3), _nth_weekday(year, 2, 0, 3), _nth_weekday(year, 5, 0, -1),
+               _nth_weekday(year, 9, 0, 1), _nth_weekday(year, 10, 0, 2), _nth_weekday(year, 11, 3, 4)]
+    return frozenset(fijos) | frozenset(moviles)
+
+
+def add_us_business_days(x: date, n: int) -> date:
+    """Suma n días hábiles de EE. UU. (sin fines de semana ni festivos federales)."""
+    while n > 0:
+        x += timedelta(days=1)
+        if x.weekday() < 5 and x not in holidays_us(x.year):
+            n -= 1
+    return x
+
+
 class Calendar:
     def __init__(self, extra=()):
         self.extra = {d(x) if isinstance(x, str) else x for x in extra}

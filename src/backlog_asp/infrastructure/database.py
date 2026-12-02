@@ -17,9 +17,9 @@ from sqlalchemy.pool import QueuePool
 from .. import config
 
 TABLAS = ("users", "sessions", "settings", "loads", "cases", "case_history", "snapshots", "comments", "audit_log",
-          "kgb", "prices", "parts", "shipto", "guide_arrivals", "holidays_extra", "emails_log", "open_orders",
+          "kgb", "prices", "parts", "sustitutos", "shipto", "guide_arrivals", "holidays_extra", "emails_log", "open_orders",
           "open_order_history", "inventario", "inventario_history", "miami_purchases", "shipto_alias",
-          "user_shipto", "solicitudes_fecha", "notas_leidas", "lotes")
+          "user_shipto", "solicitudes_fecha", "notas_leidas", "lotes", "caso_calculado", "contactos", "case_locks")
 _RX_TABLA = re.compile(r"\b(FROM|JOIN|INTO|UPDATE)\s+(" + "|".join(TABLAS) + r")\b", re.I)
 LOTE_MAX = 400                     # sentencias por viaje en las escrituras acumuladas
 
@@ -31,6 +31,8 @@ _lock = threading.Lock()
 
 def engine():
     global _engine
+    if config.DB_ENGINE == "sqlite":
+        raise RuntimeError("Modo pruebas (BACKLOG_DB_ENGINE=sqlite): esta ejecución no se conecta a SQL Server.")
     with _lock:
         if _engine is None:
             if not config.DATABASE_URL:
@@ -174,4 +176,7 @@ class Conexion:
 
 
 def connect() -> Conexion:
+    if config.DB_ENGINE == "sqlite":                 # solo pruebas en este equipo (ver PRUEBAS.md)
+        from . import sqlite_pruebas
+        return sqlite_pruebas.connect()
     return Conexion(engine().raw_connection())

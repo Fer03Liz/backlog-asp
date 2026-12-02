@@ -9,16 +9,38 @@ DEFAULT_SETTINGS = {
     "kam_alert_days": "2",             # días esperando a la KAM antes de alertar
     "oh_max_days": "1",                # días hábiles máximos de un OH sin despachar
     "email_transit_days": "0",         # 0 = en el correo solo llevan fecha los repuestos en bodega
+    "precios_caida_max_pct": "20",     # la carga de precios se rechaza si trae más de este % menos partes que la actual
     "oo_transit_days": "22",           # Open Orders: días de Apple a Colombia después del Recovery ETA
     "miami_lead_days": "7",            # Miami: días desde la compra hasta la llegada (por defecto)
+    "reserva_vence_dias": "15",        # días calendario tras los que una reserva sin aprobación de la ACM se libera sola
+    "eta_sin_fecha_dias": "10",        # cuando Apple no da ETA, la fecha estimada son N días hábiles desde hoy
+    "miss_usuarios": "",               # usuarios (además del admin) que pueden clasificar el motivo «Miss», separados por ;
+    "acm_envio_automatico": "0",       # 1 = el sistema envía solo el correo a la ACM (requiere que TI habilite el envío)
     "currency": "COP",
     "email_signature": "Equipo de Planeación ASP\nIngram Micro",
+    "acm_email": "",                   # correo de la ACM para pedir aprobación de reemplazos (varios separados por ;)
+    "logistica_email": "",             # jefe de logística: reserva en IWM el SKU de los reemplazos
 }
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
-                    "email_transit_days", "oo_transit_days", "miami_lead_days"}
+                    "email_transit_days", "oo_transit_days", "miami_lead_days", "precios_caida_max_pct",
+                    "reserva_vence_dias", "eta_sin_fecha_dias"}
 
-ESTADOS = ["Nuevo", "En gestión", "Cotización enviada", "Pendiente aprobación ACM",
-           "Recibido", "Despachado", "Sin solución"]
+ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "En tránsito por Miami",
+           "Recibido", "Despachado", "Entregado", "Sin solución"]
+# Nombres anteriores de los estados: la base los actualiza sola al arrancar (infrastructure/esquema.py).
+ESTADOS_RENOMBRADOS = {"Cotización enviada": "En cotización", "Pendiente aprobación ACM": "En autorización"}
 APROBACION_KAM = ["No requiere", "Pendiente", "Aprobada", "Rechazada"]
-PROPUESTAS = ["", "Mantener", "FG", "Upgrade", "Miami", "Sustituto", "Otra"]
-ROLES = ["admin", "editor", "lector", "acm", "tienda"]
+PROPUESTAS = ["", "Mantener", "FG", "Upgrade", "WUR", "Miami", "Sustituto", "Otra"]
+# Segundos sin señal tras los cuales un caso abierto deja de considerarse en uso (la pantalla avisa cada ~40 s).
+LOCK_SEGUNDOS = 120
+# Reemplazos (solo WUR, Upgrade y FG): primero los aprueba la ACM; el Upgrade, además, lo confirma el cliente.
+TIPOS_UPGRADE = ["Cambio de color", "Mayor almacenamiento", "Modelo superior"]
+# Motivo por el que un caso entró (o sigue) en el backlog; lo confirma una persona, el sistema solo sugiere.
+# Supply chain incluye el retraso de Apple y la aduana. La aprobación pendiente de la ACM no es un motivo: es un estado.
+MOTIVOS = ["Pico de demanda", "Demanda de un obsoleto", "Miss (estaba en el TSL y no se pidió)", "Sin TSL",
+           "Supply chain", "Novedad de recepción", "Crédito (cuenta retenida)"]
+TEMAS = ["claro", "oscuro", "morado", "rosado"]
+ROLES = ["admin", "supervisor", "comprador", "atencion", "logistica"]
+# Roles de versiones anteriores: editor/lector pasan al rol de menor alcance; acm y tienda salen de la app (se desactivan).
+ROLES_RENOMBRADOS = {"editor": "atencion", "lector": "atencion", "acm": "atencion", "tienda": "atencion"}
+ROLES_DESACTIVADOS = ("acm", "tienda")

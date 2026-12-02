@@ -1,7 +1,7 @@
 """Inventario propio (on hand de Ingram): carga, asignación a casos y resumen.
 
 Todavía no hay un formato oficial, así que la carga reconoce columnas por nombre:
-parte (Material, Part Number, Número de pieza, SKU…), cantidad (Libre utilización, Unrestricted, On hand,
+parte (MPN del informe BOH de SAP, Material, Part Number, Número de pieza, SKU…), cantidad (Available Quantity del BOH, Libre utilización, Unrestricted, On hand,
 Cantidad, Qty…) y, si vienen, bodega y descripción. El encabezado puede estar en cualquiera de las 10 primeras filas.
 
 Con el inventario cargado, las unidades se reparten entre los casos pendientes por prioridad
@@ -25,10 +25,10 @@ from .archivos import read_raw, to_num, to_str
 from .auditoria import audit
 from .cargas import check_order, register_load
 
-COL_PARTE = ("material", "material num", "material number", "numero de material", "material no", "part", "part number",
+COL_PARTE = ("manufacturer part number (mpn)", "manufacturer part number", "mpn", "material", "material num", "material number", "numero de material", "material no", "part", "part number",
              "parte", "numero de parte", "numero de pieza", "sku", "assembly", "prod_id", "item", "codigo", "referencia")
 COL_CANT = ("libre utilizacion", "unrestricted", "unrestricted stock", "unrestr. use", "on hand", "onhand", "oh",
-            "disponible", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo")
+            "disponible", "available quantity", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo")
 COL_BODEGA = ("almacen", "storage location", "sloc", "bodega", "location", "ubicacion", "centro", "plant")
 COL_DESC = ("descripcion", "texto breve de material", "material description", "description", "part description")
 
@@ -55,6 +55,10 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
     for i in range(min(10, len(raw))):
         headers = [_norm(v) for v in raw.iloc[i].tolist()]
         p, q = _col(headers, COL_PARTE), _col(headers, COL_CANT)
+        # El ONHAND de CEVA es el inventario disponible para comprar, no el propio: se rechaza para no inflar el on hand
+        if "onhand-real" in headers or ("qty on hand" in headers and "qty allocated" in headers):
+            raise LoadError("Este archivo es el ONHAND de CEVA (inventario disponible para comprar), no el inventario propio. "
+                            "Cargue el BOH de SAP (CO_ASP_BOH).")
         if p is not None and q is not None:
             fila, cols = i, {"parte": p, "cantidad": q, "bodega": _col(headers, COL_BODEGA), "desc": _col(headers, COL_DESC)}
             nombres = [str(v).replace("\n", " ").strip() for v in raw.iloc[i].tolist()]
@@ -95,13 +99,17 @@ def asignar(ctx, pendientes: list) -> dict:
     """Reparte el inventario entre los casos pendientes por prioridad. Devuelve {key_notif: {parte, via}}."""
     libre = dict(ctx.inv_por_parte)
     asignado = {}
+    for c in [c for c in pendientes if c.get("reserva_sku")]:     # lo reservado para un reemplazo no se reparte a otros
+        n = norm_part(c["reserva_sku"])
+        if libre.get(n, 0) >= 1:
+            libre[n] -= 1
+            asignado[c["key_notif"]] = {"parte": n, "via": "reserva"}
+    pendientes = [c for c in pendientes if c["key_notif"] not in asignado]
     pendientes.sort(key=lambda c: (c["option_jenny"] != "OH", (c["repair_strategy"] or "").upper() != "Z8.2",
                                    c["eta_jenny"] or "9999", c["created_on"] or "9999"))
     for c in pendientes:
         p = norm_part(c["assembly"])
-        master = ctx.parts_norm.get(p) or {}
-        sub = norm_part(master.get("substitute")) if master.get("substitute") else None
-        for parte, via in ((p, "parte"), (sub, "sustituto")):
+        for parte, via in [(p, "parte"), *((x["norm"], "sustituto") for x in ctx.sustitutos(p))]:
             if parte and libre.get(parte, 0) >= 1:
                 libre[parte] -= 1
                 asignado[c["key_notif"]] = {"parte": parte, "via": via}

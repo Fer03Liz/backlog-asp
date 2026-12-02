@@ -1,22 +1,24 @@
 """Gestión del equipo: cambios de un caso, fechas protegidas, solicitudes de cambio, avisos y selección múltiple.
 
-- Fechas de recepción y despacho: un editor las fija una sola vez. Para cambiarlas o borrarlas pide una
-  solicitud con justificación y un administrador la aprueba o la rechaza. El administrador sí puede cambiarlas.
-- Avisos: cada nota de la Apple Care Manager queda "sin leer" hasta que alguien del equipo la marque leída;
-  mientras tanto el caso muestra la alerta NOTA_ACM y la campana cuenta la nota.
+- Fechas de recepción y despacho: quien gestiona casos las fija una sola vez. Para cambiarlas o borrarlas pide una
+  solicitud con justificación y un supervisor o administrador la aprueba o la rechaza. Ellos sí pueden cambiarlas.
+- Avisos: solicitudes pendientes (para quien aprueba) y respuestas recientes a las propias.
 - Selección múltiple: aplicar los mismos cambios a varios casos, con vista previa, en una tanda que queda en la
-  bitácora y que el mismo usuario (o un administrador) puede deshacer el mismo día.
+  bitácora y que el mismo usuario (un supervisor o un administrador) puede deshacer el mismo día.
 """
 import json
 from datetime import timedelta
 
 from ..domain.calendario import today
 from ..domain.errores import GestionError
-from ..domain.gestion import CAMPOS_LOTE, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
-from .auditoria import audit, now_iso
+from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
+from . import bloqueos, reemplazos
+from .acceso import APROBADORES
+from .auditoria import audit, get_settings, now_iso
 
-_SIN_LEER = """JOIN users u ON u.id = m.user_id AND u.role = 'acm'
-               LEFT JOIN notas_leidas l ON l.comment_id = m.id WHERE l.comment_id IS NULL"""
+
+
+CAMPOS_RESERVA = ("propuesta", "sku_reemplazo", "aprobacion_kam", "estado")
 
 
 def guardar(conn, user, key: str, diff: dict, origen: str = None) -> None:
@@ -27,19 +29,40 @@ def guardar(conn, user, key: str, diff: dict, origen: str = None) -> None:
     audit(conn, user, "case_update", key, {**diff, **({"origen": origen} if origen else {})})
 
 
+def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
+    """El motivo «Miss» (responsabilidad de TSL, SOW 6.1.2) solo lo clasifica el administrador o los usuarios autorizados."""
+    if "motivo" not in changes or (changes["motivo"] or "") == (old.get("motivo") or ""):
+        return
+    if not any((v or "").startswith("Miss") for v in (changes["motivo"], old.get("motivo"))):
+        return
+    autorizados = {u.strip().lower() for u in get_settings(conn).get("miss_usuarios", "").split(";") if u.strip()}
+    if user["role"] != "admin" and user["username"].lower() not in autorizados:
+        raise GestionError("El motivo «Miss» solo lo clasifica el administrador o un usuario autorizado en Parámetros.", 403)
+
+
 def cambiar_caso(conn, user, key: str, body: dict) -> int:
     row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
     if not row:
         raise GestionError("Caso no encontrado.", 404)
+    bloqueos.exigir(conn, user, key)
     old = dict(row)
     changes = normalizar(body)
+    _exigir_miss(conn, user, old, changes)
     bloq = protegidas_bloqueadas(user, old, changes)
     if bloq:
         nombres = " y ".join(NOMBRE[f] for f in bloq)
         raise GestionError(f"La {nombres} ya está registrada. Para cambiarla, use «Solicitar cambio» y justifique; "
-                           "un administrador la aprueba.", 403)
+                           "un supervisor o administrador la aprueba.", 403)
     diff = calcular(old, changes)
+    if diff and "responsable" not in changes and old["source_status"] == "abierto" and not old["fecha_despacho"]:
+        changes["responsable"] = bloqueos.nombre_de(user)      # quien edita un caso pendiente queda como responsable
+        diff = calcular(old, changes)
     guardar(conn, user, key, diff)
+    if any(k in diff for k in CAMPOS_RESERVA):
+        if "sku_reemplazo" in diff or "propuesta" in diff:   # cambió el SKU o la solución: vale de nuevo la reserva automática
+            conn.defer("UPDATE cases SET reserva_por=NULL WHERE key_notif=? AND reserva_por IN (?, ?)",
+                       (key, reemplazos.LIBERADA, reemplazos.VENCIDA))
+        reemplazos.sincronizar_reservas(conn, user)
     return len(diff)
 
 
@@ -62,6 +85,7 @@ def solicitar(conn, user, key: str, campo: str, valor_nuevo, motivo: str) -> int
         raise GestionError("La fecha nueva es igual a la actual.", 422)
     if len(motivo) < 10:
         raise GestionError("Explique el motivo del cambio (al menos 10 caracteres).", 422)
+    bloqueos.exigir(conn, user, key)
     if pendiente:
         raise GestionError("Ya hay una solicitud pendiente para esta fecha.", 409)
     cur = conn.execute(
@@ -101,45 +125,24 @@ def resolver(conn, admin, sid: int, aprobar: bool, respuesta: str) -> None:
     if aprobar:
         old = dict(conn.execute("SELECT * FROM cases WHERE key_notif=?", (s["key_notif"],)).fetchone())
         diff = {s["campo"]: {"antes": old[s["campo"]], "ahora": s["valor_nuevo"]}} if old[s["campo"]] != s["valor_nuevo"] else {}
-        if s["campo"] == "fecha_despacho" and s["valor_nuevo"] is None and old["estado"] == "Despachado":
-            diff["estado"] = {"antes": "Despachado", "ahora": "Recibido" if old["fecha_recepcion"] else "En gestión"}
+        if s["campo"] == "fecha_despacho" and s["valor_nuevo"] is None and old["estado"] in CON_DESPACHO:
+            diff["estado"] = {"antes": old["estado"], "ahora": "Recibido" if old["fecha_recepcion"] else "En gestión"}
         guardar(conn, admin, s["key_notif"], diff, f"solicitud #{sid} de {s['solicitado_por']}: {s['motivo'][:120]}")
     conn.defer("UPDATE solicitudes_fecha SET estado=?, resuelto_por=?, resuelto_at=?, respuesta=? WHERE id=?",
                ("Aprobada" if aprobar else "Rechazada", admin["username"], now_iso(), respuesta, sid))
     audit(conn, admin, "solicitud_resuelta", s["key_notif"], {"id": sid, "aprobada": aprobar, "respuesta": respuesta})
 
 
-# ---------------------------------------------------------------- avisos (notas de la ACM)
+# ---------------------------------------------------------------- avisos
 def avisos(conn, user) -> dict:
-    consultas = [(f"""SELECT TOP 200 m.id, m.key_notif, m.username, m.at, m.text, c.list_name, c.assembly FROM comments m
-                      LEFT JOIN cases c ON c.key_notif=m.key_notif {_SIN_LEER} ORDER BY m.id DESC""", ()),
-                 _consulta_solicitudes(dias=7)]
-    if user["role"] == "admin":
+    consultas = [_consulta_solicitudes(dias=7)]
+    if user["role"] in APROBADORES:
         consultas.append(_consulta_solicitudes("Pendiente"))
     filas = conn.select_many(consultas)
-    out = {"notas": [dict(r) for r in filas[0]], "solicitudes": [dict(r) for r in filas[2]] if len(filas) > 2 else [],
-           "mis_solicitudes": [dict(s) for s in filas[1] if s["solicitado_por"] == user["username"] and s["estado"] != "Pendiente"]}
-    out["total"] = len(out["notas"]) + len(out["solicitudes"])
+    out = {"solicitudes": [dict(r) for r in filas[1]] if len(filas) > 1 else [],
+           "mis_solicitudes": [dict(s) for s in filas[0] if s["solicitado_por"] == user["username"] and s["estado"] != "Pendiente"]}
+    out["total"] = len(out["solicitudes"])
     return out
-
-
-def marcar_leidas(conn, user, ids: list = None, key: str = None) -> int:
-    sql, args = f"SELECT m.id FROM comments m {_SIN_LEER}", []
-    if ids:
-        sql += f" AND m.id IN ({','.join('?' * len(ids))})"
-        args += [int(i) for i in ids]
-    elif key:
-        sql += " AND m.key_notif=?"
-        args.append(key)
-    pend = [r["id"] for r in conn.execute(sql, args)]
-    now = now_iso()
-    conn.executemany("""INSERT INTO notas_leidas(comment_id, username, at) SELECT ?, ?, ?
-                        WHERE NOT EXISTS (SELECT 1 FROM notas_leidas WHERE comment_id=?)""",
-                     [(i, user["username"], now, i) for i in pend])
-    n = len(pend)
-    if n:
-        audit(conn, user, "notas_leidas", key or ",".join(map(str, ids or [])) or "todas", {"cantidad": n})
-    return n
 
 
 # ---------------------------------------------------------------- selección múltiple
@@ -152,10 +155,14 @@ def _plan(conn, user, keys: list, cambios: dict):
         for r in conn.execute(f"SELECT * FROM cases WHERE key_notif IN ({','.join('?' * len(parte))})", parte):
             existentes[r["key_notif"]] = dict(r)
     plan, omitidos = [], []
+    en_uso = bloqueos.de_otros(conn, user, unicas)
     for key in unicas:
         old = existentes.get(key)
         if old is None:
             omitidos.append({"key": key, "motivo": "no existe"})
+            continue
+        if key in en_uso:
+            omitidos.append({"key": key, "motivo": f"lo tiene abierto {en_uso[key]}"})
             continue
         propios = dict(cambios)
         bloq = protegidas_bloqueadas(user, old, propios)
@@ -206,6 +213,8 @@ def lote_aplicar(conn, user, keys: list, cambios: dict, comentario: str = None, 
                (json.dumps(hechos, ensure_ascii=False), json.dumps(coment_ids), lid))
     audit(conn, user, "lote", str(lid), {"casos": len(plan), "con_cambios": len(hechos), "comentarios": len(coment_ids),
                                          "omitidos": len(omitidos)})
+    if any(k in h["diff"] for h in hechos for k in CAMPOS_RESERVA):
+        reemplazos.sincronizar_reservas(conn, user)
     return {"id": lid, "con_cambios": len(hechos), "comentarios": len(coment_ids), "omitidos": omitidos}
 
 
@@ -214,7 +223,7 @@ def lotes_del_dia(conn, user) -> list:
     filas = conn.execute("SELECT * FROM lotes WHERE LEFT(at, 10)=? ORDER BY id DESC", (hoy,))
     out = []
     for r in filas:
-        if user["role"] != "admin" and r["user_id"] != user["id"]:
+        if user["role"] not in APROBADORES and r["user_id"] != user["id"]:
             continue
         out.append({"id": r["id"], "at": r["at"], "username": r["username"], "cambios": json.loads(r["cambios"]),
                     "casos": len(json.loads(r["casos"])), "comentarios": len(json.loads(r["comentarios"] or "[]")),
@@ -228,8 +237,8 @@ def lote_deshacer(conn, user, lid: int) -> dict:
         raise GestionError("Tanda no encontrada.", 404)
     if r["deshecho_at"]:
         raise GestionError("Esa tanda ya se deshizo.", 409)
-    if user["role"] != "admin" and r["user_id"] != user["id"]:
-        raise GestionError("Solo quien aplicó la tanda o un administrador puede deshacerla.", 403)
+    if user["role"] not in APROBADORES and r["user_id"] != user["id"]:
+        raise GestionError("Solo quien aplicó la tanda, un supervisor o un administrador puede deshacerla.", 403)
     if r["at"][:10] != today().isoformat():
         raise GestionError("Solo se puede deshacer el mismo día.", 409)
     hechos = json.loads(r["casos"])
@@ -256,4 +265,5 @@ def lote_deshacer(conn, user, lid: int) -> dict:
     ids = json.loads(r["comentarios"] or "[]")       # los comentarios no se borran (bitácora): quedan
     conn.defer("UPDATE lotes SET deshecho_at=?, deshecho_por=? WHERE id=?", (now_iso(), user["username"], lid))
     audit(conn, user, "lote_deshecho", str(lid), {"casos": revertidos, "campos_saltados": saltados})
+    reemplazos.sincronizar_reservas(conn, user)
     return {"casos": revertidos, "campos_saltados": saltados, "comentarios_quedan": len(ids)}

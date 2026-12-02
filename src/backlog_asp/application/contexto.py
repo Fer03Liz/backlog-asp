@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from ..domain.calendario import Calendar, iso, today
 from ..domain.casos import enrich
+from ..domain.partes import norm_part
 from . import inventario
 
 _CONSULTAS = [
@@ -13,6 +14,7 @@ _CONSULTAS = [
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
+    ("sustitutos", "SELECT part_norm, sustituto, sustituto_norm, prioridad FROM sustitutos ORDER BY prioridad"),
     ("arrivals", "SELECT tracking, arrived_on FROM guide_arrivals"),
     ("shipto", "SELECT * FROM shipto"),
     ("alias", "SELECT ship_to, ship_to_archivo FROM shipto_alias"),
@@ -20,16 +22,19 @@ _CONSULTAS = [
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
     ("inv", "SELECT part_norm, SUM(cantidad) q FROM inventario GROUP BY part_norm"),
-    ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy FROM cases
+    ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku FROM cases
                           WHERE source_status='abierto' AND fecha_despacho IS NULL AND fecha_recepcion IS NULL"""),
-    # Notas de la ACM que nadie del equipo ha marcado leídas
-    ("notas", """SELECT m.key_notif, m.username, m.at, m.text FROM comments m
-                 JOIN users u ON u.id = m.user_id AND u.role = 'acm'
-                 LEFT JOIN notas_leidas l ON l.comment_id = m.id WHERE l.comment_id IS NULL ORDER BY m.id"""),
 ]
 
 
 class Context:
+    def sustitutos(self, pnorm: str) -> list:
+        """Sustitutos oficiales de una parte (norm), en orden de prioridad: [{parte, norm, prioridad}].
+
+        Solo salen del listado oficial de Apple (SOW 6.1.8): sin listado cargado no hay sustitutos, y el sustituto
+        del Parts Data no se usa nunca."""
+        return self.sust_por_parte.get(pnorm, [])
+
     def __init__(self, conn):
         f = dict(zip((k for k, _ in _CONSULTAS), conn.select_many([(sql, ()) for _, sql in _CONSULTAS])))
         self.settings = {r["key"]: r["value"] for r in f["settings"]}
@@ -65,6 +70,11 @@ class Context:
         self.parts_norm = {}
         for p in self.parts.values():
             self.parts_norm.setdefault(p["part_norm"], p)
+        # Listado oficial de sustitutos (R1, R2...): única fuente de sustitutos (SOW 6.1.8)
+        self.sust_por_parte = defaultdict(list)
+        for r in f["sustitutos"]:
+            self.sust_por_parte[r["part_norm"]].append({"parte": r["sustituto"], "norm": r["sustituto_norm"], "prioridad": r["prioridad"]})
+        self.lista_oficial = bool(f["sustitutos"])
         self.arrivals = {r["tracking"]: r["arrived_on"] for r in f["arrivals"]}
 
         # Tiendas: las del backlog asociadas por nombre toman los datos de la tienda de Ingram
@@ -86,10 +96,6 @@ class Context:
             self.inv_por_parte = {r["part_norm"]: r["q"] for r in f["inv"]}
             self.inv_asignado = inventario.asignar(self, [dict(r) for r in f["inv_pendientes"]])
 
-        self.notas_acm = {}
-        for r in f["notas"]:
-            n = self.notas_acm.setdefault(r["key_notif"], {"n": 0})
-            n.update(n=n["n"] + 1, username=r["username"], at=r["at"], text=r["text"])
 
 
 def load_cases(conn, ctx: Context, include_closed: bool = False, closed_days: int = 45) -> list:

@@ -76,19 +76,21 @@ function descargar(blob, nombre) {
 // ------------------------------------------------------------------ arranque
 async function iniciar() {
   S.me = await api('GET', '/api/me');
+  aplicarTema(S.me.tema);
   S.hoy = S.me.hoy;
   $('#quien').textContent = `${S.me.full_name || S.me.username} (${S.me.rol_nombre || S.me.role})`;
-  $('#tab-admin').hidden = S.me.role !== 'admin';
-  if (S.me.pestanas) document.querySelectorAll('#tabs button').forEach((b) => { b.hidden = !S.me.pestanas.includes(b.dataset.tab); });
+  $('#tab-admin').hidden = !S.me.puede_administrar;
+  $('#tab-solicitudes').hidden = !S.me.puede_aprobar;
   document.body.classList.toggle('sin-precios', !S.me.ver_precios);
   $('#salir').addEventListener('click', intentar(async () => { await api('POST', '/api/logout'); location.href = '/login'; }));
   document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.tab)));
   if (S.me.must_change_pw) return cambiarClave(true);
-  if (S.me.role === 'tienda') { $('#fuentes').hidden = true; mostrar('tienda'); return; }
+  BORRADORES.limpiarViejos();
   pintarFuentes();
   montarCampana();
   await cargarCasos();
   mostrar('casos');
+  insigniaCorreos();
 }
 
 function pintarFuentes() {
@@ -99,13 +101,14 @@ function pintarFuentes() {
   };
   vaciar($('#fuentes')).append(
     h('span', {}, 'Hoy: ', h('strong', {}, fecha(hoyISO()))),
-    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('Precios', u.precios), item('Parts Data', u.partes), item('Tiendas', u.shipto),
-    h('span', {}, `Fill rate: despachado en la primera ETA o antes · Plazo de alertas: ETA + ${S.me.tolerancia} días`),
+    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('Precios', u.precios), item('Sustitutos', u.sustitutos || u.partes), item('Tiendas', u.shipto),
+    h('span', {}, `Cumplimiento de 1ª ETA: despachado en la primera ETA o antes · Plazo de alertas: ETA + ${S.me.tolerancia} días`),
   );
 }
 
-const vistas = { casos: pintarCasos, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, indicadores: pintarIndicadores, cargas: pintarCargas, admin: pintarAdmin, tienda: () => pintarTienda() };
+const vistas = { casos: pintarCasos, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
 function mostrar(tab) {
+  if (tab !== 'casos') soltarCaso();
   document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   document.querySelectorAll('.vista').forEach((v) => { v.hidden = v.id !== `v-${tab}`; });
   intentar(vistas[tab])();
@@ -161,7 +164,7 @@ const GRUPOS = {
 };
 
 const ALERTAS_NOMBRE = {
-  FUERA_FR: 'Venció el plazo (ETA + tolerancia)', NOTA_ACM: 'Nota nueva de la ACM', RIESGO_FR: 'Despacho después del límite', SIN_MARGEN: 'Sin margen en el plazo',
+  FUERA_FR: 'Venció el plazo (ETA + tolerancia)', RIESGO_FR: 'Despacho después del límite', SIN_MARGEN: 'Sin margen en el plazo',
   OH_DEMORADO: 'OH demorado', ETA_NO_HABIL: 'ETA en día no hábil', GUIA_NO_KGB: 'Guía no aparece en KGB',
   GUIA_SIN_PARTE: 'Guía sin la parte', ETA_ANTES_KGB: 'ETA antes de la llegada KGB', GUIA_RETRASADA: 'Guía retrasada', FUERA_SLA_APPLE: 'Fuera de SLA Apple',
   SIN_RECEPCION: 'Llegada sin recepción', POSIBLE_DOBLE_COMPRA: 'Miami con parte en KGB', KAM_PENDIENTE: 'Esperando a la ACM',
@@ -242,7 +245,8 @@ function carril(c) {
 function filaCaso(c) {
   const est = c.source_status === 'cerrado'
     ? h('span', { class: 'etiqueta cerrado' }, `Cerrado ${fecha(c.closed_on)}`)
-    : h('span', { class: `etiqueta${c.estado === 'Despachado' ? ' despachado' : ''}` }, c.estado);
+    : [h('span', { class: `etiqueta${['Despachado', 'Entregado'].includes(c.estado) ? ' despachado' : ''}` }, c.estado),
+      c.novedad_despacho ? [' ', h('span', { class: 'etiqueta novedad', title: c.novedad_despacho }, 'Novedad')] : null];
   const dias = c.dias_eta;
   return h('tr', {
     class: `fila${S.sel === c.key_notif ? ' activa' : ''}${c.source_status === 'cerrado' ? ' cerrado' : ''}`,
@@ -252,7 +256,7 @@ function filaCaso(c) {
   },
   puedeEditar() ? casillaCaso(c) : null,
   h('td', { class: 'nivel' }, h('span', { class: `punto ${c.nivel}`, title: c.alerts.map((a) => a.text).join('\n') || 'Sin alertas' })),
-  h('td', {}, h('span', { class: 'caso' }, c.key_notif), c.super_asp ? [' ', h('span', { class: 'etiqueta super' }, 'Super ASP')] : null,
+  h('td', {}, h('span', { class: 'caso' }, c.key_notif), BORRADORES.hay(c.key_notif) ? [' ', etiquetaBorrador()] : null, c.super_asp ? [' ', h('span', { class: 'etiqueta super' }, 'Super ASP')] : null,
     c.responsable ? h('span', { class: 'sub' }, c.responsable) : null),
   h('td', { class: 'tienda' }, c.list_name),
   h('td', {}, h('span', { class: 'parte' }, c.assembly), h('span', { class: 'sub desc', title: c.description || '' }, c.description)),
@@ -261,7 +265,7 @@ function filaCaso(c) {
   h('td', { class: 'fecha' }, fecha(c.eta_jenny),
   h('span', { class: `sub${dias !== null && dias < 0 ? ' dias-neg' : ''}` }, dias === null ? '' : dias === 0 ? 'hoy' : dias > 0 ? `en ${dias} d` : `hace ${-dias} d`)),
   h('td', {}, carril(c)),
-  h('td', { class: 'fecha' }, fecha(c.despacho_posible), h('span', { class: 'sub' }, c.fecha_despacho ? 'despachado' : c.llegada_fuente)),
+  h('td', { class: 'fecha c-despacho' }, fecha(c.despacho_posible), h('span', { class: 'sub' }, c.fecha_despacho ? 'despachado' : c.llegada_fuente)),
   h('td', { class: 'num c-edad' }, c.edad ?? '—', c.edad_despacho !== null ? h('span', { class: 'sub' }, `${c.edad_despacho} al desp.`) : null),
   h('td', {}, est),
   h('td', { class: 'num c-precio' }, dinero(c.precio, c.moneda), c.precio !== null ? h('span', { class: 'sub' }, c.tipo_precio) : null),
@@ -303,7 +307,7 @@ function pintarTabla() {
   marco.append(h('table', {},
     h('thead', {}, h('tr', {}, puedeEditar() ? casillaTodos(lista) : null, h('th', {}, ''), h('th', {}, 'Caso'), h('th', {}, 'Tienda'), h('th', {}, 'Parte'),
       h('th', {}, 'Solución'), h('th', {}, 'ETA Apple'), h('th', { title: 'Tres semanas: 4 días atrás y 17 adelante' }, 'Carril'),
-      h('th', {}, 'Despacho'), h('th', { class: 'num c-edad' }, 'Edad'), h('th', {}, 'Estado'), h('th', { class: 'num c-precio' }, 'Precio'))),
+      h('th', { class: 'c-despacho' }, 'Despacho'), h('th', { class: 'num c-edad' }, 'Edad'), h('th', {}, 'Estado'), h('th', { class: 'num c-precio' }, 'Precio'))),
     tbody));
   if (!lista.length) marco.append(h('div', { class: 'vacio' }, 'Ningún caso coincide con los filtros.'));
   pintarLote();
@@ -317,93 +321,138 @@ function seleccionar(key) {
   abrirDetalle(key);
 }
 
+// Sección secundaria del detalle: queda cerrada para que lo importante se vea sin desplazarse.
+function plegar(bloque, abierto) {
+  const t = bloque.querySelector(':scope > h3');
+  const d = h('details', { class: 'plegable', open: abierto }, h('summary', {}, t ? t.textContent : ''));
+  if (t) t.remove();
+  bloque.classList.replace('bloque', 'cuerpo'); d.append(bloque);
+  return d;
+}
+async function insigniaCorreos() {
+  const b = document.querySelector('#tabs button[data-tab=correos]');
+  if (!b || !S.me.puede_correos) return;
+  try {
+    const r = await api('GET', '/api/emails-internos');
+    const n = (r.acm ? r.acm.casos.length : 0) + (r.logistica ? r.logistica.casos.length : 0);
+    b.querySelector('.cuenta-tab')?.remove();
+    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Correos por enviar a la ACM y a logística' }, n));
+  } catch (e) { /* la insignia no es esencial */ }
+}
 const dato = (label, ...val) => [h('dt', {}, label), h('dd', {}, ...val)];
 const CAMPOS = {
   estado: 'Estado', responsable: 'Responsable', fecha_recepcion: 'Recepción', fecha_despacho: 'Despacho',
-  fecha_objetivo: 'Fecha a comunicar', propuesta: 'Propuesta', aprobacion_kam: 'Aprobación KAM',
-  kam_solicitado: 'ACM solicitado', kam_respuesta: 'ACM respondió',
+  novedad_despacho: 'Novedad en despacho', propuesta: 'Propuesta', aprobacion_kam: 'Aprobación ACM',
+  kam_solicitado: 'ACM solicitado', kam_respuesta: 'ACM respondió', sku_reemplazo: 'SKU de reemplazo',
+  reemplazo_tipo: 'Motivo del Upgrade', motivo: 'Motivo del backlog', confirmacion_cliente: 'Confirmación del cliente', kam_enviado: 'Correo a la ACM',
+  reserva_sku: 'Pieza reservada', reserva_at: 'Reservada el', reserva_por: 'Reservó', reserva_correo: 'Correo a logística',
 };
+
+// Bloqueo: mientras un caso está abierto en pantalla, nadie más lo cambia; el servidor lo vence a los 2 minutos sin señal.
+const BLOQUEO = { key: null, timer: null };
+function soltarCaso(avisarServidor = true) {
+  const key = BLOQUEO.key;
+  if (BLOQUEO.timer) clearInterval(BLOQUEO.timer);
+  BLOQUEO.key = null; BLOQUEO.timer = null;
+  if (key && avisarServidor && S.me) {
+    fetch(`/api/cases/${encodeURIComponent(key)}/liberar`, {
+      method: 'POST', credentials: 'same-origin', keepalive: true, body: '{}',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': S.me.csrf },
+    }).catch(() => {});
+  }
+}
+async function tomarCaso(key) {
+  if (!puedeEditar()) return null;
+  if (BLOQUEO.key && BLOQUEO.key !== key) soltarCaso();
+  const r = await api('POST', `/api/cases/${encodeURIComponent(key)}/abrir`);
+  if (r.bloqueado) { if (BLOQUEO.key === key) soltarCaso(false); return r; }
+  if (S.sel !== key) { await api('POST', `/api/cases/${encodeURIComponent(key)}/liberar`, {}); return { cancelado: true }; }
+  if (BLOQUEO.key !== key) {
+    BLOQUEO.key = key;
+    BLOQUEO.timer = setInterval(() => {
+      api('POST', `/api/cases/${encodeURIComponent(key)}/abrir`).then((x) => {
+        if (x.bloqueado) { soltarCaso(false); aviso(`${x.por} tomó este caso: ya no puede guardar cambios.`, true); }
+      }).catch(() => {});
+    }, 40000);
+  }
+  return r;
+}
+window.addEventListener('pagehide', () => soltarCaso());
+
+// Borradores: lo escrito en Gestión y en Comentarios que aún no se guarda queda en cada caso, en este navegador
+// y a nombre de quien lo escribió, hasta que se guarde o se descarte. Sobrevive a cambiar de caso y a cerrar la página.
+// base = valor que tenía cada campo cuando se empezó a cambiar; sirve para avisar si otra persona lo cambió después.
+const BORRADOR_DIAS = 30;
+const BORRADORES = {
+  clave: () => `backlog-borradores:${S.me ? S.me.username : ''}`,
+  todos() {
+    try { return JSON.parse(localStorage.getItem(this.clave()) || '{}') || {}; } catch (e) { return {}; }
+  },
+  guardarTodos(t) {
+    try { localStorage.setItem(this.clave(), JSON.stringify(t)); } catch (e) { /* sin almacenamiento: el borrador dura mientras la página siga abierta */ }
+  },
+  leer(key) { return this.todos()[key] || null; },
+  hay(key) { return !!this.todos()[key]; },
+  poner(key, b) {
+    const t = this.todos();
+    if (b && (Object.keys(b.campos || {}).length || (b.comentario || '').trim())) t[key] = { ...b, at: new Date().toISOString() };
+    else delete t[key];
+    this.guardarTodos(t);
+    marcarFilaBorrador(key);
+  },
+  quitar(key) { this.poner(key, null); },
+  limpiarViejos() {   // los borradores olvidados se borran solos después de BORRADOR_DIAS
+    const t = this.todos(); const corte = Date.now() - BORRADOR_DIAS * 86400000; let cambio = false;
+    for (const [k, b] of Object.entries(t)) if (!b.at || Date.parse(b.at) < corte) { delete t[k]; cambio = true; }
+    if (cambio) this.guardarTodos(t);
+  },
+};
+const etiquetaBorrador = () => h('span', { class: 'etiqueta borrador', title: 'Tiene cambios sin guardar en este caso' }, '✏️ Sin guardar');
+function marcarFilaBorrador(key) {
+  const tr = document.querySelector(`tr.fila[data-key="${CSS.escape(key)}"]`);
+  if (!tr) return;
+  const celda = tr.querySelector('span.caso'); const ya = tr.querySelector('.etiqueta.borrador');
+  if (BORRADORES.hay(key) && !ya && celda) celda.after(' ', etiquetaBorrador());
+  if (!BORRADORES.hay(key) && ya) ya.remove();
+}
+
+const SOL_APRUEBA = ['WUR', 'Upgrade', 'FG'];
+const solucionAprueba = (opcion, propuesta) => (propuesta && propuesta !== 'Mantener' ? (SOL_APRUEBA.includes(propuesta) ? propuesta : null) : (SOL_APRUEBA.includes(opcion) ? opcion : null));
 
 async function abrirDetalle(key) {
   const panel = $('#detalle');
   if (!panel) return;
-  let det;
-  try { det = await api('GET', `/api/cases/${encodeURIComponent(key)}`); } catch (e) { aviso(e.message, true); return; }
+  let det, bloqueo = null;
+  try {
+    bloqueo = await tomarCaso(key);
+    if (bloqueo && bloqueo.cancelado) return;
+    det = await api('GET', `/api/cases/${encodeURIComponent(key)}`);
+  } catch (e) { aviso(e.message, true); return; }
+  if (S.sel !== key || !$('#detalle')) return;
   const c = det.caso;
+  const ocupado = !!(bloqueo && bloqueo.bloqueado);
+  const enUso = ocupado ? { por: bloqueo.por, desde: bloqueo.desde } : (det.bloqueo && !det.bloqueo.mio ? det.bloqueo : null);
   vaciar(panel);
   panel.append(h('header', {},
     h('div', {}, h('h2', {}, `Notificación ${c.notifctn}, línea ${String(c.line_item).padStart(2, '0')}`),
       h('p', {}, `${c.list_name} (Ship-to ${c.ship_to})`)),
-    h('button', { class: 'cerrar', type: 'button', 'aria-label': 'Cerrar detalle', onclick: () => { S.sel = null; pintarCasos(); } }, '✕')));
+    h('button', { class: 'cerrar', type: 'button', 'aria-label': 'Cerrar detalle', onclick: () => { S.sel = null; soltarCaso(); pintarCasos(); } }, '✕')));
 
-  if (c.alerts.length) {
-    panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Alertas'),
-      c.alerts.map((a) => h('div', { class: `alerta ${a.level}` }, a.text))));
+  if (enUso) {
+    panel.append(h('div', { class: 'alerta rojo bloqueo' },
+      h('span', {}, `En uso por ${enUso.por} desde las ${(enUso.desde || '').slice(11, 16)}. Mientras lo tenga abierto, usted solo puede verlo.`),
+      puedeEditar() && S.me.puede_aprobar ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+        await api('POST', `/api/cases/${encodeURIComponent(key)}/liberar`, { forzar: true }); aviso('Caso liberado.'); abrirDetalle(key);
+      }) }, 'Liberar caso') : null));
   }
 
-  panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Fechas'), h('dl', { class: 'datos' },
-    dato('ETA de Apple', fechaLarga(c.eta_jenny), c.eta_changes ? ` (inicial ${fechaLarga(c.eta_first)}, ${c.eta_changes} cambio${c.eta_changes > 1 ? 's' : ''})` : ''),
-    dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente})`),
-    dato(c.fecha_despacho ? 'Despachado' : 'Despacho posible', fechaLarga(c.despacho_posible)),
-    dato('Límite (ETA + tolerancia)', fechaLarga(c.limite_fr)),
-    dato('Meta de fill rate (primera ETA)', fechaLarga(c.eta_first || c.eta_jenny)),
-    dato('Fecha para la tienda', fechaLarga(c.fecha_cliente), c.fecha_comunicada ? ` (última comunicada: ${fechaLarga(c.fecha_comunicada)})` : ''),
-    dato('Edad', c.edad === null ? '—' : `${c.edad} días desde la creación`),
-    dato(c.fecha_despacho ? 'Edad al despacho' : 'Edad al despacho (proyectada)', c.edad_despacho === null ? '—' : `${c.edad_despacho} días`),
-  )));
-
-  const g = {};
-  const campo = (label, el, ancho) => h('label', { class: `campo${ancho ? ' ancho' : ''}` }, label, el);
-  g.estado = h('select', {}, S.me.estados.map((e) => h('option', { value: e, selected: e === c.estado }, e)));
-  g.responsable = h('input', { value: c.responsable || '', maxlength: 80 });
-  g.fecha_recepcion = h('input', { type: 'date', value: c.fecha_recepcion || '' });
-  g.fecha_despacho = h('input', { type: 'date', value: c.fecha_despacho || '' });
-  g.fecha_objetivo = h('input', { type: 'date', value: c.fecha_objetivo || '' });
-  g.propuesta = h('select', {}, S.me.propuestas.map((p) => h('option', { value: p, selected: p === (c.propuesta || '') }, p || 'Sin cambio')));
-  g.aprobacion_kam = h('select', {}, S.me.aprobacion.map((p) => h('option', { value: p, selected: p === c.aprobacion_kam }, p)));
-  const editable = puedeEditar();
-  Object.values(g).forEach((el) => { el.disabled = !editable; });
-  if (S.me.role !== 'admin') { if (c.fecha_recepcion) g.fecha_recepcion.disabled = true; if (c.fecha_despacho) g.fecha_despacho.disabled = true; }
-  panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Gestión'),
-    h('div', { class: 'form' },
-      campo('Estado', g.estado), campo('Responsable', g.responsable),
-      campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
-      campo('Fecha a comunicar (opcional)', g.fecha_objetivo), campo('Cambio de solución propuesto', g.propuesta),
-      campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
-      c.kam_solicitado ? h('p', { class: 'nota ancho' }, `Solicitada ${fechaLarga(c.kam_solicitado)}${c.kam_respuesta ? `, respondida ${fechaLarga(c.kam_respuesta)}` : ''}.`) : null),
-    bloqueSolicitud(c, det, key),
-    editable ? h('div', { class: 'acciones' }, h('button', {
-      class: 'btn', type: 'button', onclick: intentar(async () => {
-        const body = {};
-        for (const [k, el] of Object.entries(g)) body[k] = el.value;
-        const r = await api('PATCH', `/api/cases/${encodeURIComponent(key)}`, body);
-        aviso(r.cambios ? 'Cambios guardados.' : 'No había cambios.');
-        await cargarCasos(); pintarTabla(); abrirDetalle(key);
-      }),
-    }, 'Guardar cambios')) : null));
-
-  const kgbTexto = {
-    guia_parte: 'La guía está en el KGB y trae esta parte.', guia_sustituto: 'La guía está en el KGB y trae un sustituto.',
-    guia_sin_parte: 'La guía está en el KGB, pero sin esta parte.', guia_no_kgb: 'La guía no aparece en el KGB cargado.',
-    sin_guia: 'Sin guía en los comentarios de Apple.',
-  }[c.kgb_match];
-  panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Tránsito (KGB)'),
-    h('p', { class: 'nota' }, c.tracking_list.length ? `Guía ${c.tracking_list.join(', ')}. ` : '', kgbTexto),
-    det.kgb_guia.length ? h('table', { class: 'mini' },
-      h('thead', {}, h('tr', {}, ['Guía', 'Parte', 'Unid.', 'EDD', 'Evento', 'SLA'].map((t) => h('th', {}, t)))),
-      h('tbody', {}, det.kgb_guia.map((r) => h('tr', {}, h('td', {}, r.tracking), h('td', {}, r.prod_id), h('td', {}, r.qty),
-        h('td', {}, fecha(r.edd)), h('td', {}, r.current_event || r.status), h('td', {}, r.sla_ind))))) : null,
-    det.kgb_parte ? h('p', { class: 'nota' }, `Esta parte en todo el KGB: ${det.kgb_parte.qty} unidades, primera llegada ${fechaLarga(det.kgb_parte.edd)}${det.kgb_parte.guides.length ? `, guías ${det.kgb_parte.guides.join(', ')}` : ''}.`) : null));
-  panel.append(bloqueAbastecimiento(c));
-  if (S.me.ver_miami) panel.append(bloqueMiami(c));
-
-  panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Datos de Apple (solo lectura)'), h('dl', { class: 'datos' },
+  panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Datos de Apple (solo lectura)'), h('dl', { class: 'datos' },
     dato('Solución', c.option_jenny || '—'),
     dato('Comentarios', c.comments_jenny || '—'),
     dato('Notas', c.notes_jenny || '—'),
-    c.subs_list.length ? dato('Sustitutos en comentarios', c.subs_list.join(', ')) : null,
+    c.subs_clasif.length ? dato('Partes en los comentarios', c.subs_clasif.map((x) => `${x.parte} (${x.tipo === 'sustituto' ? 'sustituto oficial' : 'reemplazo: requiere aprobación de la ACM'})`).join('; ')) : null,
     dato('Parte', `${c.assembly} ${c.description || ''}`),
-    dato('Sustituto oficial', c.sustituto_pd || 'No tiene (Parts Data)'),
+    dato('Sustitutos oficiales', c.sustitutos_oficiales.length ? c.sustitutos_oficiales.join(', ') : 'No tiene en el listado'),
     dato('Equipo', c.product_description || c.material_desc || '—'),
     dato('Garantía', `${c.warranty || '—'} (${c.tipo_precio})`),
     S.me.ver_precios ? dato('Valor (stocking)', dinero(c.precio, c.moneda)) : null,
@@ -416,27 +465,137 @@ async function abrirDetalle(key) {
     dato('Serial', c.serial_no || '—'),
     dato('Creado', fechaLarga(c.created_on)),
     dato('En el reporte desde', fechaLarga(c.first_seen)),
-  )));
+  )), true));
 
-  const esAcm = S.me.role === 'acm';
-  const texto = h('textarea', { maxlength: 2000, placeholder: esAcm ? 'Nota para el equipo de Ingram…' : 'Cómo se está solucionando este caso…' });
-  const vis = h('select', { class: 'solo', title: 'Quién puede leer este comentario' },
-    h('option', { value: 'interno' }, 'Interno (solo el equipo)'), h('option', { value: 'compartido' }, 'Compartido con Apple'));
-  panel.append(h('div', { class: 'bloque' }, h('h3', {}, esAcm ? 'Notas' : 'Comentarios'),
-    S.me.puede_comentar ? [texto, h('div', { class: 'acciones' }, esAcm ? null : vis, h('button', {
+  if (c.alerts.length) {
+    panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Alertas'),
+      c.alerts.map((a) => h('div', { class: `alerta ${a.level}` }, a.text))));
+  }
+
+  const g = {};
+  const campo = (label, el, ancho) => h('label', { class: `campo${ancho ? ' ancho' : ''}` }, label, el);
+  g.estado = h('select', {}, S.me.estados.map((e) => h('option', { value: e, selected: e === c.estado }, e)));
+  g.responsable = h('input', { value: c.responsable || '', maxlength: 80 });
+  g.fecha_recepcion = h('input', { type: 'date', value: c.fecha_recepcion || '' });
+  g.fecha_despacho = h('input', { type: 'date', value: c.fecha_despacho || '' });
+  g.novedad_despacho = h('textarea', { maxlength: 500, rows: 2, placeholder: 'Inconvenientes durante el despacho (opcional)', value: c.novedad_despacho || '' });
+  g.motivo = h('select', {}, [h('option', { value: '' }, 'Sin definir'), ...S.me.motivos.map((m) => h('option', { value: m, selected: m === c.motivo }, m))]);
+  g.propuesta = h('select', {}, S.me.propuestas.map((p) => h('option', { value: p, selected: p === (c.propuesta || '') }, p || 'Sin cambio')));
+  g.aprobacion_kam = h('select', {}, S.me.aprobacion.map((p) => h('option', { value: p, selected: p === c.aprobacion_kam }, p)));
+  g.confirmacion_cliente = h('select', {}, S.me.aprobacion.map((p) => h('option', { value: p, selected: p === (c.confirmacion_cliente || 'No requiere') }, p)));
+  const editable = puedeEditar() && !ocupado;
+  Object.values(g).forEach((el) => { el.disabled = !editable; });
+  g.responsable.disabled = true; g.responsable.title = 'Queda a nombre de quien edita el caso.';
+  if (!S.me.puede_aprobar) { if (c.fecha_recepcion) g.fecha_recepcion.disabled = true; if (c.fecha_despacho) g.fecha_despacho.disabled = true; }
+  const texto = h('textarea', { maxlength: 2000, placeholder: 'Cómo se está solucionando este caso…' });
+  const orig = Object.fromEntries(Object.entries(g).map(([k, el]) => [k, el.value]));
+  const nombreCampo = (k) => CAMPOS[k] || k;
+  const borrador = BORRADORES.leer(key);
+  const base = { ...((borrador && borrador.base) || {}) };
+  let avisoBorrador = null;
+  if (borrador) {
+    const pendientes = Object.keys(borrador.campos || {});
+    const bloqueados = pendientes.filter((k) => !g[k] || g[k].disabled);
+    pendientes.filter((k) => g[k] && !g[k].disabled).forEach((k) => { g[k].value = borrador.campos[k]; });
+    texto.value = borrador.comentario || '';
+    const cambiados = pendientes.filter((k) => k in base && base[k] !== orig[k]);   // otra persona lo cambió después
+    const hora = borrador.at ? `${fechaLarga(borrador.at.slice(0, 10))} a las ${new Date(borrador.at).toTimeString().slice(0, 5)}` : '';
+    avisoBorrador = h('div', { class: `alerta ${cambiados.length || bloqueados.length ? 'ambar' : 'info'} borrador-aviso` },
+      h('span', {}, `Recuperamos sus cambios sin guardar${hora ? ` (último cambio: ${hora})` : ''}. Quedan aquí hasta que pulse «Guardar cambios» o «Descartar».`,
+        cambiados.length ? ` Atención: después de que empezó, alguien cambió ${cambiados.map(nombreCampo).join(', ')} en este caso. Revise antes de guardar.` : '',
+        bloqueados.length ? ` No se pudieron aplicar ahora (${bloqueados.map(nombreCampo).join(', ')}) porque el caso no se puede editar en este momento; se conservan.` : ''),
+      h('button', { class: 'btn sec chico', type: 'button', onclick: () => {
+        if (!confirm('¿Descartar los cambios sin guardar de este caso?')) return;
+        BORRADORES.quitar(key); abrirDetalle(key);
+      } }, 'Descartar'));
+  }
+  // Lo que hay en pantalla y difiere de lo guardado; los campos que no se pueden editar conservan lo que traía el borrador.
+  const leerBorrador = () => {
+    const campos = {};
+    for (const [k, el] of Object.entries(g)) {
+      if (k === 'responsable') continue;
+      if (el.disabled) { if (borrador && borrador.campos && k in borrador.campos) campos[k] = borrador.campos[k]; }
+      else if (el.value !== orig[k]) campos[k] = el.value;
+    }
+    for (const k of Object.keys(campos)) if (!(k in base)) base[k] = orig[k];
+    return { campos, comentario: texto.value, base: Object.fromEntries(Object.keys(campos).map((k) => [k, base[k]])) };
+  };
+  const sinGuardar = h('span', { class: 'sin-guardar', hidden: true }, 'Cambios sin guardar');
+  const marcar = () => { const b = leerBorrador(); sinGuardar.hidden = !(Object.keys(b.campos).length || b.comentario.trim()); };
+  const alEscribir = () => { BORRADORES.poner(key, leerBorrador()); marcar(); };
+  [...Object.values(g), texto].forEach((el) => { el.addEventListener('input', alEscribir); el.addEventListener('change', alEscribir); });
+  marcar();
+  if (avisoBorrador) panel.append(avisoBorrador);
+  panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Gestión'),
+    h('div', { class: 'form' },
+      campo('Estado', g.estado), campo('Responsable (quien lo editó)', g.responsable),
+      campo('Motivo del backlog', g.motivo),
+      c.motivo_sugerido ? h('p', { class: 'nota ancho' }, `El sistema sugiere «${c.motivo_sugerido}» (tránsito demorado o en aduana). Elíjalo y guarde para confirmarlo.`) : null,
+      campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
+      campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
+      campo('Confirmación del cliente (Upgrade)', g.confirmacion_cliente),
+      campo('Novedad en despacho', g.novedad_despacho, true),
+      c.kam_solicitado ? h('p', { class: 'nota ancho' }, `Solicitada ${fechaLarga(c.kam_solicitado)}${c.kam_respuesta ? `, respondida ${fechaLarga(c.kam_respuesta)}` : ''}.`) : null),
+    bloqueSolicitud(c, det, key),
+    editable ? h('div', { class: 'acciones fija' }, sinGuardar, h('button', {
+      class: 'btn', type: 'button', onclick: intentar(async () => {
+        const body = {};
+        for (const [k, el] of Object.entries(g)) if (k !== 'responsable') body[k] = el.value;
+        const r = await api('PATCH', `/api/cases/${encodeURIComponent(key)}`, body);
+        aviso(r.cambios ? 'Cambios guardados.' : 'No había cambios.');
+        BORRADORES.poner(key, { campos: {}, comentario: texto.value, base: {} });   // Gestión ya quedó guardada; el comentario a medio escribir se conserva
+        await cargarCasos(); pintarTabla(); abrirDetalle(key);
+      }),
+    }, 'Guardar cambios')) : null));
+  panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Comentarios'),
+    S.me.puede_comentar ? [texto, h('div', { class: 'acciones' }, h('button', {
       class: 'btn sec', type: 'button', onclick: intentar(async () => {
         if (!texto.value.trim()) return;
-        await api('POST', `/api/cases/${encodeURIComponent(key)}/comments`, { text: texto.value, visibilidad: vis.value });
-        aviso(esAcm ? 'Nota agregada.' : 'Comentario agregado.'); abrirDetalle(key);
+        await api('POST', `/api/cases/${encodeURIComponent(key)}/comments`, { text: texto.value });
+        texto.value = '';   // el comentario ya se guardó; los cambios de Gestión sin guardar se conservan
+        BORRADORES.poner(key, leerBorrador());
+        aviso('Comentario agregado.'); abrirDetalle(key);
       }),
-    }, esAcm ? 'Agregar nota' : 'Agregar comentario'))] : null,
-    det.comentarios.length ? det.comentarios.map((m) => h('div', { class: `comentario${m.autor_rol === 'acm' && !m.leida_at ? ' sin-leer' : ''}` }, h('small', {}, `${m.username}, ${m.at.replace('T', ' ')}`,
-      esAcm ? null : h('span', { class: `vis ${m.visibilidad}` }, m.autor_rol === 'acm' ? 'Nota de la ACM' : m.visibilidad === 'compartido' ? 'Compartido con Apple' : 'Interno'),
-      m.autor_rol === 'acm' && m.leida_at ? h('span', { class: 'vis' }, `Leída por ${m.leida_por}`) : null), m.text,
-      m.autor_rol === 'acm' && !m.leida_at && !esAcm ? h('div', { class: 'acciones' }, h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
-        await api('POST', '/api/avisos/leidas', { ids: [m.id] }); refrescarAvisos(); await cargarCasos(); pintarTabla(); abrirDetalle(key);
-      }) }, 'Marcar leída')) : null))
+    }, 'Agregar comentario'))] : null,
+    det.comentarios.length ? det.comentarios.map((m) => h('div', { class: 'comentario' },
+      h('small', {}, `${m.username}, ${m.at.replace('T', ' ')}`), m.text))
       : h('p', { class: 'nota' }, 'Sin comentarios todavía.')));
+
+  // Soluciones: solo se muestra si la propuesta es WUR, Upgrade o FG, o si el caso ya tiene una pieza reservada.
+  if (c.pendiente) {
+    const bloqueSol = bloqueSoluciones(c, key, editable);
+    const verSoluciones = () => { bloqueSol.style.display = (SOL_APRUEBA.includes(g.propuesta.value) || c.reserva_sku) ? '' : 'none'; };
+    verSoluciones();
+    g.propuesta.addEventListener('change', verSoluciones);
+    panel.append(bloqueSol);
+  }
+
+  panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Fechas'), h('dl', { class: 'datos' },
+    dato('ETA de Apple', fechaLarga(c.eta_jenny), c.eta_changes ? ` (inicial ${fechaLarga(c.eta_first)}, ${c.eta_changes} cambio${c.eta_changes > 1 ? 's' : ''})` : ''),
+    dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente})`),
+    dato(c.fecha_despacho ? 'Despachado' : 'Despacho posible', fechaLarga(c.despacho_posible)),
+    dato('Límite (ETA + tolerancia)', fechaLarga(c.limite_fr)),
+    dato('Meta de cumplimiento (primera ETA)', fechaLarga(c.eta_first || c.eta_jenny)),
+    dato('Fecha para la tienda', fechaLarga(c.fecha_cliente), c.fecha_comunicada ? ` (última comunicada: ${fechaLarga(c.fecha_comunicada)})` : ''),
+    dato('Edad', c.edad === null ? '—' : `${c.edad} días desde la creación`),
+    dato(c.fecha_despacho ? 'Edad al despacho' : 'Edad al despacho (proyectada)', c.edad_despacho === null ? '—' : `${c.edad_despacho} días`),
+  )), true));
+
+  const kgbTexto = {
+    guia_parte: 'La guía está en el KGB y trae esta parte.', guia_sustituto: 'La guía está en el KGB y trae un sustituto.',
+    guia_sin_parte: 'La guía está en el KGB, pero sin esta parte.', guia_no_kgb: 'La guía no aparece en el KGB cargado.',
+    sin_guia: 'Sin guía en los comentarios de Apple.',
+  }[c.kgb_match];
+  const traeTxt = (c.kgb_trae || []).length ? `La guía trae: ${c.kgb_trae.map((k) => ({ parte: 'la parte', sustituto: 'un sustituto oficial', reemplazo: 'un reemplazo' }[k])).join(' y ')}. ` : '';
+  panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Tránsito (KGB)'),
+    h('p', { class: 'nota' }, c.tracking_list.length ? `Guía ${c.tracking_list.join(', ')}. ` : '', traeTxt || kgbTexto),
+    det.kgb_guia.length ? h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, ['Guía', 'Parte', 'Unid.', 'EDD', 'Evento', 'SLA'].map((t) => h('th', {}, t)))),
+      h('tbody', {}, det.kgb_guia.map((r) => h('tr', {}, h('td', {}, r.tracking), h('td', {}, r.prod_id), h('td', {}, r.qty),
+        h('td', {}, fecha(r.edd)), h('td', {}, r.current_event || r.status), h('td', {}, r.sla_ind))))) : null,
+    det.kgb_parte ? h('p', { class: 'nota' }, `Esta parte en todo el KGB: ${det.kgb_parte.qty} unidades, primera llegada ${fechaLarga(det.kgb_parte.edd)}${det.kgb_parte.guides.length ? `, guías ${det.kgb_parte.guides.join(', ')}` : ''}.`) : null), false));
+  panel.append(plegar(bloqueAbastecimiento(c), false));
+  if (S.me.ver_miami && (c.option_jenny === 'Miami' || c.propuesta === 'Miami' || c.compra_miami)) panel.append(bloqueMiami(c));   // solo si la solución es Miami
 
   const hist = [
     ...det.historial.map((x) => ({ at: x.file_date, quien: 'Archivo de Apple', txt: `${x.field}: ${x.old ?? '—'} → ${x.new ?? '—'}` })),
@@ -446,9 +605,9 @@ async function abrirDetalle(key) {
       return { at: x.at, quien: x.username, txt: partes.join('; ') + (d.origen ? ` (${d.origen})` : '') };
     }),
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
-  panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Historial'),
+  panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Historial'),
     hist.length ? hist.map((x) => h('div', { class: 'comentario' }, h('small', {}, `${x.quien}, ${x.at.replace('T', ' ')}`), x.txt))
-      : h('p', { class: 'nota' }, 'Sin cambios registrados.')));
+      : h('p', { class: 'nota' }, 'Sin cambios registrados.')), false));
 }
 
 // ------------------------------------------------------------------ guías
@@ -501,25 +660,88 @@ function pintarFilasGuias(guias, cuerpo, resumen) {
 }
 
 // ------------------------------------------------------------------ correos
+// Búsqueda de correos: ignora mayúsculas, tildes, espacios y signos (MQ2-03 = mq203).
+const normalizarBusqueda = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+// Marca en el texto lo que coincide con la búsqueda, con la misma regla que usa el filtro.
+function resaltar(texto, busqueda) {
+  texto = String(texto ?? '');
+  const q = normalizarBusqueda(busqueda);
+  if (!q) return texto;
+  let plano = ''; const pos = [];   // texto normalizado y, por cada letra, su posición en el original
+  for (let i = 0; i < texto.length; i++) {
+    const n = normalizarBusqueda(texto[i]);
+    for (const ch of n) { plano += ch; pos.push(i); }
+  }
+  const trozos = []; let ultimo = 0; let desde = plano.indexOf(q);
+  while (desde !== -1) {
+    const ini = pos[desde]; const fin = pos[desde + q.length - 1] + 1;
+    if (ini > ultimo) trozos.push(texto.slice(ultimo, ini));
+    trozos.push(h('mark', { class: 'resaltado' }, texto.slice(ini, fin)));
+    ultimo = fin; desde = plano.indexOf(q, desde + q.length);
+  }
+  if (!trozos.length) return texto;
+  trozos.push(texto.slice(ultimo));
+  return h('span', {}, trozos);
+}
+
 async function pintarCorreos() {
   const v = vaciar($('#v-correos'));
   const r = await api('GET', '/api/emails');
   const conCorreo = r.grupos.filter((g) => g.email).length;
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por tienda'),
-    h('p', {}, 'Un correo por tienda con tres bloques: por despachar (con fecha, solo repuestos ya en bodega), en gestión (sin fecha, para no comprometer ninguna) y despachados desde el último correo. Al copiar o descargar, la app guarda la fecha comunicada.'),
-    r.grupos.length > conCorreo ? h('p', { class: 'nota' }, `${r.grupos.length - conCorreo} tiendas no tienen correo: un administrador las asocia con el archivo de tiendas en Administración → Correos de las tiendas.`) : null,
+    h('p', {}, 'Un correo por tienda con cinco bloques: confirme con su cliente (reemplazo aprobado por la ACM que la tienda debe validar), por despachar (con fecha, solo repuestos ya en bodega), en espera de arribo de la pieza a Colombia (ya viene en tránsito), en gestión (sin fecha; incluye los reemplazos que aún espera la ACM) y despachados desde el último correo. Al copiar o descargar, la app guarda la fecha comunicada. Los destinatarios son el correo de la tienda más sus contactos (pestaña Contactos); la firma es la suya (pestaña Mi usuario).'),
+    r.grupos.length > conCorreo ? h('p', { class: 'nota' }, `${r.grupos.length - conCorreo} tiendas no tienen correo: asócielas con el archivo de tiendas en el panel «Correos de las tiendas», más abajo.`) : null,
     h('div', { class: 'barra' },
       h('p', { class: 'resumen' }, h('b', {}, r.grupos.length), ' tiendas, ', h('b', {}, conCorreo), ' con correo registrado.'),
       h('span', { class: 'separa' }),
-      puedeEditar() && conCorreo ? h('button', {
+      S.me.puede_correos && conCorreo ? h('button', {
         class: 'btn', type: 'button', onclick: intentar(async () => {
           const resp = await api('POST', '/api/emails-lote', undefined, true);
           descargar(await resp.blob(), `correos_${r.fecha}.zip`);
           aviso(`Se descargaron ${conCorreo} borradores. Descomprima y ábralos con Outlook para enviarlos.`);
         }),
       }, 'Descargar todos (.zip)') : null)));
+  const internos = await panelCorreosInternos();
+  if (internos) v.append(internos);
+  if (S.me.puede_correos) v.append(await panelAliasTiendas());
   if (!r.grupos.length) { v.append(h('div', { class: 'vacio' }, 'No hay casos pendientes ni despachos recientes.')); return; }
-  r.grupos.forEach((g) => v.append(tarjetaCorreo(g)));
+  const lista = h('div', {});
+  const conteo = h('p', { class: 'resumen' });
+  const pintarLista = () => {
+    const q = normalizarBusqueda(S.correoQ);
+    const vistas = r.grupos.filter((g) => !q || normalizarBusqueda(
+      `${g.tienda} ${g.ship_to} ${g.email} ${g.cc} ${(g.casos || []).join(' ')} ${(g.partes || []).join(' ')} ${g.body || ''}`).includes(q));
+    vaciar(lista);
+    vistas.forEach((g) => lista.append(tarjetaCorreo(g)));
+    if (!vistas.length) lista.append(h('div', { class: 'vacio' }, 'Ninguna tienda coincide con la búsqueda.'));
+    conteo.textContent = q ? `${vistas.length} de ${r.grupos.length} tiendas` : '';
+  };
+  const buscar = h('input', { type: 'search', placeholder: 'Buscar por tienda, ship-to, correo, caso o parte', value: S.correoQ || '', 'aria-label': 'Buscar tienda, correo, caso o parte' });
+  buscar.addEventListener('input', () => { S.correoQ = buscar.value; pintarLista(); });
+  v.append(h('div', { class: 'barra correos-buscar' }, h('label', { class: 'campo' }, 'Buscar', buscar), conteo), lista);
+  pintarLista();
+}
+
+// Correos que no van a las tiendas: la ACM aprueba los reemplazos y el jefe de logística los reserva en IWM.
+async function panelCorreosInternos() {
+  const r = await api('GET', '/api/emails-internos');
+  const tipos = [['acm', 'Aprobación de reemplazos (ACM)', 'acm_email'], ['logistica', 'Reserva en IWM (jefe de logística)', 'logistica_email']].filter(([t]) => r[t]);
+  if (!tipos.length) return null;
+  return h('div', { class: 'panel' }, h('h2', {}, 'Correos por enviar a la ACM y a logística'),
+    tipos.map(([t, titulo]) => {
+      const g = r[t];
+      return h('article', { class: 'correo' },
+        h('header', {}, h('h3', {}, titulo), h('span', { class: 'sub' }, `${g.casos.length} caso${g.casos.length > 1 ? 's' : ''}`), h('span', { class: 'separa' }),
+          g.para ? null : h('span', { class: 'sin-correo' }, 'Falta el correo en Administración')),
+        h('pre', {}, `Para: ${g.para || '—'}\nAsunto: ${g.subject}\n\n${g.body}`),
+        S.me.puede_correos ? h('div', { class: 'acciones' }, h('button', {
+          class: 'btn', type: 'button', onclick: intentar(async () => {
+            const resp = await api('POST', `/api/emails-internos/${t}`, undefined, true);
+            descargar(await resp.blob(), `correo_${t}.eml`); aviso('Borrador descargado. Ábralo con Outlook para enviarlo.'); pintarCorreos();
+          }),
+        }, 'Descargar borrador')) : null);
+    }));
 }
 
 function tarjetaCorreo(g) {
@@ -527,17 +749,24 @@ function tarjetaCorreo(g) {
   const registrar = (formato) => api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}`, { formato }, formato === 'eml');
   const n = g.conteo;
   return h('article', { class: 'correo' },
-    h('header', {}, h('h3', {}, g.tienda),
-      h('span', { class: 'sub' }, `Ship-to ${g.ship_to}: ${n.fecha} por despachar, ${n.gestion} en gestión, ${n.despachados} despachados`),
+    h('header', {},
+      h('h3', {}, resaltar(g.tienda, S.correoQ)),
+      h('span', { class: 'sub' }, 'Ship-to ', resaltar(g.ship_to, S.correoQ),
+        `: ${n.confirmar || 0} por confirmar con su cliente, ${n.fecha} por despachar, ${n.arribo || 0} esperando arribo, ${n.gestion} en gestión, ${n.despachados} despachados`
+      ),
       h('span', { class: 'separa' }),
       g.email ? null : h('span', { class: 'sin-correo' }, 'Sin correo registrado'),
-      puedeEditar() ? [correo, h('button', {
-        class: 'btn sec', type: 'button', onclick: intentar(async () => {
-          await api('PUT', `/api/shipto/${encodeURIComponent(g.ship_to)}`, { email: correo.value }); aviso('Correo de la tienda guardado.'); pintarCorreos();
+      S.me.puede_correos ? [correo, h('button', {
+        class: 'btn sec',
+        type: 'button',
+        onclick: intentar(async () => {
+          await api('PUT', `/api/shipto/${encodeURIComponent(g.ship_to)}`, { email: correo.value });
+          aviso('Correo de la tienda guardado.');
+          pintarCorreos();
         }),
       }, 'Guardar correo')] : null),
-       h('pre', {}, `${g.cc ? `CC: ${g.cc}\n` : ''}Asunto: ${g.subject}\n\n${g.body}`),
-    puedeEditar() ? h('div', { class: 'acciones' },
+    h('pre', {}, resaltar(`${g.cc ? `CC: ${g.cc}\n` : ''}Asunto: ${g.subject}\n\n${g.body}`, S.correoQ)),
+    S.me.puede_correos ? h('div', { class: 'acciones' },
       h('button', {
         class: 'btn sec', type: 'button', onclick: intentar(async () => {
           await navigator.clipboard.writeText(g.body); await registrar('texto'); aviso('Texto copiado. Fecha comunicada registrada.');
@@ -561,14 +790,14 @@ async function pintarIndicadores() {
   v.append(h('div', { class: 'tira' },
     cifra(k.aging.backlog_prom === null ? '—' : `${k.aging.backlog_prom} d`, `aging promedio del backlog (${k.aging.backlog_lineas} líneas por despachar)`, 'principal'),
     cifra(k.aging.despacho_prom === null ? '—' : `${k.aging.despacho_prom} d`, k.aging.despacho_prom === null ? 'aging promedio de despacho: registre fechas de despacho' : `aging promedio de despacho (${k.aging.despachadas_30d} despachadas en 30 días)`),
-    cifra(fr.valor === null ? '—' : `${fr.valor}%`, fr.valor === null ? 'fill rate: registre fechas de despacho para calcularlo' : `fill rate: despachadas en la ETA o antes (${fr.a_tiempo} de ${fr.evaluadas})`),
+    cifra(fr.valor === null ? '—' : `${fr.valor}%`, fr.valor === null ? 'cumplimiento de 1ª ETA: registre fechas de despacho para calcularlo' : `cumplimiento de 1ª ETA: despachadas en la ETA o antes (${fr.a_tiempo} de ${fr.evaluadas})`),
     cifra(k.proyeccion.en_riesgo, `en riesgo de ${k.proyeccion.vencen_7d} que vencen en 7 días`, k.proyeccion.en_riesgo ? 'alerta-cifra' : ''),
     cifra(k.pendientes_despacho, `líneas por despachar (${k.reparaciones} reparaciones)`),
     S.me.ver_precios ? cifra(dinero(k.valor.total, k.moneda), k.valor.sin_precio ? `valor pendiente (${k.valor.sin_precio} líneas sin precio)` : 'valor pendiente') : null,
     cifra(k.oh.total, `OH por despachar (${k.oh.demorados} demorados)`, k.oh.demorados ? 'alerta-cifra' : ''),
     cifra(k.kam.pendientes, k.kam.dias_prom === null ? 'esperando al Apple Care Manager' : `esperando al Apple Care Manager (${k.kam.dias_prom} días prom.)`),
   ));
-  v.append(h('p', { class: 'nota' }, `Aging del backlog: días promedio desde la creación de las líneas por despachar. Aging de despacho: días promedio de la creación al despacho, en lo despachado los últimos 30 días. Fill rate: líneas cuya primera ETA de Apple pasó desde el ${fecha(fr.desde)}; a tiempo si se despacharon en esa ETA o antes.`,
+  v.append(h('p', { class: 'nota' }, `Aging del backlog: días promedio desde la creación de las líneas por despachar. Aging de despacho: días promedio de la creación al despacho, en lo despachado los últimos 30 días. Cumplimiento de 1ª ETA (no es el Fill Rate del SOW): líneas cuya primera ETA de Apple pasó desde el ${fecha(fr.desde)}; a tiempo si se despacharon en esa ETA o antes.`,
     fr.sin_registro ? ` ${fr.sin_registro} líneas salieron del reporte sin fecha de despacho y no se cuentan.` : ''));
 
   const ti = k.tiendas;
@@ -627,6 +856,87 @@ async function pintarIndicadores() {
         h('tbody', {}, k.top_tiendas.map((p) => h('tr', {}, h('td', {}, p.desc), h('td', { class: 'num' }, p.lineas),
           h('td', { class: 'num' }, p.rojas), h('td', { class: 'num' }, dinero(p.valor, k.moneda))))))),
   ));
+}
+
+// ------------------------------------------------------------------ reportes del SOW
+const R = { cat: null, vista: null, params: {} };
+const COBERTURA = { completo: ['Completo', 'despachado'], parcial: ['Parcial', 'novedad'] };
+
+async function pintarReportes() {
+  const v = vaciar($('#v-reportes'));
+  R.cat = await api('GET', '/api/reportes');
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Reportes del SOW'),
+    h('p', {}, 'Reportes que pide Apple (sección 11 y 6.1.7). Previsualice, revise las advertencias y descargue el Excel. '
+      + 'Los diarios son de la actividad del día hábil anterior y deben estar listos al inicio del día hábil siguiente; '
+      + 'cada reporte tarde o inexacto descuenta COP 105.000. Las descargas quedan en la bitácora.'),
+    h('div', { class: 'rejilla' }, R.cat.reportes.map(tarjetaReporte))));
+  v.append(h('div', { id: 'reporte-vista' }));
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Lo que no sale de la herramienta'),
+    h('p', {}, 'Estos reportes también los pide el SOW, pero necesitan datos que la herramienta no recibe.'),
+    h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Reporte', 'Cláusula', 'Frecuencia', 'Qué hace falta'].map((x) => h('th', {}, x)))),
+      h('tbody', {}, R.cat.no_cubiertos.map((r) => h('tr', {}, h('td', {}, h('b', {}, r.nombre)), h('td', {}, r.clausula),
+        h('td', {}, r.frecuencia), h('td', {}, r.necesita)))))));
+  if (R.vista) pintarVistaReporte(R.vista);
+}
+
+function tarjetaReporte(r) {
+  const p = R.params[r.id] || (R.params[r.id] = { desde: R.cat.desde, hasta: R.cat.hasta });
+  const [cob, cls] = COBERTURA[r.cobertura] || [r.cobertura, ''];
+  const ver = intentar(async (boton) => {
+    boton.disabled = true;
+    try {
+      const q = r.periodo ? `?desde=${p.desde}&hasta=${p.hasta}` : '';
+      R.vista = await api('GET', `/api/reportes/${r.id}${q}`);
+      pintarVistaReporte(R.vista);
+      $('#reporte-vista').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } finally { boton.disabled = false; }
+  });
+  const boton = h('button', { class: 'btn', type: 'button', onclick: () => ver(boton) }, 'Previsualizar');
+  return h('div', { class: 'bloque' },
+    h('h3', {}, r.nombre, ' ', h('span', { class: `etiqueta ${cls}` }, cob)),
+    h('p', { class: 'nota' }, `${r.clausula} · ${r.frecuencia}`),
+    h('p', {}, r.descripcion),
+    r.falta ? h('p', { class: 'nota' }, `Falta: ${r.falta}`) : null,
+    r.periodo ? h('div', { class: 'acciones' },
+      h('label', { class: 'campo' }, 'Desde', h('input', { type: 'date', value: p.desde, onchange: (e) => { p.desde = e.target.value; } })),
+      h('label', { class: 'campo' }, 'Hasta', h('input', { type: 'date', value: p.hasta, onchange: (e) => { p.hasta = e.target.value; } }))) : null,
+    h('div', { class: 'acciones' }, boton));
+}
+
+function celdaReporte(v, tipo) {
+  if (v === null || v === undefined || v === '') return h('td', {}, '—');
+  if (tipo === 'fecha') return h('td', { class: 'fecha' }, fechaLarga(String(v)));
+  if (tipo === 'num') return h('td', { class: 'num' }, Number(v).toLocaleString('es-CO', { maximumFractionDigits: 2 }));
+  return h('td', {}, String(v));
+}
+
+function pintarVistaReporte(rep) {
+  const caja = $('#reporte-vista');
+  if (!caja) return;
+  const periodo = rep.periodo ? (rep.desde === rep.hasta ? fechaLarga(rep.desde) : `${fechaLarga(rep.desde)} a ${fechaLarga(rep.hasta)}`) : `corte de hoy (${fechaLarga(rep.desde)})`;
+  const fuentes = Object.entries(rep.fuentes || {}).filter(([k]) => ['backlog', 'kgb', 'openorders', 'inventario'].includes(k))
+    .map(([k, f]) => `${{ backlog: 'Backlog', kgb: 'KGB', openorders: 'Open Orders', inventario: 'BOH' }[k]} ${fecha(f)}`).join(' · ');
+  const bajar = intentar(async (boton) => {
+    boton.disabled = true;
+    try {
+      const q = rep.periodo ? `?desde=${rep.desde}&hasta=${rep.hasta}` : '';
+      const r = await api('GET', `/api/reportes/${rep.id}/excel${q}`, undefined, true);
+      const nombre = (r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/);
+      descargar(await r.blob(), nombre ? nombre[1] : `${rep.id}.xlsx`);
+      aviso('Reporte descargado.');
+    } finally { boton.disabled = false; }
+  });
+  const boton = h('button', { class: 'btn', type: 'button', onclick: () => bajar(boton) }, 'Descargar Excel');
+  vaciar(caja).append(h('div', { class: 'panel' },
+    h('h2', {}, `Vista previa: ${rep.nombre}`),
+    h('p', {}, `${periodo} · ${rep.total} líneas · ${fuentes || 'sin archivos cargados'}`),
+    rep.advertencias.length ? h('div', {}, h('p', { class: 'resumen' }, h('b', {}, 'Revise antes de enviar')),
+      rep.advertencias.map((a) => h('div', { class: 'alerta ambar' }, a))) : h('div', { class: 'alerta info' }, 'Sin advertencias.'),
+    h('div', { class: 'acciones' }, boton, h('button', { class: 'btn sec', type: 'button', onclick: () => { R.vista = null; vaciar(caja); } }, 'Cerrar vista previa')),
+    rep.total ? h('div', { class: 'marco' }, h('table', {},
+      h('thead', {}, h('tr', {}, rep.columnas.map((c) => h('th', {}, c.titulo)))),
+      h('tbody', {}, rep.filas.map((f) => h('tr', {}, rep.columnas.map((c) => celdaReporte(f[c.titulo], c.tipo))))))) : h('p', { class: 'vacio' }, 'El reporte no tiene líneas para este periodo.'),
+    rep.recortado ? h('p', { class: 'nota' }, `La vista previa muestra las primeras ${rep.filas.length} líneas; el Excel trae las ${rep.total}.`) : null));
 }
 
 // ------------------------------------------------------------------ abastecimiento (bloque B)
@@ -724,6 +1034,87 @@ async function pintarDetalleParte(parte, celda) {
     celda.append(h('p', { class: 'nota' }, 'Salieron de Open Orders en la última carga: ',
       d.salidas.map((s) => `${s.orden}/${s.item} (${s.cantidad} unid.): ${s.resultado}`).join('; '), '.'));
   }
+}
+
+// ------------------------------------------------------------------ soluciones: sustitutos, reemplazo y reserva
+function bloqueSoluciones(c, key, editable) {
+  const caja = h('div', { class: 'bloque soluciones' }, h('h3', {}, 'Soluciones'));
+  const recargar = async (msg) => { if (msg) aviso(msg); await cargarCasos(); pintarTabla(); insigniaCorreos(); abrirDetalle(key); };
+  const url = `/api/cases/${encodeURIComponent(key)}`;
+  const enReemplazo = SOL_APRUEBA.includes(c.propuesta || '');
+  const enBodega = ['Recibido', 'En inventario', 'Inventario propio'].includes(c.llegada_fuente);
+
+  // Recorrido del reemplazo: es una secuencia real (cada paso espera al anterior).
+  if (enReemplazo || c.reserva_sku) {
+    const paso = (estado, titulo, detalle) => h('li', { class: `paso ${estado}` }, h('b', {}, titulo), h('span', {}, detalle));
+    const acm = c.aprobacion_kam;
+    const pasos = [];
+    if (enReemplazo) {
+      pasos.push(paso(c.sku_reemplazo ? 'hecho' : 'actual', 'Propuesto', c.sku_reemplazo ? `${c.propuesta}${c.reemplazo_tipo ? `: ${c.reemplazo_tipo}` : ''}, SKU ${c.sku_reemplazo}` : 'Falta el SKU'));
+      pasos.push(paso(acm === 'Aprobada' ? 'hecho' : acm === 'Rechazada' ? 'mal' : 'actual', 'ACM',
+        acm === 'Pendiente' ? (c.kam_enviado ? `Pedida el ${fecha(c.kam_enviado)}` : 'Falta enviar el correo') : acm));
+      if (c.propuesta === 'Upgrade' || (c.confirmacion_cliente && c.confirmacion_cliente !== 'No requiere')) {
+        const cl = c.confirmacion_cliente;
+        pasos.push(paso(cl === 'Aprobada' ? 'hecho' : cl === 'Rechazada' ? 'mal' : acm === 'Aprobada' ? 'actual' : 'espera', 'Cliente',
+          cl === 'Pendiente' ? (acm === 'Aprobada' ? 'La tienda debe confirmar' : 'Después de la ACM') : cl));
+      }
+    }
+    pasos.push(paso(c.reserva_sku ? 'hecho' : 'espera', 'Reserva', c.reserva_sku
+      ? `${c.reserva_sku}, ${c.reserva_correo ? `logística avisada el ${fecha(c.reserva_correo)}` : 'falta avisar a logística'}` : 'Sin reservar'));
+    pasos.push(paso(enBodega ? 'hecho' : 'espera', 'En bodega', enBodega ? 'Lista para despachar' : (c.kgb_match === 'guia_parte' || c.kgb_match === 'guia_sustituto' ? 'En tránsito' : 'Pendiente')));
+    caja.append(h('ol', { class: 'pasos' }, pasos));
+  }
+
+  const lista = h('div', { class: 'candidatas' }, h('p', { class: 'nota' }, 'Consultando inventario y tránsito…'));
+  const sku = h('input', { value: c.sku_reemplazo || '', maxlength: 60, placeholder: 'Ej. 661-12345', 'aria-label': 'SKU de reemplazo' });
+  const tipo = h('select', { 'aria-label': 'Tipo de reemplazo' }, SOL_APRUEBA.map((t) => h('option', { value: t, selected: t === (enReemplazo ? c.propuesta : solucionAprueba(c.option_short, null) || 'WUR') }, t)));
+  const motivo = h('select', { 'aria-label': 'Motivo del Upgrade' }, S.me.tipos_upgrade.map((t) => h('option', { value: t, selected: t === c.reemplazo_tipo }, t)));
+  const campoMotivo = h('label', { class: 'campo' }, 'Motivo del Upgrade', motivo);
+  const verMotivo = () => { campoMotivo.hidden = tipo.value !== 'Upgrade'; };
+  tipo.addEventListener('change', verMotivo); verMotivo();
+
+  const pintar = (sug) => {
+    vaciar(lista);
+    lista.append(h('p', { class: 'nota' }, `Inventario propio al ${sug.inventario_fecha ? fechaLarga(sug.inventario_fecha) : '(sin cargar)'}, KGB al ${sug.kgb_fecha ? fechaLarga(sug.kgb_fecha) : '(sin cargar)'}.`));
+    sug.candidatas.forEach((f) => {
+      const clase = f.libres ? 'hay' : f.transito_qty ? 'viene' : 'nada';
+      const datos = [
+        h('span', { class: `cifra-pieza ${f.libres ? 'ok' : ''}` }, h('b', {}, f.libres), ' en inventario'),
+        h('span', { class: `cifra-pieza ${f.transito_qty ? 'ok' : ''}` }, h('b', {}, f.transito_qty), ' en tránsito'),
+      ];
+      const detalle = [
+        f.transito_qty ? `Llega ${fecha(f.transito_edd)}${f.guias.length ? `, guía ${f.guias.join(', ')}` : ''}.` : null,
+        f.open_order ? `Open Orders: hacia ${fecha(f.open_order)}.` : null,
+        f.reservada_otros ? `${f.reservada_otros} unidad${f.reservada_otros > 1 ? 'es' : ''} reservada${f.reservada_otros > 1 ? 's' : ''} para otros casos.` : null,
+      ].filter(Boolean).join(' ');
+      lista.append(h('div', { class: `cand ${clase}` },
+        h('div', { class: 'cand-cab' }, h('b', {}, f.parte), h('span', { class: 'sub' }, `${f.origen}${f.descripcion ? `, ${f.descripcion}` : ''}`)),
+        h('div', { class: 'cand-cifras' }, datos),
+        detalle ? h('p', { class: 'nota' }, detalle) : null,
+        editable ? h('div', { class: 'acciones' },
+          f.origen !== 'Pieza original' ? h('button', { class: 'btn sec chico', type: 'button', onclick: () => { sku.value = f.parte; sku.focus(); } }, 'Usar como reemplazo') : null,
+          f.reservada_aqui
+            ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => { await api('DELETE', `${url}/reserva`); await recargar('Reserva liberada.'); }) }, 'Liberar reserva')
+            : (f.libres && !c.reserva_sku ? h('button', { class: 'btn chico', type: 'button', onclick: intentar(async () => { await api('POST', `${url}/reserva`, { sku: f.parte }); await recargar('Pieza reservada. Envíe el correo a logística desde Correos.'); }) }, 'Reservar pieza') : null)) : null));
+    });
+  };
+  const cargar = (extra) => intentar(async () => pintar(await api('GET', `${url}/sugerencias${extra ? `?sku=${encodeURIComponent(extra)}` : ''}`)))();
+  cargar();
+  caja.append(lista);
+  if (editable) {
+    caja.append(h('div', { class: 'proponer' },
+      h('div', { class: 'form' },
+        h('label', { class: 'campo ancho' }, 'SKU de reemplazo', sku), h('label', { class: 'campo' }, 'Tipo', tipo), campoMotivo),
+      h('div', { class: 'acciones' },
+        h('button', { class: 'btn sec', type: 'button', onclick: () => { if (sku.value.trim()) cargar(sku.value.trim()); else aviso('Escriba un SKU para consultarlo.', true); } }, 'Consultar SKU'),
+        h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
+          if (!sku.value.trim()) { aviso('Escriba o elija el SKU de reemplazo.', true); return; }
+          await api('PATCH', url, { propuesta: tipo.value, sku_reemplazo: sku.value, reemplazo_tipo: tipo.value === 'Upgrade' ? motivo.value : '' });
+          await recargar('Reemplazo propuesto. Queda pendiente de la ACM: el correo está en Correos.');
+        }) }, 'Proponer reemplazo')),
+      h('p', { class: 'nota' }, 'La ACM aprueba WUR, Upgrade y FG. El Upgrade (color, almacenamiento o modelo superior) además lo confirma el cliente de la tienda. Reservar aparta la pieza mientras llegan las aprobaciones.')));
+  }
+  return caja;
 }
 
 function bloqueAbastecimiento(c) {
@@ -852,94 +1243,14 @@ async function panelMiami() {
       : h('p', { class: 'nota' }, 'Todavía no hay compras en Miami registradas.'));
 }
 
-// ------------------------------------------------------------------ vista de tienda y tiendas por usuario
-const ESTADO_TIENDA = {
-  'En bodega, por despachar': 'El repuesto ya está en nuestra bodega; la fecha es el despacho estimado.',
-  'En proceso': 'El repuesto viene en camino; la fecha es tentativa (ETA de Apple) y puede cambiar.',
-  'En gestión': 'Aún no tenemos una fecha confiable; le informaremos apenas la tengamos.',
-  Despachado: 'Despachado en los últimos días.',
-};
-
-async function pintarTienda(preview, destino) {
-  const v = vaciar(destino || $('#v-tienda'));
-  const r = await api('GET', `/api/tienda/casos${preview ? `?ship_to=${encodeURIComponent(preview)}` : ''}`);
-  const cifra = (valor, label) => h('div', { class: 'cifra' }, h('b', {}, valor), h('span', {}, label));
-  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Estado de sus casos de repuesto'),
-    h('p', {}, r.tiendas.length ? `${r.tiendas.map((t) => t.nombre).join(', ')}. Información según el reporte del ${fecha(r.actualizado)}.`
-      : 'Su usuario todavía no tiene tiendas asignadas. Escríbanos para habilitarlo.'),
-    h('dl', { class: 'datos' }, Object.entries(ESTADO_TIENDA).map(([k, t]) => dato(k, k === 'Despachado' ? `Despachado en los últimos ${r.dias_despachados} días.` : t)))));
-  if (!r.tiendas.length) return;
-  v.append(h('div', { class: 'tira' }, Object.keys(ESTADO_TIENDA).map((k) => cifra(r.resumen[k] || 0, k))));
-  const varias = r.tiendas.length > 1;
-  const buscar = h('input', { type: 'search', placeholder: 'Notificación, repuesto o equipo', oninput: () => filas() });
-  const tienda = varias ? h('select', { onchange: () => filas() }, h('option', { value: '' }, 'Todas'),
-    r.tiendas.map((t) => h('option', { value: t.ship_to }, t.nombre))) : null;
-  const cuerpo = h('tbody'); const res = h('p', { class: 'resumen' });
-  v.append(h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Buscar', buscar), varias ? h('label', { class: 'campo' }, 'Tienda', tienda) : null), res,
-    h('div', { class: 'marco' }, h('table', {}, h('thead', {}, h('tr', {},
-      ['Notificación', varias ? 'Tienda' : null, 'Repuesto', 'Equipo', 'Creado', 'Estado', 'Fecha'].filter(Boolean).map((t) => h('th', {}, t)))), cuerpo)));
-  function filas() {
-    const q = buscar.value.trim().toLowerCase(); const st = tienda ? tienda.value : '';
-    const lista = r.casos.filter((x) => (!st || x.ship_to === st)
-      && (!q || `${x.notificacion} ${x.parte} ${x.descripcion || ''} ${x.equipo || ''}`.toLowerCase().includes(q)));
-    vaciar(res).append(h('b', {}, lista.length), ` de ${r.casos.length} casos`);
-    vaciar(cuerpo).append(...lista.map((x) => h('tr', {},
-      h('td', {}, h('span', { class: 'caso' }, x.notificacion)),
-      varias ? h('td', { class: 'tienda' }, x.tienda) : null,
-      h('td', {}, h('span', { class: 'parte' }, x.parte), h('span', { class: 'sub desc' }, x.descripcion)),
-      h('td', {}, x.equipo || '—'), h('td', { class: 'fecha' }, fecha(x.creado)),
-      h('td', {}, h('span', { class: `etiqueta${x.estado === 'Despachado' ? ' despachado' : ''}` }, x.estado)),
-      h('td', { class: 'fecha' }, x.fecha ? fecha(x.fecha) : '—', x.fecha_tipo ? h('span', { class: 'sub' }, x.fecha_tipo) : null))));
-    if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 7, class: 'vacio' }, 'Ningún caso coincide.')));
-  }
-  filas();
-}
-
-async function panelTiendasUsuarios(usuarios) {
-  const { tiendas } = await api('GET', '/api/tiendas-disponibles');
-  const caja = h('div', { class: 'panel' }, h('h2', {}, 'Tiendas de cada usuario'),
-    h('p', {}, 'Un usuario con rol "tienda" solo ve los casos de los ship-to que se le asignen aquí. El ship-to es el código del backlog: cuando el backlog pase a Ingram (2 de noviembre) hay que revisar estas asignaciones.'));
-  const deTienda = usuarios.filter((u) => u.role === 'tienda');
-  if (!deTienda.length) caja.append(h('p', { class: 'nota' }, 'No hay usuarios con rol tienda. Créelos arriba con el rol "tienda".'));
-  for (const u of deTienda) {
-    const marcado = new Set((await api('GET', `/api/users/${u.id}/tiendas`)).ship_tos);
-    const resumen = h('span', { class: 'sub' });
-    const pintarResumen = () => {
-      resumen.textContent = marcado.size ? tiendas.filter((t) => marcado.has(t.ship_to)).map((t) => t.nombre).join(', ') || `${marcado.size} ship-to` : 'Sin tiendas asignadas';
-    };
-    const filtro = h('input', { type: 'search', class: 'solo', placeholder: 'Filtrar tiendas' });
-    const lista = h('div', { class: 'lista-tiendas' }, tiendas.map((t) => h('label', { class: 'check', dataset: { buscar: `${t.nombre} ${t.ship_to}`.toLowerCase() } },
-      h('input', { type: 'checkbox', checked: marcado.has(t.ship_to), onchange: (ev) => { if (ev.target.checked) marcado.add(t.ship_to); else marcado.delete(t.ship_to); } }),
-      `${t.nombre} (${t.ship_to})${t.abiertos ? `, ${t.abiertos} abiertos` : ''}`)));
-    filtro.addEventListener('input', () => {
-      const q = filtro.value.trim().toLowerCase();
-      lista.querySelectorAll('label').forEach((l) => { l.hidden = !!q && !l.dataset.buscar.includes(q); });
-    });
-    const editor = h('div', { class: 'editor-tiendas', hidden: true }, filtro, lista, h('div', { class: 'acciones' }, h('button', {
-      class: 'btn', type: 'button', onclick: intentar(async () => {
-        await api('PUT', `/api/users/${u.id}/tiendas`, { ship_tos: [...marcado] }); pintarResumen(); editor.hidden = true; aviso('Tiendas guardadas.');
-      }),
-    }, 'Guardar tiendas')));
-    pintarResumen();
-    caja.append(h('div', { class: 'usuario-tienda' }, h('b', {}, u.username), resumen,
-      h('button', { class: 'btn sec', type: 'button', onclick: () => { editor.hidden = !editor.hidden; } }, 'Editar tiendas'), editor));
-  }
-  const sel = h('select', { class: 'solo' }, tiendas.map((t) => h('option', { value: t.ship_to }, `${t.nombre} (${t.ship_to})`)));
-  const previa = h('div');
-  caja.append(h('h2', { class: 'separado' }, 'Vista previa'), h('p', { class: 'nota' }, 'Así ve una tienda sus casos.'),
-    h('div', { class: 'barra' }, sel, h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => { await pintarTienda(sel.value, previa); }) }, 'Ver como esa tienda')),
-    previa);
-  return caja;
-}
-
 // ------------------------------------------------------------------ avisos (campana)
-const esInterno = () => ['admin', 'editor', 'lector'].includes(S.me.role);
+const esInterno = () => !!S.me;
 
 function montarCampana() {
   if (!esInterno() || $('#campana')) return;
   const cuenta = h('span', { class: 'cuenta-avisos', hidden: true });
   const panel = h('div', { class: 'avisos-panel', id: 'avisos-panel', hidden: true });
-  const boton = h('button', { id: 'campana', type: 'button', title: 'Avisos: notas de la ACM y solicitudes', 'aria-haspopup': 'true',
+  const boton = h('button', { id: 'campana', type: 'button', title: 'Avisos: solicitudes de cambio de fecha', 'aria-haspopup': 'true',
     onclick: intentar(async () => { panel.hidden = !panel.hidden; if (!panel.hidden) await pintarAvisos(); }) }, 'Avisos ', cuenta);
   $('#quien').before(h('div', { class: 'campana' }, boton, panel));
   document.addEventListener('click', (ev) => { if (!ev.target.closest('.campana')) panel.hidden = true; });
@@ -960,25 +1271,15 @@ async function pintarAvisos() {
   const a = await refrescarAvisos();
   const panel = $('#avisos-panel');
   if (!a || !panel) return;
-  const abrir = (key) => { $('#avisos-panel').hidden = true; S.f.q = key.split('|')[0]; S.sel = key; mostrar('casos'); };
-  const leer = (ids) => intentar(async (ev) => { ev.stopPropagation(); await api('POST', '/api/avisos/leidas', { ids }); await pintarAvisos(); await cargarCasos(); if (!$('#v-casos').hidden) pintarTabla(); });
-  vaciar(panel).append(h('div', {},
-    h('div', { class: 'avisos-cab' }, h('b', {}, `Notas de la ACM sin leer (${a.notas.length})`),
-      a.notas.length ? h('button', { class: 'btn sec', type: 'button', onclick: leer(a.notas.map((n) => n.id)) }, 'Marcar todas leídas') : null),
-    a.notas.length ? a.notas.map((n) => h('div', { class: 'aviso-item' },
-      h('small', {}, `${n.username}, ${n.at.replace('T', ' ').slice(0, 16)} · ${n.list_name || ''}`),
-      h('p', {}, n.text),
-      h('div', { class: 'acciones' },
-        h('button', { class: 'btn sec', type: 'button', onclick: () => abrir(n.key_notif) }, `Abrir ${n.key_notif}`),
-        h('button', { class: 'btn sec', type: 'button', onclick: leer([n.id]) }, 'Marcar leída'))))
-      : h('p', { class: 'nota' }, 'No hay notas nuevas.'),
-    S.me.role === 'admin' ? [h('div', { class: 'avisos-cab' }, h('b', {}, `Solicitudes de cambio de fecha (${a.solicitudes.length})`),
-      a.solicitudes.length ? h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('admin'); } }, 'Ir a Administración') : null),
-    a.solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.solicitado_por} · ${s.key_notif}`),
-      h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'}: ${fechaLarga(s.valor_actual)} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}. ${s.motivo}`)))] : null,
+  const cab = S.me.puede_aprobar ? [h('div', { class: 'avisos-cab' }, h('b', {}, `Solicitudes de cambio de fecha (${a.solicitudes.length})`),
+    a.solicitudes.length ? h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('solicitudes'); } }, 'Ir a Solicitudes') : null),
+  a.solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.solicitado_por} · ${s.key_notif}`),
+    h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'}: ${fechaLarga(s.valor_actual)} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}. ${s.motivo}`)))] : null;
+  vaciar(panel).append(h('div', {}, cab,
     a.mis_solicitudes.length ? [h('div', { class: 'avisos-cab' }, h('b', {}, 'Mis solicitudes resueltas (7 días)')),
       a.mis_solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.key_notif} · ${s.estado} por ${s.resuelto_por}`),
-        h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}${s.respuesta ? `. ${s.respuesta}` : ''}`)))] : null));
+        h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}${s.respuesta ? `. ${s.respuesta}` : ''}`)))] : null,
+    !a.total && !a.mis_solicitudes.length ? h('p', { class: 'nota' }, 'No hay avisos.') : null));
 }
 
 // ------------------------------------------------------------------ selección múltiple
@@ -1009,7 +1310,8 @@ function pintarLote() {
   const f = {
     estado: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.estados.map((e) => h('option', { value: e }, e))),
     responsable: h('input', { maxlength: 80, placeholder: 'Sin cambio' }),
-    fecha_recepcion: h('input', { type: 'date' }), fecha_despacho: h('input', { type: 'date' }), fecha_objetivo: h('input', { type: 'date' }),
+    fecha_recepcion: h('input', { type: 'date' }), fecha_despacho: h('input', { type: 'date' }),
+    novedad_despacho: h('input', { maxlength: 500, placeholder: 'Sin cambio' }),
     propuesta: h('select', {}, h('option', { value: '__' }, '— Sin cambio —'), S.me.propuestas.map((p) => h('option', { value: p }, p || 'Quitar propuesta'))),
     aprobacion_kam: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.aprobacion.map((p) => h('option', { value: p }, p))),
   };
@@ -1045,7 +1347,7 @@ function pintarLote() {
     h('span', { class: 'separa' }), h('button', { class: 'btn sec', type: 'button', onclick: intentar(pintarTandas) }, 'Tandas de hoy')),
   h('p', { class: 'nota' }, 'Solo se aplica lo que llene. Las fechas de recepción y despacho que ya estén registradas no se cambian aquí (requieren solicitud).'),
   h('div', { class: 'form lote-form' }, campo('Estado', f.estado), campo('Responsable', f.responsable), campo('Fecha de recepción', f.fecha_recepcion),
-    campo('Fecha de despacho', f.fecha_despacho), campo('Fecha a comunicar', f.fecha_objetivo), campo('Cambio de solución', f.propuesta),
+    campo('Fecha de despacho', f.fecha_despacho), campo('Novedad en despacho', f.novedad_despacho), campo('Cambio de solución', f.propuesta),
     campo('Aprobación ACM', f.aprobacion_kam)),
   coment, h('div', { class: 'acciones' }, vis, h('button', { class: 'btn', type: 'button', onclick: previa }, 'Vista previa')), res,
   h('div', { id: 'tandas' }));
@@ -1081,7 +1383,7 @@ function bloqueSolicitud(c, det, key) {
       await api('POST', `/api/cases/${encodeURIComponent(key)}/solicitudes`, { campo: campoSel.value, valor_nuevo: nueva.value || null, motivo: motivo.value });
       aviso('Solicitud enviada al administrador.'); refrescarAvisos(); abrirDetalle(key);
     }) }, 'Enviar solicitud')));
-  const protegidas = S.me.role !== 'admin' && (c.fecha_despacho || c.fecha_recepcion);
+  const protegidas = !S.me.puede_aprobar && (c.fecha_despacho || c.fecha_recepcion);
   return h('div', { class: 'solicitudes' },
     protegidas ? h('p', { class: 'nota' }, 'Las fechas de recepción y despacho se registran una sola vez. Para cambiarlas: ',
       h('button', { class: 'btn sec', type: 'button', onclick: () => { form.hidden = !form.hidden; } }, 'Solicitar cambio')) : null,
@@ -1092,10 +1394,16 @@ function bloqueSolicitud(c, det, key) {
     pendientes.length ? null : null);
 }
 
+async function pintarSolicitudes() {
+  const v = vaciar($('#v-solicitudes'));
+  if (!S.me.puede_aprobar) return;
+  v.append(await panelSolicitudes());
+}
+
 async function panelSolicitudes() {
   const lista = await api('GET', '/api/solicitudes');
   const caja = h('div', { class: 'panel' }, h('h2', {}, 'Solicitudes de cambio de fecha'),
-    h('p', {}, 'Los editores registran la fecha de recepción y la de despacho una sola vez. Para cambiarlas envían una solicitud con el motivo; aquí se aprueba (se aplica y queda en el historial del caso) o se rechaza con una respuesta.'));
+    h('p', {}, 'Quien gestiona casos registra la fecha de recepción y la de despacho una sola vez. Para cambiarlas envía una solicitud con el motivo; aquí un supervisor o administrador la aprueba (se aplica y queda en el historial del caso) o se rechaza con una respuesta.'));
   const pend = lista.filter((s) => s.estado === 'Pendiente');
   const otras = lista.filter((s) => s.estado !== 'Pendiente').slice(0, 30);
   caja.append(pend.length ? h('table', { class: 'mini' },
@@ -1104,7 +1412,7 @@ async function panelSolicitudes() {
       const resp = h('input', { class: 'solo', maxlength: 500, placeholder: 'Obligatoria si rechaza' });
       const resolver = (aprobar) => intentar(async () => {
         await api('POST', `/api/solicitudes/${s.id}/resolver`, { aprobar, respuesta: resp.value });
-        aviso(aprobar ? 'Solicitud aprobada y aplicada.' : 'Solicitud rechazada.'); refrescarAvisos(); await cargarCasos(); pintarAdmin();
+        aviso(aprobar ? 'Solicitud aprobada y aplicada.' : 'Solicitud rechazada.'); refrescarAvisos(); await cargarCasos(); pintarSolicitudes();
       });
       return h('tr', {}, h('td', {}, s.key_notif), h('td', {}, s.list_name || '—'), h('td', {}, s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'),
         h('td', { class: 'fecha' }, fecha(s.valor_actual)), h('td', { class: 'fecha' }, s.valor_nuevo ? fecha(s.valor_nuevo) : 'Borrar'),
@@ -1187,6 +1495,7 @@ async function panelAliasTiendas() {
 async function pintarCargas() {
   const v = vaciar($('#v-cargas'));
   const tarjeta = (kind, titulo, texto, conFecha, plantilla) => {
+    if (!S.me.cargas.includes(kind)) return null;          // cada rol carga solo sus archivos
     const archivo = h('input', { type: 'file', accept: '.xlsx,.xlsm,.csv' });
     const f = h('input', { type: 'date', class: 'solo' });
     const res = h('div', { hidden: true });
@@ -1204,17 +1513,19 @@ async function pintarCargas() {
       },
     }, 'Cargar');
     return h('div', { class: 'panel carga' }, h('h2', {}, titulo), h('p', {}, texto),
-      puedeEditar() ? h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Archivo', archivo),
-        conFecha ? h('label', { class: 'campo' }, 'Fecha (si no está en el nombre)', f) : null, btn) : h('p', { class: 'nota' }, 'Su rol solo permite consultar.'),
+      h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Archivo', archivo),
+        conFecha ? h('label', { class: 'campo' }, 'Fecha (si no está en el nombre)', f) : null, btn),
       plantilla ? h('a', { href: `/api/templates/${kind}`, class: 'nota' }, 'Descargar plantilla') : null, res);
   };
+  if (!S.me.cargas.length) v.append(h('div', { class: 'panel' }, h('p', { class: 'nota' }, 'Su rol no carga archivos. Aquí puede consultar el historial.')));
   v.append(h('div', { class: 'rejilla' },
     tarjeta('backlog', 'Backlog diario', 'El archivo de la KAM (hojas Backlog y Allocated). Actualiza los casos que siguen, crea los nuevos y cierra los que ya no aparecen. Nunca borra la gestión del equipo.', true),
     tarjeta('kgb', 'KGB diario', 'Tránsito de Apple. Se filtra al cliente configurado y reemplaza al KGB anterior. El cruce se hace por número de guía.', true),
     tarjeta('openorders', 'Open Orders diario', 'Reporte Colombia-Open Orders de Apple: lo pedido que todavía no sale. Reemplaza al anterior y guarda la foto del día. Cárguelo en orden de fecha.', true),
     tarjeta('inventario', 'Inventario propio', 'Nuestro inventario en bodega (on hand). Acepta columnas como Parte o Material, y Cantidad, Libre utilización u On hand; la bodega es opcional. Reemplaza al anterior y guarda la foto del día.', true, true),
     tarjeta('precios', 'Precios', 'Archivo de precios en COP (tabla dinámica "Average of Precio" o columnas Precio de inventario e intercambio). Cada caso se valora a stocking.', false, true),
-    tarjeta('partes', 'Parts Data (sustitutos)', 'Parts Data de Apple (.xlsx). Toma descripción y sustituto oficial de cada parte; sus precios no se usan. Tarda cerca de un minuto.', false),
+    tarjeta('sustitutos', 'Sustitutos oficiales', 'Listado oficial de sustitutos de Apple (.xlsx). Toma R1 y R2 de cada parte; ignora las filas marcadas para borrar y las R0. Reemplaza al listado anterior y al sustituto del Parts Data.', false),
+    tarjeta('partes', 'Parts Data (descripciones)', 'Parts Data de Apple (.xlsx). Solo se usa para la descripción de la parte; el sustituto sale del listado oficial. Tarda cerca de un minuto.', false),
     tarjeta('shipto', 'Tiendas', 'Archivo ASPs-Ingram-SHIPTO: shipto, nombre, ciudad, Service manager (para) y Coordinador (copia). No se guardan direcciones.', false, true)));
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Historial de cargas'), h('div', { id: 'historial' })));
   pintarHistorial();
@@ -1226,9 +1537,12 @@ function resumenCarga(kind, r) {
   if (kind === 'inventario') return `Inventario del ${fecha(r.fecha)}: ${r.unidades} unidades de ${r.partes} partes (${r.filas} filas). Columnas usadas: ${Object.values(r.columnas).join(', ')}.`;
   if (kind === 'openorders') return `Open Orders del ${fecha(r.fecha)}: ${r.lineas} líneas de ${r.ordenes} órdenes (${r.unidades} unid.), ${r.nuevas} nuevas, ${r.salieron} salieron, ${r.sin_fecha} sin fecha de salida.${r.columnas_nuevas.length ? ` ATENCIÓN, columnas nuevas en el archivo: ${r.columnas_nuevas.join(', ')}.` : ''}`;
   if (kind === 'precios') return `${r.partes} partes con precio, ${r.con_exchange} con precio exchange.`;
+  if (kind === 'sustitutos') return `${r.sustitutos} sustitutos vigentes de ${r.partes} partes (${r.ignoradas} filas ignoradas: R0 o marcadas para borrar).`;
   if (kind === 'partes') return `${r.partes} partes, ${r.con_sustituto} con sustituto oficial.`;
   return `${r.tiendas} tiendas cargadas${r.inactivas_omitidas ? ` (${r.inactivas_omitidas} inactivas omitidas)` : ''}${r.con_copia ? ', con correo y copia' : ''}.`;
 }
+
+const ROL_NOMBRE = { admin: 'Administrador', supervisor: 'Supervisor', comprador: 'Comprador', atencion: 'Atención al cliente', logistica: 'Logística' };
 
 const intentarHist = intentar(async () => {
   const el = $('#historial'); if (!el) return;
@@ -1243,18 +1557,16 @@ function pintarHistorial() { intentarHist(); }
 // ------------------------------------------------------------------ administración
 async function pintarAdmin() {
   const v = vaciar($('#v-admin'));
-  if (S.me.role !== 'admin') return;
+  if (!S.me.puede_administrar) return;
   const [usuarios, cfg, bitacora] = await Promise.all([api('GET', '/api/users'), api('GET', '/api/settings'), api('GET', '/api/audit?limit=200')]);
-  v.append(await panelSolicitudes());
-
   const nu = { username: h('input', { maxlength: 64 }), full_name: h('input', { maxlength: 120 }),
-    role: h('select', {}, S.me.roles.map((r) => h('option', { value: r, selected: r === 'editor' }, r))), password: h('input', { type: 'password', autocomplete: 'new-password' }) };
+    role: h('select', {}, S.me.roles.map((r) => h('option', { value: r, selected: r === 'atencion' }, ROL_NOMBRE[r] || r))), password: h('input', { type: 'password', autocomplete: 'new-password' }) };
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Usuarios'),
-    h('p', {}, 'Administrador: todo. Editor: gestiona casos, guías, correos y cargas. Lector: solo consulta. Apple Care Manager (acm): ve casos, abastecimiento e indicadores sin precios ni compras en Miami, no edita y deja notas. Tienda: solo ve sus casos. Las contraseñas nuevas o restablecidas obligan a cambiarlas en el siguiente ingreso.'),
+    h('p', {}, 'Administrador: todo, incluida esta pestaña. Supervisor (bodega, logística, abastecimiento y atención): gestiona casos, registra recepción y despacho, aprueba solicitudes de fechas y carga backlog, KGB, Open Orders e inventario. Comprador: gestiona casos, recepción y despacho, compras en Miami, y carga KGB, Open Orders, precios y Parts Data. Atención al cliente: consulta todo, comenta, registra los correos a las tiendas y carga el archivo de tiendas. La ACM y las tiendas ya no entran a la app: ven sus casos en Power BI. Las contraseñas nuevas o restablecidas obligan a cambiarlas en el siguiente ingreso.'),
     h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Usuario', 'Nombre', 'Rol', 'Activo', 'Estado', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, usuarios.map((u) => {
         const rol = h('select', { class: 'solo', onchange: intentar(async (ev) => { await api('PATCH', `/api/users/${u.id}`, { role: ev.target.value }); aviso('Rol actualizado.'); }) },
-          S.me.roles.map((r) => h('option', { value: r, selected: r === u.role }, r)));
+          S.me.roles.map((r) => h('option', { value: r, selected: r === u.role }, ROL_NOMBRE[r] || r)));
         const activo = h('input', { type: 'checkbox', checked: !!u.active, onchange: intentar(async (ev) => { await api('PATCH', `/api/users/${u.id}`, { active: ev.target.checked }); aviso('Usuario actualizado.'); }) });
         const bloqueado = u.locked_until && u.locked_until > new Date().toISOString().slice(0, 19);
         return h('tr', {}, h('td', {}, u.username), h('td', {}, u.full_name), h('td', {}, rol), h('td', {}, activo),
@@ -1272,8 +1584,6 @@ async function pintarAdmin() {
         await api('POST', '/api/users', { username: nu.username.value, full_name: nu.full_name.value, role: nu.role.value, password: nu.password.value });
         aviso('Usuario creado.'); pintarAdmin();
       }) }, 'Crear usuario'))));
-  v.append(await panelTiendasUsuarios(usuarios));
-  v.append(await panelAliasTiendas());
 
   const etiquetas = {
     kgb_cust_ids: 'Cliente KGB (código; varios separados por coma)', fr_tolerance_days: 'Tolerancia del plazo de alertas (días después de la ETA)',
@@ -1282,7 +1592,7 @@ async function pintarAdmin() {
     oh_max_days: 'Días hábiles máximos de un OH sin despachar',
     oo_transit_days: 'Open Orders: días de Apple a Colombia después de la salida (Recovery ETA)',
     miami_lead_days: 'Miami: días desde la compra hasta la llegada (por defecto)',
-    email_transit_days: 'Correo: días hábiles de tránsito confirmado que también llevan fecha (0 = solo repuestos en bodega)', currency: 'Moneda de los precios', email_signature: 'Firma de los correos',
+    email_transit_days: 'Correo: días hábiles de tránsito confirmado que también llevan fecha (0 = solo repuestos en bodega)', currency: 'Moneda de los precios', acm_email: 'Correo de la ACM (aprueba los reemplazos; varios separados por ;)', logistica_email: 'Correo del jefe de logística (reserva en IWM)', email_signature: 'Firma de los correos',
   };
   const inputs = {};
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Parámetros'),
@@ -1313,6 +1623,117 @@ async function pintarAdmin() {
         h('td', {}, b.action), h('td', {}, b.target || ''), h('td', {}, (b.detail || '').slice(0, 220)))))))));
 }
 
+// ------------------------------------------------------------------ contactos de las tiendas
+async function pintarContactos() {
+  const v = vaciar($('#v-contactos'));
+  const r = await api('GET', '/api/contactos');
+  const puede = !!S.me.puede_correos;
+  const nombreTienda = new Map(r.tiendas.map((t) => [t.ship_to, t.nombre]));
+  const conContacto = new Set(r.contactos.filter((x) => x.activo).map((x) => x.ship_to));
+  const sinContacto = r.tiendas.filter((t) => t.abiertos > 0 && !conContacto.has(t.ship_to)).length;
+  const etiqueta = (t) => `${t.nombre || t.ship_to} (${t.ship_to})`;
+  const porEtiqueta = new Map(r.tiendas.map((t) => [etiqueta(t), t.ship_to]));
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Contactos para los correos'),
+    h('p', {}, 'Cada contacto es un correo de una tienda, en Para o en CC. El correo diario de la tienda (pestaña Correos) suma estos contactos al correo que ya viene del archivo de tiendas. Un contacto inactivo no recibe correos.'),
+    sinContacto ? h('p', { class: 'nota' }, `${sinContacto} tiendas con casos abiertos todavía no tienen contactos aquí.`) : null));
+  if (puede) {
+    const f = {
+      tienda: h('input', { list: 'tiendas-contactos', placeholder: 'Escriba para buscar la tienda', size: 34, autocomplete: 'off' }),
+      nombre: h('input', { maxlength: 120 }), cargo: h('input', { maxlength: 120, placeholder: 'Ej. Gerente' }),
+      email: h('input', { type: 'email', maxlength: 254, placeholder: 'correo@tienda.com' }),
+      tipo: h('select', {}, r.tipos.map((t) => h('option', { value: t }, t))),
+    };
+    v.append(h('div', { class: 'panel' }, h('h2', {}, 'Nuevo contacto'),
+      h('datalist', { id: 'tiendas-contactos' }, r.tiendas.map((t) => h('option', { value: etiqueta(t) }))),
+      h('div', { class: 'barra' },
+        h('label', { class: 'campo' }, 'Tienda', f.tienda), h('label', { class: 'campo' }, 'Nombre', f.nombre),
+        h('label', { class: 'campo' }, 'Cargo', f.cargo), h('label', { class: 'campo' }, 'Correo', f.email),
+        h('label', { class: 'campo' }, 'Va en', f.tipo),
+        h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
+          const ship = porEtiqueta.get(f.tienda.value.trim());
+          if (!ship) throw new Error('Elija la tienda de la lista.');
+          await api('POST', '/api/contactos', { ship_to: ship, email: f.email.value, tipo: f.tipo.value, nombre: f.nombre.value, cargo: f.cargo.value });
+          aviso('Contacto agregado.'); pintarContactos();
+        }) }, 'Agregar contacto'))));
+  }
+  const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const cuerpo = h('tbody');
+  const conteo = h('p', { class: 'resumen' });
+  const pintarLista = () => {
+    const q = sinTildes(S.contactoQ).trim();
+    const vistos = r.contactos.filter((x) => !q || sinTildes(`${nombreTienda.get(x.ship_to)} ${x.ship_to} ${x.nombre} ${x.cargo} ${x.email}`).includes(q));
+    vaciar(cuerpo);
+    vistos.forEach((x) => {
+      const tipo = h('select', { class: 'solo', disabled: !puede, onchange: intentar(async (ev) => { await api('PATCH', `/api/contactos/${x.id}`, { tipo: ev.target.value }); aviso('Contacto actualizado.'); }) },
+        r.tipos.map((t) => h('option', { value: t, selected: t === x.tipo }, t)));
+      const activo = h('input', { type: 'checkbox', checked: !!x.activo, disabled: !puede, onchange: intentar(async (ev) => { await api('PATCH', `/api/contactos/${x.id}`, { activo: ev.target.checked }); aviso('Contacto actualizado.'); }) });
+      cuerpo.append(h('tr', {}, h('td', {}, nombreTienda.get(x.ship_to) || x.ship_to, h('span', { class: 'sub' }, `Ship-to ${x.ship_to}`)),
+        h('td', {}, x.nombre || '—'), h('td', {}, x.cargo || '—'), h('td', {}, x.email), h('td', {}, tipo), h('td', {}, activo),
+        h('td', {}, puede ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+          if (!confirm(`¿Eliminar el contacto ${x.email}?`)) return;
+          await api('DELETE', `/api/contactos/${x.id}`); aviso('Contacto eliminado.'); pintarContactos();
+        }) }, 'Eliminar') : null)));
+    });
+    if (!vistos.length) cuerpo.append(h('tr', {}, h('td', { colspan: 7 }, r.contactos.length ? 'Ningún contacto coincide con la búsqueda.' : 'Todavía no hay contactos.')));
+    conteo.textContent = `${vistos.length} de ${r.contactos.length} contactos`;
+  };
+  const buscar = h('input', { type: 'search', placeholder: 'Buscar por tienda, nombre o correo', value: S.contactoQ || '', 'aria-label': 'Buscar contacto' });
+  buscar.addEventListener('input', () => { S.contactoQ = buscar.value; pintarLista(); });
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Contactos registrados'),
+    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Buscar', buscar), conteo),
+    h('div', { class: 'marco' }, h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, ['Tienda', 'Nombre', 'Cargo', 'Correo', 'Va en', 'Activo', ''].map((t) => h('th', {}, t)))), cuerpo))));
+  pintarLista();
+}
+
+// ------------------------------------------------------------------ mi usuario: nombre y firma
+const TEMA_NOMBRE = { claro: 'Claro', oscuro: 'Oscuro', morado: 'Morado', rosado: 'Rosado' };
+function aplicarTema(t) {
+  const tema = TEMA_NOMBRE[t] ? t : 'claro';
+  document.documentElement.setAttribute('data-tema', tema);
+  try { localStorage.setItem('tema', tema); } catch (e) { /* sin almacenamiento */ }
+}
+
+async function pintarUsuario() {
+  const v = vaciar($('#v-usuario'));
+  const [me, cfg] = await Promise.all([api('GET', '/api/me'), api('GET', '/api/settings')]);
+  S.me = me;
+  aplicarTema(me.tema);
+  const general = (cfg.settings.email_signature || '').trim();
+  const nombre = h('input', { value: me.full_name || '', maxlength: 120, autocomplete: 'name' });
+  const firma = h('textarea', { rows: 5, maxlength: 600, placeholder: 'Cargo, área, teléfono… Si la deja vacía se usa la firma general.' });
+  firma.value = me.firma || '';
+  const vista = h('pre', { class: 'firma-vista' });
+  const pintarVista = () => { vista.textContent = `Saludos,\n${nombre.value.trim()}\n${firma.value.trim() || general}`; };
+  nombre.addEventListener('input', pintarVista); firma.addEventListener('input', pintarVista); pintarVista();
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Mi usuario'),
+    h('p', {}, `Usuario ${me.username} · ${me.rol_nombre || me.role}. Su nombre queda como responsable de los casos que usted abre y, junto con su firma, cierra los correos que genera.`),
+    h('div', { class: 'perfil-form' },
+      h('div', { class: 'campo' }, 'Color de fondo de la página',
+        h('div', { class: 'temas', role: 'group', 'aria-label': 'Color de fondo' }, (me.temas || Object.keys(TEMA_NOMBRE)).map((t) => {
+          const b = h('button', { class: `tema-op t-${t}`, type: 'button', 'aria-pressed': String(t === (me.tema || 'claro')), title: TEMA_NOMBRE[t],
+            onclick: intentar(async () => {
+              aplicarTema(t);
+              await api('PUT', '/api/me/perfil', { full_name: me.full_name || nombre.value, firma: me.firma || '', tema: t });
+              me.tema = t; S.me.tema = t;
+              document.querySelectorAll('.tema-op').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+              aviso(`Fondo ${TEMA_NOMBRE[t].toLowerCase()}.`);
+            }) }, h('span', { class: 'muestra' }), TEMA_NOMBRE[t]);
+          return b;
+        }))),
+      h('label', { class: 'campo' }, 'Nombre', nombre),
+      h('label', { class: 'campo' }, 'Firma de los correos (sin repetir el nombre)', firma),
+      h('div', {}, h('span', { class: 'nota' }, 'Así cierra el correo:'), vista),
+      h('div', { class: 'acciones' },
+        h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
+          await api('PUT', '/api/me/perfil', { full_name: nombre.value, firma: firma.value, tema: S.me.tema || 'claro' });
+          S.me = await api('GET', '/api/me');
+          $('#quien').textContent = `${S.me.full_name || S.me.username} (${S.me.rol_nombre || S.me.role})`;
+          aviso('Datos guardados.'); pintarVista();
+        }) }, 'Guardar'),
+        h('button', { class: 'btn sec', type: 'button', onclick: () => cambiarClave(false) }, 'Cambiar contraseña')))));
+}
+
 // ------------------------------------------------------------------ cambio de clave
 function cambiarClave(obligatorio) {
   const actual = h('input', { type: 'password', autocomplete: 'current-password', required: true });
@@ -1332,7 +1753,8 @@ function cambiarClave(obligatorio) {
   h('p', { class: 'nota' }, obligatorio ? 'Su contraseña es temporal. Defina una propia de al menos 12 caracteres, con letras y números.' : ''),
   h('label', { class: 'campo' }, 'Contraseña actual', actual), h('label', { class: 'campo' }, 'Nueva contraseña', nueva),
   h('label', { class: 'campo' }, 'Repita la nueva contraseña', repite), err,
-  h('button', { class: 'btn', type: 'submit' }, 'Guardar contraseña')));
+  h('button', { class: 'btn', type: 'submit' }, 'Guardar contraseña'),
+  obligatorio ? null : h('button', { class: 'btn sec', type: 'button', onclick: () => modal.remove() }, 'Cancelar')));
   document.body.append(modal); actual.focus();
 }
 

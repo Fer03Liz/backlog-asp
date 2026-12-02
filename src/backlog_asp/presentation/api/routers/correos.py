@@ -3,8 +3,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import administracion, contexto, correos
-from ..dependencias import EDITORS, current_user, get_db
+from ....application import administracion, contexto, correos, reemplazos
+from ..dependencias import CORREOS, current_user, get_db
 
 router = APIRouter()
 
@@ -15,12 +15,33 @@ def emails(user=Depends(current_user), conn=Depends(get_db)):
     return {"fecha": ctx.today.isoformat(), "grupos": correos.email_groups(conn, ctx, correos.signature(conn, user))}
 
 
+@router.get("/api/emails-internos")
+def internal_emails(user=Depends(CORREOS), conn=Depends(get_db)):
+    """Correos pendientes para la ACM (aprobar reemplazos) y para el jefe de logística (reservar en IWM)."""
+    ctx = contexto.Context(conn)
+    return reemplazos.correos_internos(conn, ctx, correos.signature(conn, user))
+
+
+@router.post("/api/emails-internos/{tipo}")
+def internal_email_register(tipo: str, user=Depends(CORREOS), conn=Depends(get_db)):
+    if tipo not in ("acm", "logistica"):
+        raise HTTPException(404, "Tipo de correo no válido.")
+    ctx = contexto.Context(conn)
+    grupo = reemplazos.correos_internos(conn, ctx, correos.signature(conn, user)).get(tipo)
+    if not grupo:
+        raise HTTPException(404, "No hay nada pendiente por enviar.")
+    reemplazos.marcar_enviado(conn, user, tipo, grupo)
+    conn.commit()
+    return Response(reemplazos.eml(grupo), media_type="message/rfc822",
+                    headers={"Content-Disposition": f'attachment; filename="correo_{tipo}.eml"'})
+
+
 class EmailIn(BaseModel):
     formato: str = "texto"   # texto | eml
 
 
 @router.post("/api/emails/{ship_to}")
-def email_register(ship_to: str, body: EmailIn, user=Depends(EDITORS), conn=Depends(get_db)):
+def email_register(ship_to: str, body: EmailIn, user=Depends(CORREOS), conn=Depends(get_db)):
     ctx = contexto.Context(conn)
     group = next((g for g in correos.email_groups(conn, ctx, correos.signature(conn, user)) if g["ship_to"] == ship_to), None)
     if not group:
@@ -34,7 +55,7 @@ def email_register(ship_to: str, body: EmailIn, user=Depends(EDITORS), conn=Depe
 
 
 @router.post("/api/emails-lote")
-def email_batch(user=Depends(EDITORS), conn=Depends(get_db)):
+def email_batch(user=Depends(CORREOS), conn=Depends(get_db)):
     """Todos los correos del día en un .zip (solo tiendas con correo registrado)."""
     ctx = contexto.Context(conn)
     groups = [g for g in correos.email_groups(conn, ctx, correos.signature(conn, user)) if g["email"]]
@@ -52,7 +73,7 @@ class ShipToIn(BaseModel):
 
 
 @router.put("/api/shipto/{ship_to}")
-def update_shipto(ship_to: str, body: ShipToIn, user=Depends(EDITORS), conn=Depends(get_db)):
+def update_shipto(ship_to: str, body: ShipToIn, user=Depends(CORREOS), conn=Depends(get_db)):
     administracion.guardar_tienda(conn, user, ship_to, body.email, body.city)
     conn.commit()
     return {"ok": True}

@@ -4,8 +4,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from .... import config
-from ....application import abastecimiento, administracion, cargas, inventario, tiendas
-from ..dependencias import EDITORS, current_user, date_or_none, get_db
+from ....application import abastecimiento, acceso, administracion, calculado, cargas, inventario, reemplazos, tiendas
+from ..dependencias import INTERNOS, current_user, date_or_none, get_db
 
 router = APIRouter()
 
@@ -16,6 +16,7 @@ CARGADORES = {
     "inventario": lambda conn, data, name, fecha, user: inventario.load_inventario(conn, data, name, fecha, user),
     "precios": lambda conn, data, name, fecha, user: cargas.load_prices(conn, data, name, user),
     "partes": lambda conn, data, name, fecha, user: cargas.load_parts(conn, data, name, user),
+    "sustitutos": lambda conn, data, name, fecha, user: cargas.load_sustitutos(conn, data, name, user),
     "shipto": lambda conn, data, name, fecha, user: cargas.load_shipto(conn, data, name, user),
 }
 
@@ -25,15 +26,21 @@ def _cargar(conn, kind, data, name, fecha, user) -> dict:
     result = CARGADORES[kind](conn, data, name, fecha, user)
     if kind in ("backlog", "shipto"):
         result["tiendas_asociadas"] = tiendas.asociar_automatico(conn, user)
+    if kind in ("inventario", "backlog"):      # llegó inventario o cambió el backlog: reservar lo que quedó pendiente
+        reservas = reemplazos.sincronizar_reservas(conn, user)
+        result["reservas"] = {k: len(v) for k, v in reservas.items()}
     conn.commit()
+    calculado.programar()                  # Power BI lee `caso_calculado`: se actualiza poco después de cada carga
     return result
 
 
 @router.post("/api/upload/{kind}")
 async def upload(kind: str, file: UploadFile = File(...), fecha: str | None = Form(None),
-                 user=Depends(EDITORS), conn=Depends(get_db)):
+                 user=Depends(INTERNOS), conn=Depends(get_db)):
     if kind not in CARGADORES:
         raise HTTPException(404, "Tipo de archivo no reconocido.")
+    if not acceso.puede_cargar(user["role"], kind):
+        raise HTTPException(403, "Su rol no carga este archivo.")
     name = (file.filename or "archivo").replace("\\", "/").split("/")[-1][:200]
     if not name.lower().endswith((".xlsx", ".xlsm", ".csv")):
         raise HTTPException(400, "Formato no admitido. Use .xlsx o .csv.")
