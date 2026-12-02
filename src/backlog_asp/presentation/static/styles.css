@@ -202,6 +202,10 @@ dl.datos dd { margin: 0; overflow-wrap: anywhere; }
 textarea { width: 100%; min-height: 70px; border: 1px solid var(--linea); border-radius: var(--radio); padding: 8px; resize: vertical; }
 .comentario { border-top: 1px solid var(--linea-suave); padding: 7px 0; font-size: 13px; white-space: pre-wrap; }
 .comentario small { display: block; color: var(--grafito); }
+mark.resaltado { background: #ffeb3b; color: #000; padding: 0 2px; border-radius: 2px; }
+.sin-guardar { margin-right: auto; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; background: var(--ambar-suave); color: var(--tinta); border: 1px solid var(--ambar-fill); }
+.etiqueta.borrador { background: var(--ambar-suave); border: 1px solid var(--ambar-fill); }
+.borrador-aviso { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 .mini { width: 100%; font-size: 12.5px; }
 .mini th, .mini td { padding: 4px 6px; }
 .mini thead th { position: static; }

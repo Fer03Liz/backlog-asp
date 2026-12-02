@@ -117,6 +117,7 @@ def email_groups(conn, ctx, firma: str) -> list:
         out.append({"ship_to": ship_to, "tienda": store, "email": "; ".join(para) or None, "cc": "; ".join(cc) or None,
                     "conteo": {k: len(v) for k, v in g.items()},
                     "casos": [c["key_notif"] for c in todos],
+                    "partes": [c.get("assembly") for c in todos],
                     "fechas": {c["key_notif"]: c["fecha_cliente"] for c in g["fecha"]},
                     "subject": f"Estado de sus casos de repuesto – {store} – {fmt(t)}",
                     "body": "\n\n".join(parts)})
