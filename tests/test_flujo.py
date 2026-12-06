@@ -222,14 +222,14 @@ def test_flujo_completo(app):
     assert c.patch(f"/api/cases/{kn}", json={"estado": "Cotización enviada"}, headers=H).status_code == 422
     assert c.patch(f"/api/cases/{kn}", json={"estado": antes, "novedad_despacho": ""}, headers=H).status_code == 200
 
-    # Atención no edita casos ni carga archivos de otros; el comprador registra el despacho una vez y pide el cambio;
+    # Atención no edita casos pero carga todos los archivos; el comprador registra el despacho una vez y pide el cambio;
     # el supervisor aprueba (el comprador no) y la administración sigue siendo solo del admin
     cl, hl = entrar(app, "atencion.test", "ClaveAtencion2026")
     assert cl.patch(f"/api/cases/{key}", json={"estado": "Despachado"}, headers=hl).status_code == 403
-    assert cl.post("/api/upload/kgb", files={"file": ("kgb.csv", b"a,b\n1,2")}, headers=hl).status_code == 403
+    assert cl.post("/api/upload/kgb", files={"file": ("kgb.csv", b"a,b\n1,2")}, headers=hl).status_code == 400   # pasa el permiso; el archivo no es un KGB
     assert cl.get("/api/users").status_code == 403
     perfil_a = cl.get("/api/me").json()
-    assert perfil_a["puede_correos"] and not perfil_a["puede_editar"] and perfil_a["cargas"] == ["shipto"]
+    assert perfil_a["puede_correos"] and not perfil_a["puede_editar"] and "shipto" in perfil_a["cargas"] and len(perfil_a["cargas"]) == 9
     assert cl.get("/api/emails").status_code == 200 and cl.get("/api/tienda/casos").status_code == 404
     assert cl.post(f"/api/cases/{key}/comments", json={"text": "Nota de atención"}, headers=hl).status_code == 200
     ce, he = entrar(app, "comprador.test", "ClaveCompra2026")
@@ -324,7 +324,8 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert ca.post("/api/contactos", json={**nuevo, "email": "no-es-correo"}, headers=ha).status_code == 422
     assert ca.post("/api/contactos", json={**nuevo, "ship_to": "NO-EXISTE"}, headers=ha).status_code == 422
     copia = ca.post("/api/contactos", json={**nuevo, "email": "copia@tienda.com", "tipo": "CC"}, headers=ha).json()["id"]
-    lista = cc.get("/api/contactos").json()
+    assert cc.get("/api/contactos").status_code == 403          # el comprador no ve los contactos
+    lista = ca.get("/api/contactos").json()
     assert any(x["email"] == "jefe@tienda.com" for x in lista["contactos"]) and any(t["ship_to"] == ship for t in lista["tiendas"])
     grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
     assert "jefe@tienda.com" in grupo["email"] and "copia@tienda.com" in grupo["cc"]
@@ -625,7 +626,7 @@ def test_ceva_colombia(app):
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
     data = _ceva_xlsx([["661-40007", "PARTE 7", 2, 3, 1, 0, 5], ["661-49001", "SUSTITUTO R1", 0, 4, 4, 0, 1],
                        ["661-49002", "SUSTITUTO R2", 5, 5, 0, 0, 1], ["XYZ", "sin número de parte", 9, 9, 0, 0, 0]])
-    ca, HA = entrar(app, _usuario("atencion", "Atención CEVA", "ClaveAtencion2031"), "ClaveAtencion2031")
+    ca, HA = entrar(app, _usuario("logistica", "Logística CEVA", "ClaveLogist2031"), "ClaveLogist2031")        # logística no carga archivos
     assert ca.post("/api/upload/ceva", files={"file": ("ONHANDCEVA-DICIEMBRE05.xlsx", data)}, headers=HA).status_code == 403
     r = c.post("/api/upload/ceva", files={"file": ("ONHANDCEVA-DICIEMBRE05.xlsx", data)}, data={"fecha": HOY.isoformat()}, headers=H)
     assert r.status_code == 200, r.text
@@ -779,3 +780,50 @@ def test_version_errores_y_diagnostico(app, tmp_path, monkeypatch):
         diagnostico.main()
     informe = next(tmp_path.glob("diagnostico_*.txt")).read_text(encoding="utf-8")
     assert fin.value.code == 0 and "Resultado: sin fallas." in informe and "[OK]    Correos a Apple" in informe
+
+
+def test_matriz_de_roles(app):
+    """Atención carga todo y ve precios; logística solo ve los casos (sin precios); reportes del SOW solo admin y supervisor."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    roles = {}
+    for rol, nombre in (("atencion", "Atencion Mx"), ("logistica", "Logistica Mx"), ("comprador", "Comprador Mx"), ("supervisor", "Supervisor Mx")):
+        u = _usuario(rol, nombre, f"Clave{rol.capitalize()}Mx2029")
+        roles[rol] = entrar(app, u, f"Clave{rol.capitalize()}Mx2029")
+    km = c.get("/api/me").json()
+    assert "reportes" in km["pestanas"] and "admin" in km["pestanas"]
+    pestanas = {r: roles[r][0].get("/api/me").json()["pestanas"] for r in roles}
+    assert pestanas["logistica"] == ["casos", "usuario"]
+    assert "reportes" not in pestanas["atencion"] and "reportes" not in pestanas["comprador"] and "reportes" in pestanas["supervisor"]
+    assert "correos" not in pestanas["comprador"] and "correos" in pestanas["atencion"]
+    assert set(pestanas["atencion"]) >= {"partes", "indicadores", "cargas", "contactos"}
+
+    # reportes del SOW: solo admin y supervisor
+    for rol, esperado in (("atencion", 403), ("logistica", 403), ("comprador", 403), ("supervisor", 200)):
+        assert roles[rol][0].get("/api/reportes").status_code == esperado, rol
+    assert c.get("/api/reportes").status_code == 200
+
+    # logística: casos sí, sin precios; nada de abastecimiento, indicadores, correos ni contactos
+    cl, _ = roles["logistica"]
+    casos = cl.get("/api/cases").json()["casos"]
+    assert casos and all(all(x[k] is None for k in ("precio", "tipo_precio", "precio_tienda", "precio_apple")) and not x["precios_especiales"] for x in casos)
+    assert any(x["precio"] is not None for x in c.get("/api/cases").json()["casos"]), "el admin sí ve los precios"
+    key = casos[0]["key_notif"]
+    assert cl.get(f"/api/cases/{key}").json()["caso"]["precio"] is None
+    for url in ("/api/kpis", "/api/supply", "/api/kgb-colombia", "/api/miami", "/api/inventario/resumen", "/api/guides", "/api/emails",
+                "/api/contactos", "/api/loads", "/api/export/cases.csv", f"/api/cases/{key}/sugerencias", f"/api/cases/{key}/miami", "/api/solicitudes"):
+        assert cl.get(url).status_code == 403, url
+    assert cl.get("/api/settings").json()["settings"].keys() <= {"email_signature"}
+
+    # atención: precios y abastecimiento sí; CSV sí; parámetros completos no
+    ca, _ = roles["atencion"]
+    assert any(x["precio"] is not None for x in ca.get("/api/cases").json()["casos"])
+    for url in ("/api/kpis", "/api/supply", "/api/kgb-colombia", "/api/miami", "/api/inventario/resumen", "/api/guides", "/api/export/cases.csv"):
+        assert ca.get(url).status_code == 200, url
+    assert ca.get("/api/solicitudes").status_code == 403
+    assert set(ca.get("/api/settings").json()["settings"]) <= {"email_signature"}
+    assert "apple_soporte_email" in c.get("/api/settings").json()["settings"]
+
+    # comprador: no ve correos ni contactos
+    cc, _ = roles["comprador"]
+    assert cc.get("/api/emails").status_code == 403 and cc.get("/api/contactos").status_code == 403
+    assert cc.get("/api/kpis").status_code == 200

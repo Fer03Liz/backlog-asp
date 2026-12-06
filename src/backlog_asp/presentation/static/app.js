@@ -80,12 +80,12 @@ function descargar(blob, nombre) {
 async function iniciar() {
   S.me = await api('GET', '/api/me');
   avisoVersion();
+  S.me.pestanas = S.me.pestanas || ['casos', 'guias', 'partes', 'correos', 'contactos', 'indicadores', 'reportes', 'cargas', 'admin', 'usuario'];   // servidor de otra versión
   for (const k of ['motivos', 'tipos_upgrade', 'temas', 'propuestas', 'aprobacion', 'estados', 'roles']) S.me[k] = S.me[k] || [];   // servidor de otra versión
   aplicarTema(S.me.tema);
   S.hoy = S.me.hoy;
   $('#quien').textContent = `${S.me.full_name || S.me.username} (${S.me.rol_nombre || S.me.role})`;
-  $('#tab-admin').hidden = !S.me.puede_administrar;
-  $('#tab-solicitudes').hidden = !S.me.puede_aprobar;
+  document.querySelectorAll('#tabs button').forEach((b) => { b.hidden = !S.me.pestanas.includes(b.dataset.tab); });   // cada rol ve solo sus pestañas
   document.body.classList.toggle('sin-precios', !S.me.ver_precios);
   $('#salir').addEventListener('click', intentar(async () => { await api('POST', '/api/logout'); location.href = '/login'; }));
   document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => mostrar(b.dataset.tab)));
@@ -122,8 +122,9 @@ function pintarFuentes() {
 
 const vistas = { casos: pintarCasos, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
 function mostrar(tab) {
+  if (tab !== 'solicitudes' && !S.me.pestanas.includes(tab)) tab = 'casos';        // solicitudes se abre desde la campana
   if (tab !== 'casos') soltarCaso();
-  document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab || (tab === 'solicitudes' && b.dataset.tab === 'casos'))));
   document.querySelectorAll('.vista').forEach((v) => { v.hidden = v.id !== `v-${tab}`; });
   intentar(vistas[tab])();
 }
@@ -477,7 +478,7 @@ async function abrirDetalle(key) {
     S.me.ver_precios ? dato('Valor (stocking)', dinero(c.precio, c.moneda)) : null,
     c.precio !== null ? dato('Paga la tienda', c.precio_tienda === null ? 'Sin precio exchange' : dinero(c.precio_tienda, c.moneda)) : null,
     c.precio !== null ? dato('Paga Apple', c.precio_apple === null ? '—' : dinero(c.precio_apple, c.moneda)) : null,
-    Object.keys(c.precios_especiales).length ? dato('Precios por tipo de reparación', Object.entries(c.precios_especiales)
+    Object.keys(c.precios_especiales || {}).length ? dato('Precios por tipo de reparación', Object.entries(c.precios_especiales)
       .map(([k, v]) => `${{ battery: 'solo batería', display: 'solo pantalla', display_backglass: 'pantalla y cristal trasero', backglass: 'solo cristal trasero', addon: 'adicional' }[k]}: ${dinero(v, c.moneda)}`).join('; ')) : null,
     dato('Estrategia', `${c.repair_strategy || '—'}${c.super_asp ? ', se repara en el Super ASP' : ''}`),
     dato('PO de la tienda', c.po_number || '—'),
@@ -617,7 +618,7 @@ async function abrirDetalle(key) {
       h('tbody', {}, det.kgb_guia.map((r) => h('tr', {}, h('td', {}, r.tracking), h('td', {}, r.prod_id), h('td', {}, r.qty),
         h('td', {}, fecha(r.edd)), h('td', {}, r.current_event || r.status), h('td', {}, r.sla_ind))))) : null,
     det.kgb_parte ? h('p', { class: 'nota' }, `Esta parte en todo el KGB: ${det.kgb_parte.qty} unidades, primera llegada ${fechaLarga(det.kgb_parte.edd)}${det.kgb_parte.guides.length ? `, guías ${det.kgb_parte.guides.join(', ')}` : ''}.`) : null), false));
-  panel.append(plegar(bloqueAbastecimiento(c), false));
+  if (S.me.ver_abastecimiento) panel.append(plegar(bloqueAbastecimiento(c), false));      // logística no ve Open Orders
   // Compra de la pieza: solo si la solución es Miami o CEVA Colombia, si CEVA la tiene o si ya hay una compra
   if (S.me.ver_miami && (c.option_jenny === 'Miami' || ['Miami', 'CEVA Colombia'].includes(c.propuesta) || c.ceva || c.compra_miami)) panel.append(bloqueMiami(c));
 
@@ -714,7 +715,7 @@ async function pintarCorreos() {
   const r = await api('GET', '/api/emails');
   const conCorreo = r.grupos.filter((g) => g.email).length;
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por tienda'),
-    h('p', {}, 'Un correo por tienda con cinco bloques: confirme con su cliente (reemplazo aprobado por la ACM que la tienda debe validar), por despachar (con fecha, solo repuestos ya en bodega), en espera de arribo de la pieza a Colombia (ya viene en tránsito), en gestión (sin fecha; incluye los reemplazos que aún espera la ACM) y despachados desde el último correo. Al copiar o descargar, la app guarda la fecha comunicada. Los destinatarios son el correo de la tienda más sus contactos (pestaña Contactos); la firma es la suya (pestaña Mi usuario).'),
+    h('p', {}, 'Un correo por tienda con cinco bloques: confirme con su cliente (reemplazo aprobado por la ACM que la tienda debe validar), por despachar (con fecha, solo repuestos ya en bodega), en espera de arribo de la pieza a Colombia (ya viene en tránsito), en gestión (sin fecha; incluye los reemplazos que aún espera la ACM) y despachados desde el último correo. Al copiar o descargar, la app guarda la fecha comunicada. Los destinatarios son el correo de la tienda más sus contactos (pestaña Contactos); la firma es la suya (pestaña Mi usuario). Para asociar tiendas del backlog con el archivo de tiendas use la pestaña Contactos.'),
     r.grupos.length > conCorreo ? h('p', { class: 'nota' }, `${r.grupos.length - conCorreo} tiendas no tienen correo: asócielas con el archivo de tiendas en el panel «Correos de las tiendas», más abajo.`) : null,
     h('div', { class: 'barra' },
       h('p', { class: 'resumen' }, h('b', {}, r.grupos.length), ' tiendas, ', h('b', {}, conCorreo), ' con correo registrado.'),
@@ -729,7 +730,6 @@ async function pintarCorreos() {
   const internos = await panelCorreosInternos();
   if (internos) v.append(internos);
   if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
-  if (S.me.puede_correos) v.append(await panelAliasTiendas());
   if (!r.grupos.length) { v.append(h('div', { class: 'vacio' }, 'No hay casos pendientes ni despachos recientes.')); return; }
   const lista = h('div', {});
   const conteo = h('p', { class: 'resumen' });
@@ -861,7 +861,6 @@ async function pintarIndicadores() {
       cifra(ti.con_rojas, 'tiendas con líneas en rojo', ti.con_rojas ? 'alerta-cifra' : ''),
       cifra(ti.top10_pct === null ? '—' : `${ti.top10_pct}%`, 'de las líneas está en las 10 tiendas con más casos'),
       cifra(ti.entraron === null ? '—' : `+${ti.entraron} / −${ti.salieron}`, 'tiendas que entraron / salieron en la última carga'))));    
-  v.append(await panelKgbColombia());
 
   const barras = (filas, max) => h('div', { class: 'barras' }, filas.flatMap(([label, n, roja]) => {
     const b = h('div', { class: `barra-v${roja ? ' roja' : ''}` }); b.style.width = `${max ? (n / max) * 100 : 0}%`;
@@ -1066,6 +1065,7 @@ async function pintarPartes() {
     if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: columnas, class: 'vacio' }, 'Ninguna parte coincide.')));
   }
   filas();
+  v.append(await panelKgbColombia());
   if (S.me.ver_miami) v.append(await panelInventario());
   if (S.me.ver_miami) v.append(await panelMiami());
 }
@@ -1161,7 +1161,7 @@ function bloqueSoluciones(c, key, editable) {
     });
   };
   const cargar = (extra) => intentar(async () => pintar(await api('GET', `${url}/sugerencias${extra ? `?sku=${encodeURIComponent(extra)}` : ''}`)))();
-  cargar();
+  if (S.me.ver_abastecimiento) cargar();       // logística solo reserva en IWM: no ve inventario ni compras
   caja.append(lista);
   if (editable) {
     caja.append(h('div', { class: 'proponer' },
@@ -1368,7 +1368,7 @@ async function pintarAvisos() {
   const panel = $('#avisos-panel');
   if (!a || !panel) return;
   const cab = S.me.puede_aprobar ? [h('div', { class: 'avisos-cab' }, h('b', {}, `Solicitudes de cambio de fecha (${a.solicitudes.length})`),
-    a.solicitudes.length ? h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('solicitudes'); } }, 'Ir a Solicitudes') : null),
+    a.solicitudes.length ? h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('solicitudes'); } }, 'Revisar y resolver') : null),
   a.solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.solicitado_por} · ${s.key_notif}`),
     h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'}: ${fechaLarga(s.valor_actual)} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}. ${s.motivo}`)))] : null;
   vaciar(panel).append(h('div', {}, cab,
@@ -1493,6 +1493,7 @@ function bloqueSolicitud(c, det, key) {
 async function pintarSolicitudes() {
   const v = vaciar($('#v-solicitudes'));
   if (!S.me.puede_aprobar) return;
+  v.append(h('div', { class: 'acciones' }, h('button', { class: 'btn sec', type: 'button', onclick: () => mostrar('casos') }, '← Volver a los casos')));
   v.append(await panelSolicitudes());
 }
 
@@ -1660,7 +1661,7 @@ async function pintarAdmin() {
   const nu = { username: h('input', { maxlength: 64 }), full_name: h('input', { maxlength: 120 }),
     role: h('select', {}, S.me.roles.map((r) => h('option', { value: r, selected: r === 'atencion' }, ROL_NOMBRE[r] || r))), password: h('input', { type: 'password', autocomplete: 'new-password' }) };
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Usuarios'),
-    h('p', {}, 'Administrador: todo, incluida esta pestaña. Supervisor (bodega, logística, abastecimiento y atención): gestiona casos, registra recepción y despacho, aprueba solicitudes de fechas y carga backlog, KGB, Open Orders e inventario. Comprador: gestiona casos, recepción y despacho, compras en Miami, y carga KGB, Open Orders, precios y Parts Data. Atención al cliente: consulta todo, comenta, registra los correos a las tiendas y carga el archivo de tiendas. La ACM y las tiendas ya no entran a la app: ven sus casos en Power BI. Las contraseñas nuevas o restablecidas obligan a cambiarlas en el siguiente ingreso.'),
+    h('p', {}, 'Administrador: todo, incluida esta pestaña. Supervisor (bodega, abastecimiento y atención): gestiona casos, registra recepción y despacho, aprueba solicitudes de fechas, ve los reportes del SOW y carga backlog, KGB, Open Orders e inventario. Comprador: gestiona casos, recepción y despacho, compras en Miami y CEVA, ve abastecimiento e indicadores, y carga KGB, Open Orders, precios y Parts Data. Atención al cliente: carga todos los archivos, ve casos, abastecimiento, indicadores y precios (para proponer la solución más barata), comenta y registra los correos a las tiendas. Logística: solo ve los casos (sin precios), comenta y confirma las reservas en IWM. La ACM y las tiendas ya no entran a la app: ven sus casos en Power BI. Las contraseñas nuevas o restablecidas obligan a cambiarlas en el siguiente ingreso.'),
     h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Usuario', 'Nombre', 'Rol', 'Activo', 'Estado', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, usuarios.map((u) => {
         const rol = h('select', { class: 'solo', onchange: intentar(async (ev) => { await api('PATCH', `/api/users/${u.id}`, { role: ev.target.value }); aviso('Rol actualizado.'); }) },
@@ -1737,6 +1738,7 @@ async function pintarContactos() {
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Contactos para los correos'),
     h('p', {}, 'Cada contacto es un correo de una tienda, en Para o en CC. El correo diario de la tienda (pestaña Correos) suma estos contactos al correo que ya viene del archivo de tiendas. Un contacto inactivo no recibe correos.'),
     sinContacto ? h('p', { class: 'nota' }, `${sinContacto} tiendas con casos abiertos todavía no tienen contactos aquí.`) : null));
+  if (puede) v.append(await panelAliasTiendas());
   if (puede) {
     const f = {
       tienda: h('input', { list: 'tiendas-contactos', placeholder: 'Escriba para buscar la tienda', size: 34, autocomplete: 'off' }),

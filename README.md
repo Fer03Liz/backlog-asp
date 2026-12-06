@@ -33,11 +33,10 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 |---|---|
 | **Casos** | Todas las líneas del backlog con filtros (solución, tienda, estado, alertas, Super ASP), agrupación y orden. El detalle de cada caso muestra alertas, fechas calculadas, gestión, tránsito (KGB), pedido en Apple (Open Orders), datos de Apple, comentarios o notas, e historial. Permite selección múltiple para aplicar cambios a varios casos. |
 | **Guías** | Casos agrupados por número de guía, con su estado en el KGB. Al registrar la llegada de una guía, todos sus casos quedan recibidos. |
-| **Abastecimiento** | Por parte: demanda del backlog frente a lo que viene en el KGB, lo pedido en Open Orders, el inventario propio y las compras en Miami. Señala las partes que nadie está trayendo. |
+| **Abastecimiento** | Incluye el porcentaje del KGB que va a Colombia. Por parte: demanda del backlog frente a lo que viene en el KGB, lo pedido en Open Orders, el inventario propio y las compras en Miami. Señala las partes que nadie está trayendo. |
 | **Correos** | Correo diario por tienda (texto para copiar o borrador `.eml` para Outlook). Identifica cada línea por notificación y número de parte; nunca incluye precios, PO ni datos de otras tiendas. Tiene buscador por tienda, ship-to o correo, y el panel para asociar tiendas con el archivo de tiendas. |
-| **Indicadores** | Aging promedio del backlog y de despacho, fill rate, líneas en riesgo, OH por despachar, espera de la ACM, flujo diario, tiendas y porcentaje del KGB que va a Colombia. |
+| **Indicadores** | Aging promedio del backlog y de despacho, fill rate, líneas en riesgo, OH por despachar, espera de la ACM, flujo diario y tiendas. |
 | **Cargas** | Subir los archivos y ver el historial de cargas. Hay plantillas para inventario, precios y tiendas. |
-| **Solicitudes** | Solo supervisor y administrador: aprobar o rechazar los cambios de fechas de recepción y despacho. |
 | **Administración** | Solo administrador: usuarios y roles, parámetros, días no hábiles y bitácora. |
 
 ### Estados del caso
@@ -50,7 +49,7 @@ el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se
 ### Avisos
 
 - **Campana "Avisos"** (equipo interno). Muestra las solicitudes de cambio de fecha pendientes (para supervisor y administrador) y las respuestas recientes a las propias.
-- **Solicitudes pendientes.** El administrador ve en la misma campana las solicitudes de cambio de fecha que esperan su respuesta.
+- **Solicitudes pendientes.** Ya no hay una pestaña aparte: el botón "Revisar y resolver" de la campana abre la lista para aprobar o rechazar (supervisor y administrador).
 
 ---
 
@@ -59,25 +58,32 @@ el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se
 El control está en el servidor. Cada petición se valida contra lo que su rol puede hacer, y la pantalla solo
 muestra lo permitido.
 
-| Acción | Administrador | Supervisor | Comprador | Atención al cliente |
-|---|:-:|:-:|:-:|:-:|
-| Ver casos, guías, abastecimiento, indicadores, precios, Miami e inventario | Sí | Sí | Sí | Sí |
-| Cambiar gestión del caso (estado, responsable, novedad, propuesta, aprobación) | Sí | Sí | Sí | No |
-| Registrar recepción y despacho | Sí, y puede corregirlas | Sí, y puede corregirlas | Una sola vez; para cambiar, solicitud | No |
-| Aprobar o rechazar solicitudes de cambio de fecha (pestaña Solicitudes) | Sí | Sí | No | No |
-| Selección múltiple (cambios en bloque) y deshacer la tanda | Sí | Sí (también las ajenas) | Sí (solo las propias) | No |
-| Registrar llegada de guías | Sí | Sí | Sí | No |
-| Compras en Miami | Sí | Sí | Sí | No |
-| Comentar casos | Sí | Sí | Sí | Sí |
-| Correos a tiendas, correo de cada tienda y asociación de tiendas | Sí | Sí | No | Sí |
-| Cargar backlog e inventario | Sí | Sí | No | No |
-| Cargar KGB y Open Orders | Sí | Sí | Sí | No |
-| Cargar precios y Parts Data | Sí | No | Sí | No |
-| Cargar archivo de tiendas | Sí | Sí | No | Sí |
-| Exportar CSV | Sí | Sí | Sí | Sí |
-| Usuarios, parámetros, festivos, bitácora | Sí | No | No | No |
+| Acción | Administrador | Supervisor | Comprador | Atención al cliente | Logística |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Ver casos | Sí | Sí | Sí | Sí | Sí, sin precios |
+| Ver guías, abastecimiento, indicadores, compras e inventario propio | Sí | Sí | Sí | Sí | No |
+| Ver precios, valor del backlog y exportar CSV | Sí | Sí | Sí | Sí | No |
+| Reportes del SOW (vista previa y descarga) | Sí | Sí | No | No | No |
+| Cambiar gestión del caso (estado, responsable, novedad, propuesta, aprobación) | Sí | Sí | Sí | No | No |
+| Registrar recepción y despacho | Sí, y puede corregirlas | Sí, y puede corregirlas | Una sola vez; para cambiar, solicitud | No | No |
+| Aprobar o rechazar solicitudes de cambio de fecha | Sí | Sí | No | No | No |
+| Selección múltiple (cambios en bloque) y deshacer la tanda | Sí | Sí (también las ajenas) | Sí (solo las propias) | No | No |
+| Registrar llegada de guías | Sí | Sí | Sí | No | No |
+| Compras en Miami y CEVA Colombia | Sí | Sí | Sí | No | No |
+| Confirmar reservas hechas en IWM | Sí | Sí | No | No | Sí |
+| Comentar casos | Sí | Sí | Sí | Sí | Sí |
+| Correos a tiendas, contactos y asociación de tiendas | Sí | Sí | No | Sí | No |
+| Cargar backlog e inventario | Sí | Sí | No | Sí | No |
+| Cargar KGB, Open Orders y ONHAND de CEVA | Sí | Sí | Sí | Sí | No |
+| Cargar precios, sustitutos y Parts Data | Sí | No | Sí | Sí | No |
+| Cargar archivo de tiendas | Sí | Sí | No | Sí | No |
+| Usuarios, parámetros, festivos, bitácora | Sí | No | No | No | No |
 
-La matriz vive en `application/acceso.py` (constantes `EDITORES`, `APROBADORES`, `CORREOS` y `CARGAS`): para cambiar
+Pestañas por rol: **administrador** todas; **supervisor** todas menos Administración; **comprador** Casos, Guías, Abastecimiento, Indicadores y Cargas;
+**atención** Casos, Guías, Abastecimiento, Correos, Contactos, Indicadores y Cargas; **logística** solo Casos. Todos tienen Mi usuario.
+Los parámetros completos solo los lee el administrador: los demás roles reciben únicamente la firma general de los correos.
+
+La matriz vive en `application/acceso.py` (constantes `EDITORES`, `APROBADORES`, `CORREOS`, `PRECIOS`, `ABASTECIMIENTO`, `REPORTES`, `CARGAS` y `PESTANAS`): para cambiar
 un permiso se edita ahí y se actualiza esta tabla. El servidor valida el rol en cada petición; la interfaz solo oculta
 lo que el rol no puede usar.
 

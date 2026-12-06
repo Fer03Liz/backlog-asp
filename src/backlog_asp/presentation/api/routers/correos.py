@@ -4,13 +4,13 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ....application import administracion, contexto, correos, correos_apple, reemplazos
-from ..dependencias import CORREOS, current_user, get_db
+from ..dependencias import CORREOS, get_db
 
 router = APIRouter()
 
 
 @router.get("/api/emails")
-def emails(user=Depends(current_user), conn=Depends(get_db)):
+def emails(user=Depends(CORREOS), conn=Depends(get_db)):
     ctx = contexto.Context(conn)
     return {"fecha": ctx.today.isoformat(), "grupos": correos.email_groups(conn, ctx, correos.signature(conn, user))}
 

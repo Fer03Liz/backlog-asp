@@ -5,7 +5,7 @@ from fastapi.responses import Response
 
 from .... import config
 from ....application import abastecimiento, acceso, administracion, calculado, cargas, ceva, inventario, reemplazos, tiendas
-from ..dependencias import INTERNOS, current_user, date_or_none, get_db
+from ..dependencias import ABASTECIMIENTO, INTERNOS, date_or_none, get_db
 
 router = APIRouter()
 
@@ -58,7 +58,7 @@ async def upload(kind: str, file: UploadFile = File(...), fecha: str | None = Fo
 
 
 @router.get("/api/loads")
-def loads(user=Depends(current_user), conn=Depends(get_db)):
+def loads(user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return administracion.cargas(conn)
 
 
@@ -70,7 +70,7 @@ TEMPLATES = {
 
 
 @router.get("/api/templates/{kind}")
-def template(kind: str, user=Depends(current_user)):
+def template(kind: str, user=Depends(ABASTECIMIENTO)):
     if kind not in TEMPLATES:
         raise HTTPException(404, "Plantilla no encontrada.")
     return Response("﻿" + ",".join(TEMPLATES[kind]) + "\n", media_type="text/csv; charset=utf-8",
