@@ -506,7 +506,7 @@ def test_inventario_formato_boh_sap(app):
     ws.append(["2774999", "SVC,TEST", "661-21991", "                  2", "2", "                  0", "                  0", 5])
     buf = io.BytesIO()
     wb.save(buf)
-    r = c.post("/api/upload/inventario", files={"file": ("CO_ASP_BOH.xlsx", buf.getvalue())}, data={"fecha": "2026-11-28"}, headers=H)
+    r = c.post("/api/upload/inventario", files={"file": ("CO_ASP_BOH.xlsx", buf.getvalue())}, data={"fecha": HOY.isoformat()}, headers=H)
     assert r.status_code == 200, r.text
     res = r.json()["resultado"]
     assert res["partes"] == 1 and res["unidades"] == 2 and "reservas" in res
