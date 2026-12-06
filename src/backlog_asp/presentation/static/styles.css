@@ -367,26 +367,16 @@ tr.fila .punto.ok { background: var(--verde); }
 .cand .nota { margin: 4px 0 0; }
 .cand .acciones { margin-top: 8px; }
 .proponer { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--linea); }
-@media (max-width: 1100px) { .lienzo.con-detalle { grid-template-columns: minmax(0, 1fr); } .detalle { box-shadow: none; } }
-
-
-
-/* ---------- selector de color de fondo (Mi usuario) */
-
-.temas { display: flex; gap: 8px; flex-wrap: wrap; }
-
-.tema-op { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border: 2px solid var(--linea); border-radius: var(--radio-g); background: var(--superficie); color: var(--tinta); cursor: pointer; font-size: 13.5px; }
-
-.tema-op[aria-pressed="true"] { border-color: var(--cobalto); font-weight: 600; }
-
-.tema-op .muestra { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #8a97a5; }
-
-.t-claro .muestra { background: #f1f4f8; }
-
-.t-oscuro .muestra { background: #12171d; }
-
-.t-morado .muestra { background: #6a35c2; }
-
+@media (max-width: 1100px) { .lienzo.con-detalle { grid-template-columns: minmax(0, 1fr); } .detalle { box-shadow: none; } }
+
+/* ---------- selector de color de fondo (Mi usuario) */
+.temas { display: flex; gap: 8px; flex-wrap: wrap; }
+.tema-op { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 8px; border: 2px solid var(--linea); border-radius: var(--radio-g); background: var(--superficie); color: var(--tinta); cursor: pointer; font-size: 13.5px; }
+.tema-op[aria-pressed="true"] { border-color: var(--cobalto); font-weight: 600; }
+.tema-op .muestra { width: 22px; height: 22px; border-radius: 50%; border: 1px solid #8a97a5; }
+.t-claro .muestra { background: #f1f4f8; }
+.t-oscuro .muestra { background: #12171d; }
+.t-morado .muestra { background: #6a35c2; }
 .t-rosado .muestra { background: #e8639a; }
 
 /* ---------- reportes */
