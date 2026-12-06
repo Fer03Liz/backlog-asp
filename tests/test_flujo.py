@@ -672,6 +672,11 @@ def test_sustituto_oficial_sin_aprobacion(app):
     assert caso["propuesta"] == "Sustituto" and caso["sku_reemplazo"] == "661-49002"
     assert caso["aprobacion_kam"] == "No requiere" and caso["estado"] != "En autorización"
     assert caso["sustituto_disponible"] and any(s["parte"] == "661-49002" and s["ceva"] == 5 for s in caso["sustitutos_disponibles"])
+    # un sustituto oficial no se manda a aprobar como reemplazo
+    otro = next(y for y in c.get("/api/cases").json()["casos"] if y["assembly"] == "661-40001" and y["key_notif"] != k
+                and y["pendiente"] and not y["fecha_despacho"] and not y.get("propuesta") and y["aprobacion_kam"] == "No requiere")
+    r = c.patch(f"/api/cases/{otro['key_notif']}", json={"propuesta": "WUR", "sku_reemplazo": "661-49001"}, headers=H)
+    assert r.status_code == 422 and "sustituto oficial" in r.text
     # guardar otros campos no vuelve a validar el sustituto ya elegido
     assert c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "novedad_despacho": "ok"}, headers=H).status_code == 200
 
@@ -732,6 +737,7 @@ def test_correos_apple(app):
     m = email.message_from_bytes(c.post(f"/api/emails-apple/{fg}", headers=H).content, policy=policy.default)
     assert m["Subject"] == "Colombia: Finish Good Product Replacement: G111"
     assert "NUMERO DE REPARACIÓN: G111" in m.get_body(("plain",)).get_content()
+    assert "Nombre del Modelo: Parte de prueba" in m.get_body(("plain",)).get_content()   # descripción tomada del backlog
     # Upgrade de color: con la confirmación del cliente sale como «Cambio de Color»
     assert c.patch(f"/api/cases/{upg}", json={"confirmacion_cliente": "Aprobada", "dispatch_id": "G222"}, headers=H).status_code == 200
     g = next(x for x in c.get("/api/emails-apple").json()["correos"] if x["key"] == upg)

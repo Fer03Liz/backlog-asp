@@ -1150,7 +1150,11 @@ function bloqueSoluciones(c, key, editable) {
         h('div', { class: 'cand-cifras' }, datos),
         detalle ? h('p', { class: 'nota' }, detalle) : null,
         editable ? h('div', { class: 'acciones' },
-          f.origen !== 'Pieza original' ? h('button', { class: 'btn sec chico', type: 'button', onclick: () => { sku.value = f.parte; sku.focus(); } }, 'Usar como reemplazo') : null,
+          f.origen === 'Sustituto oficial' ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => {
+            await api('PATCH', url, { propuesta: 'Sustituto', sku_reemplazo: f.parte });
+            await recargar(`Solución: sustituto oficial ${f.parte}. No requiere aprobación de Apple.`);
+          }) }, 'Usar como sustituto (sin aprobación)')
+            : (f.origen !== 'Pieza original' ? h('button', { class: 'btn sec chico', type: 'button', onclick: () => { sku.value = f.parte; sku.focus(); } }, 'Usar como reemplazo') : null),
           f.reservada_aqui
             ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => { await api('DELETE', `${url}/reserva`); await recargar('Reserva liberada.'); }) }, 'Liberar reserva')
             : (f.libres && !c.reserva_sku ? h('button', { class: 'btn chico', type: 'button', onclick: intentar(async () => { await api('POST', `${url}/reserva`, { sku: f.parte }); await recargar('Pieza reservada. Envíe el correo a logística desde Correos.'); }) }, 'Reservar pieza') : null)) : null));

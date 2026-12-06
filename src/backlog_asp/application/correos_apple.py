@@ -49,7 +49,7 @@ def _precio(ctx, parte):
 
 
 def _descripcion(conn, ctx, parte, cache=None):
-    """Descripción de una pieza: Parts Data, precios, inventario propio, ONHAND de CEVA o KGB (la primera que la tenga)."""
+    """Descripción de una pieza: Parts Data, precios, backlog, inventario propio, ONHAND de CEVA o KGB (la primera que la tenga)."""
     if not parte:
         return None
     n = norm_part(parte)
@@ -57,7 +57,8 @@ def _descripcion(conn, ctx, parte, cache=None):
         return cache[n]
     desc = (ctx.parts_norm.get(n) or {}).get("description") or (ctx.prices_norm.get(n) or {}).get("description")
     if not desc:
-        r = conn.select_many([("SELECT TOP 1 descripcion FROM inventario WHERE part_norm=? AND descripcion IS NOT NULL", (n,)),
+        r = conn.select_many([("SELECT TOP 1 description FROM cases WHERE assembly=? AND description IS NOT NULL", (str(parte).strip().upper(),)),
+                              ("SELECT TOP 1 descripcion FROM inventario WHERE part_norm=? AND descripcion IS NOT NULL", (n,)),
                               ("SELECT TOP 1 descripcion FROM ceva_onhand WHERE part_norm=? AND descripcion IS NOT NULL", (n,)),
                               ("SELECT TOP 1 prod_desc FROM kgb WHERE prod_norm=? AND prod_desc IS NOT NULL", (n,))])
         desc = next((fila[0][0] for fila in r if fila), None)

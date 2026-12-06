@@ -43,11 +43,20 @@ def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
 
 def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
     """SOW 6.1.8: un sustituto (misma parte, fit y función; no lo aprueba Apple) solo sale del listado oficial. Cualquier
-    otro SKU es un reemplazo (WUR, Upgrade o FG) y lo aprueba la ACM."""
+    otro SKU es un reemplazo (WUR, Upgrade o FG) y lo aprueba la ACM. Y al revés: un SKU del listado oficial no se manda a
+    aprobar como reemplazo."""
     propuesta = changes.get("propuesta", old.get("propuesta"))
     sku = changes.get("sku_reemplazo", old.get("sku_reemplazo"))
     cambia = propuesta != old.get("propuesta") or sku != old.get("sku_reemplazo")
-    if propuesta != "Sustituto" or not sku or not cambia:
+    if not sku or not cambia:
+        return
+    if propuesta in reemplazos.APRUEBA_CLIENTE:
+        if conn.execute("SELECT 1 x FROM sustitutos WHERE part_norm=? AND sustituto_norm=?",
+                        (norm_part(old.get("assembly")), norm_part(sku))).fetchone():
+            raise GestionError(f"{sku} es un sustituto oficial de {old.get('assembly')}: no necesita aprobación de Apple. "
+                               "Propóngalo como «Sustituto».", 422)
+        return
+    if propuesta != "Sustituto":
         return
     parte, sn = norm_part(old.get("assembly")), norm_part(sku)
     if sn == parte:
