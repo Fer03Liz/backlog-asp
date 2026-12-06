@@ -103,10 +103,25 @@ class Resultado:
         return iter(self._rows)
 
 
+def _con_sql(exc: Exception, plantillas) -> Exception:
+    """Agrega al error de SQL Server las sentencias que fallaron (sin los valores, que pueden traer datos), para el registro."""
+    if hasattr(exc, "add_note"):
+        for s in list(plantillas)[:3]:
+            exc.add_note(f"SQL: {' '.join(qualify(s).split())[:600]}")
+    return exc
+
+
 class Conexion:
     def __init__(self, raw):
         self._raw = raw
         self._pend = []
+        self._pend_sql = []          # plantillas (con ?) de lo pendiente, para explicar un error del lote
+
+    def _correr(self, cur, q: str, plantillas) -> None:
+        try:
+            cur.execute(q)
+        except pymssql.Error as exc:
+            raise _con_sql(exc, plantillas)
 
     def execute(self, sql: str, params=()) -> Resultado:
         self.flush()
@@ -115,7 +130,7 @@ class Conexion:
         if insert:
             q += ";\nSELECT CAST(SCOPE_IDENTITY() AS BIGINT) AS id"
         cur = self._raw.cursor()
-        cur.execute(q)
+        self._correr(cur, q, [sql])
         rows = _filas(cur)
         cur.close()
         if insert:
@@ -125,6 +140,7 @@ class Conexion:
     def defer(self, sql: str, params=()) -> None:
         """Escritura que no necesita respuesta: se envía en lote con la siguiente consulta o el commit."""
         self._pend.append(render(sql, params))
+        self._pend_sql.append(sql)
         if len(self._pend) >= LOTE_MAX:
             self.flush()
 
@@ -136,15 +152,16 @@ class Conexion:
     def flush(self) -> None:
         if self._pend:
             lote, self._pend = self._pend, []
+            plantillas, self._pend_sql = list(dict.fromkeys(self._pend_sql)), []
             cur = self._raw.cursor()
-            cur.execute(";\n".join(lote))
+            self._correr(cur, ";\n".join(lote), plantillas)
             cur.close()
 
     def select_many(self, consultas) -> list:
         """[(sql, params), ...] -> [filas, ...] en un solo viaje al servidor."""
         self.flush()
         cur = self._raw.cursor()
-        cur.execute(";\n".join(render(s, p) for s, p in consultas))
+        self._correr(cur, ";\n".join(render(s, p) for s, p in consultas), [s for s, _ in consultas])
         out = [_filas(cur)]
         while cur.nextset():
             out.append(_filas(cur))
@@ -167,11 +184,11 @@ class Conexion:
         self._raw.commit()
 
     def rollback(self) -> None:
-        self._pend = []
+        self._pend, self._pend_sql = [], []
         self._raw.rollback()
 
     def close(self) -> None:
-        self._pend = []
+        self._pend, self._pend_sql = [], []
         self._raw.close()          # vuelve al pool, que deshace lo que no se confirmó
 
 

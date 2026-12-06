@@ -740,3 +740,36 @@ def test_correos_apple(app):
     ca, HA = entrar(app, _usuario("atencion", "Atención Apple", "ClaveAtencion2032"), "ClaveAtencion2032")
     assert ca.get("/api/emails-apple").status_code == 200
     assert ca.patch(f"/api/cases/{upg}", json={"dispatch_id": "G9"}, headers=HA).status_code == 403
+
+
+def test_version_errores_y_diagnostico(app, tmp_path, monkeypatch):
+    """Punto 3 (fallas en el servidor): versión visible, archivos sin caché vieja, errores con referencia y diagnóstico."""
+    from backlog_asp import version
+    from backlog_asp.cli import diagnostico
+    from backlog_asp.presentation.api import app as modulo_app
+    monkeypatch.setattr(config, "LOG_DIR", tmp_path)
+    for h in list(modulo_app.log.handlers):
+        modulo_app.log.removeHandler(h)
+    anon = TestClient(app)
+    v = anon.get("/api/version").json()                       # sin sesión, para el diagnóstico de TI
+    assert {"commit", "arranque", "reinicio_pendiente"} <= set(v) and v["reinicio_pendiente"] is False
+    pagina = anon.get("/login")
+    assert "/static/login.js?v=" in pagina.text and pagina.headers["cache-control"] == "no-cache"
+    assert anon.get("/static/app.js").headers["cache-control"] == "no-cache"
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    assert c.get("/api/me").json()["version"]["commit"] == v["commit"]
+
+    def falla():
+        raise RuntimeError("falla de prueba")
+    app.add_api_route("/api/_falla_prueba", falla)
+    r = TestClient(app, raise_server_exceptions=False).get("/api/_falla_prueba")
+    assert r.status_code == 500 and r.json()["ref"] in r.json()["detail"]
+    registro = version.ruta_log().read_text(encoding="utf-8")
+    assert f"ref={r.json()['ref']}" in registro and "falla de prueba" in registro
+
+    assert {"ceva_onhand"} <= set(diagnostico.columnas_esperadas())
+    assert {"dispatch_id", "apple_enviado"} <= set(diagnostico.columnas_esperadas()["cases"])
+    with pytest.raises(SystemExit) as fin:
+        diagnostico.main()
+    informe = next(tmp_path.glob("diagnostico_*.txt")).read_text(encoding="utf-8")
+    assert fin.value.code == 0 and "Resultado: sin fallas." in informe and "[OK]    Correos a Apple" in informe

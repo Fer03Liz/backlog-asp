@@ -59,8 +59,11 @@ async function api(method, url, body, raw) {
   const ct = r.headers.get('content-type') || '';
   const data = ct.includes('json') ? await r.json() : await r.text();
   if (!r.ok) {
-    let msg = data && data.detail ? data.detail : r.statusText;
+    let msg = data && data.detail ? data.detail : (typeof data === 'string' && data.trim() ? data.trim().slice(0, 200) : r.statusText);
     if (Array.isArray(msg)) msg = msg.map((x) => x.msg).join('; ');
+    // 404/405 de una ruta de la app o 500: se dice cuál consulta falló, para reportarlo (y si el servidor es de otra versión)
+    if ([404, 405].includes(r.status) && /not found|method not allowed/i.test(msg)) msg = `El servidor no tiene esta función (${method} ${url.split('?')[0]}): probablemente corre una versión anterior y hay que reiniciarlo.`;
+    else if (r.status >= 500 && !(data && data.ref)) msg = `${msg} (${method} ${url.split('?')[0]}, error ${r.status})`;
     throw new Error(msg);
   }
   return data;
@@ -76,6 +79,8 @@ function descargar(blob, nombre) {
 // ------------------------------------------------------------------ arranque
 async function iniciar() {
   S.me = await api('GET', '/api/me');
+  avisoVersion();
+  for (const k of ['motivos', 'tipos_upgrade', 'temas', 'propuestas', 'aprobacion', 'estados', 'roles']) S.me[k] = S.me[k] || [];   // servidor de otra versión
   aplicarTema(S.me.tema);
   S.hoy = S.me.hoy;
   $('#quien').textContent = `${S.me.full_name || S.me.username} (${S.me.rol_nombre || S.me.role})`;
@@ -91,6 +96,15 @@ async function iniciar() {
   await cargarCasos();
   mostrar('casos');
   insigniaCorreos();
+}
+
+// Si el servidor corre otro código que esta pantalla (se bajaron cambios y la app no se reinició), varias funciones fallan.
+function avisoVersion() {
+  const v = S.me.version;
+  const msg = !v ? 'El servidor está corriendo una versión anterior a esta pantalla y varias funciones van a fallar. Pida a TI que cierre y vuelva a abrir la aplicación y que corra el diagnóstico (poetry run backlog-diagnostico).'
+    : v.reinicio_pendiente ? `El código del servidor se actualizó después de que la aplicación arrancó (${(v.arranque || '').replace('T', ' ')}). Pida a TI que la reinicie para que tome los cambios.` : null;
+  document.getElementById('aviso-version')?.remove();
+  if (msg) document.querySelector('header.top').after(h('div', { class: 'aviso-version', id: 'aviso-version', role: 'alert' }, msg));
 }
 
 function pintarFuentes() {

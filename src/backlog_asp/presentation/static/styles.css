@@ -394,3 +394,6 @@ tr.fila .punto.ok { background: var(--verde); }
 #v-reportes .bloque p { margin: 0 0 6px; font-size: 13px; }
 #reporte-vista .marco { max-height: 60vh; }
 #reporte-vista td, #reporte-vista th { white-space: nowrap; font-size: 12.5px; padding: 6px 8px; }
+
+/* Servidor con otra versión del código que la pantalla (ver avisoVersion en app.js) */
+.aviso-version { background: var(--rojo-suave); color: var(--tinta); border-bottom: 2px solid var(--rojo, #c62828); padding: 8px 16px; font-weight: 600; font-size: 13.5px; }
