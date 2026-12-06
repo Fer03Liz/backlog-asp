@@ -53,6 +53,8 @@ def normalizar(changes: dict) -> dict:
         raise GestionError("Valor de confirmación no válido.", 422)
     if "sku_reemplazo" in out:
         out["sku_reemplazo"] = (out["sku_reemplazo"] or "").strip().upper()[:60] or None
+    if "dispatch_id" in out:
+        out["dispatch_id"] = (out["dispatch_id"] or "").strip().upper()[:40] or None
     return out
 
 

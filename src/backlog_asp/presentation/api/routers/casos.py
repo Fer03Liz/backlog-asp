@@ -4,7 +4,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ....application import acceso, bloqueos, casos, contexto, gestion, reemplazos
-from ..dependencias import EDITORS, INTERNOS, LOGISTICA, current_user, date_or_none, get_db
+from ..dependencias import ABASTECIMIENTO, EDITORS, INTERNOS, LOGISTICA, PRECIOS, current_user, date_or_none, get_db
 
 router = APIRouter()
 
@@ -13,11 +13,11 @@ router = APIRouter()
 def list_cases(incluir_cerrados: int = 0, user=Depends(current_user), conn=Depends(get_db)):
     ctx = contexto.Context(conn)
     return {"hoy": ctx.today.isoformat(), "kgb_fecha": ctx.kgb_date,
-            "casos": contexto.load_cases(conn, ctx, include_closed=bool(incluir_cerrados))}
+            "casos": [acceso.sin_precios(c, user["role"]) for c in contexto.load_cases(conn, ctx, include_closed=bool(incluir_cerrados))]}
 
 
 @router.get("/api/export/cases.csv")
-def export_cases(user=Depends(current_user), conn=Depends(get_db)):
+def export_cases(user=Depends(PRECIOS), conn=Depends(get_db)):
     ctx = contexto.Context(conn)
     body = casos.exportar_csv(conn, user, ctx)
     conn.commit()
@@ -27,7 +27,9 @@ def export_cases(user=Depends(current_user), conn=Depends(get_db)):
 
 @router.get("/api/cases/{key}")
 def case_detail(key: str, user=Depends(current_user), conn=Depends(get_db)):
-    return casos.detalle(conn, user, key)
+    d = casos.detalle(conn, user, key)
+    d["caso"] = acceso.sin_precios(d["caso"], user["role"])
+    return d
 
 
 class CaseUpdate(BaseModel):
@@ -42,6 +44,7 @@ class CaseUpdate(BaseModel):
     reemplazo_tipo: str | None = Field(None, max_length=40)
     confirmacion_cliente: str | None = None
     motivo: str | None = Field(None, max_length=60)
+    dispatch_id: str | None = Field(None, max_length=40)
 
 
 @router.patch("/api/cases/{key}")
@@ -52,7 +55,7 @@ def update_case(key: str, body: CaseUpdate, user=Depends(EDITORS), conn=Depends(
 
 
 @router.get("/api/cases/{key}/sugerencias")
-def case_suggestions(key: str, sku: str | None = None, user=Depends(current_user), conn=Depends(get_db)):
+def case_suggestions(key: str, sku: str | None = None, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return reemplazos.sugerencias(conn, contexto.Context(conn), key, sku)
 
 
@@ -117,7 +120,7 @@ def add_comment(key: str, body: CommentIn, user=Depends(INTERNOS), conn=Depends(
 
 
 @router.get("/api/guides")
-def guides(user=Depends(current_user), conn=Depends(get_db)):
+def guides(user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return casos.guias(conn)
 
 

@@ -362,6 +362,8 @@ tr.fila .punto.ok { background: var(--verde); }
 .cifra-pieza { color: var(--grafito); font-size: 12.5px; }
 .cifra-pieza b { font: 600 20px var(--display); color: var(--grafito); margin-right: 3px; }
 .cifra-pieza.ok b { color: var(--verde); }
+.cand-cifras { flex-wrap: wrap; }
+.mini tr.elegido td { background: var(--verde-suave); }
 .cand .nota { margin: 4px 0 0; }
 .cand .acciones { margin-top: 8px; }
 .proponer { margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--linea); }
@@ -382,3 +384,6 @@ tr.fila .punto.ok { background: var(--verde); }
 #v-reportes .bloque p { margin: 0 0 6px; font-size: 13px; }
 #reporte-vista .marco { max-height: 60vh; }
 #reporte-vista td, #reporte-vista th { white-space: nowrap; font-size: 12.5px; padding: 6px 8px; }
+
+/* Servidor con otra versión del código que la pantalla (ver avisoVersion en app.js) */
+.aviso-version { background: var(--rojo-suave); color: var(--tinta); border-bottom: 2px solid var(--rojo, #c62828); padding: 8px 16px; font-weight: 600; font-size: 13.5px; }

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from .... import config
+from .... import config, version
 from ....application import acceso, sesiones
 from ....application.auditoria import audit
 from ....domain import catalogos
@@ -50,7 +50,8 @@ def me(user=Depends(current_user), conn=Depends(get_db)):
             "rol_nombre": acceso.NOMBRES.get(user["role"], user["role"]), **acceso.perfil(user["role"]),
             "csrf": user["csrf"], "must_change_pw": bool(user["must_change_pw"]), "hoy": today().isoformat(),
             "ultimas_cargas": last, "estados": catalogos.ESTADOS, "aprobacion": catalogos.APROBACION_KAM,
-            "propuestas": catalogos.PROPUESTAS, "tipos_upgrade": catalogos.TIPOS_UPGRADE, "motivos": catalogos.MOTIVOS, "tema": user.get("tema") or "claro", "temas": catalogos.TEMAS, "roles": catalogos.ROLES, "tolerancia": int(tol[0]["value"]) if tol else 2}
+            "propuestas": catalogos.PROPUESTAS, "tipos_upgrade": catalogos.TIPOS_UPGRADE, "motivos": catalogos.MOTIVOS, "tema": user.get("tema") or "claro", "temas": catalogos.TEMAS, "roles": catalogos.ROLES, "tolerancia": int(tol[0]["value"]) if tol else 2,
+            "version": version.estado()}
 
 
 class PerfilIn(BaseModel):

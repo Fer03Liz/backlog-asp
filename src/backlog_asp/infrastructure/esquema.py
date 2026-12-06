@@ -68,6 +68,8 @@ TABLAS = {
         PRIMARY KEY(file_date, sales_ord, item)""",
     "inventario": f"part {T}, part_norm {K}, cantidad {N}, bodega {T}, descripcion {T}, file_date {D}",
     "inventario_history": f"file_date {D} NOT NULL, part_norm {K} NOT NULL, cantidad {N}, PRIMARY KEY(file_date, part_norm)",
+    # ONHAND de CEVA Colombia: lo que CEVA tiene disponible para vendernos (no es inventario propio).
+    "ceva_onhand": f"part {T}, part_norm {K}, disponible {N}, en_mano {N}, asignado {N}, descripcion {T}, file_date {D}",
     "miami_purchases": f"""id INT IDENTITY(1,1) PRIMARY KEY, key_notif {K} NOT NULL, part {T}, part_norm {K},
         cantidad {N} NOT NULL DEFAULT 1, fecha_compra {D} NOT NULL, eta {D}, po {T}, notas {TX},
         estado NVARCHAR(20) NOT NULL DEFAULT 'Comprada' CHECK(estado IN ('Comprada','Recibida','Cancelada')),
@@ -111,7 +113,7 @@ INDICES = [
     ("idx_kgb_trk", "kgb", "tracking"), ("idx_kgb_prod", "kgb", "prod_norm"), ("idx_kgb_poso", "kgb", "poso"),
     ("idx_prices_norm", "prices", "part_norm"), ("idx_parts_norm", "parts", "part_norm"),
     ("idx_oo_part", "open_orders", "part_norm"), ("idx_ooh_part", "open_order_history", "part_norm"),
-    ("idx_inv_part", "inventario", "part_norm"), ("idx_miami_key", "miami_purchases", "key_notif"),
+    ("idx_inv_part", "inventario", "part_norm"), ("idx_ceva_part", "ceva_onhand", "part_norm"), ("idx_miami_key", "miami_purchases", "key_notif"),
     ("idx_miami_part", "miami_purchases", "part_norm"), ("idx_solicitudes_key", "solicitudes_fecha", "key_notif"),
     ("idx_sessions_user", "sessions", "user_id"), ("idx_loads_kind", "loads", "kind, file_date"),
 ]
@@ -127,6 +129,9 @@ MIGRACIONES: list = [
     ("cases", "motivo", "NVARCHAR(60)"),                  # motivo del backlog (catálogo MOTIVOS)
     ("cases", "reserva_iwm", D),                          # día en que logística confirmó la reserva hecha en IWM
     ("cases", "reserva_correo", D),                       # día del correo al jefe de logística para reservar en IWM
+    ("miami_purchases", "proveedor", "NVARCHAR(30)"),     # Miami (vacío, compras anteriores) o CEVA Colombia
+    ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
+    ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
 

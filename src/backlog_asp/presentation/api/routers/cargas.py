@@ -4,8 +4,8 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from .... import config
-from ....application import abastecimiento, acceso, administracion, calculado, cargas, inventario, reemplazos, tiendas
-from ..dependencias import INTERNOS, current_user, date_or_none, get_db
+from ....application import abastecimiento, acceso, administracion, calculado, cargas, ceva, inventario, reemplazos, tiendas
+from ..dependencias import ABASTECIMIENTO, INTERNOS, date_or_none, get_db
 
 router = APIRouter()
 
@@ -14,6 +14,7 @@ CARGADORES = {
     "kgb": lambda conn, data, name, fecha, user: abastecimiento.load_kgb(conn, data, name, fecha, user),
     "openorders": lambda conn, data, name, fecha, user: abastecimiento.load_open_orders(conn, data, name, fecha, user),
     "inventario": lambda conn, data, name, fecha, user: inventario.load_inventario(conn, data, name, fecha, user),
+    "ceva": lambda conn, data, name, fecha, user: ceva.load_ceva(conn, data, name, fecha, user),
     "precios": lambda conn, data, name, fecha, user: cargas.load_prices(conn, data, name, user),
     "partes": lambda conn, data, name, fecha, user: cargas.load_parts(conn, data, name, user),
     "sustitutos": lambda conn, data, name, fecha, user: cargas.load_sustitutos(conn, data, name, user),
@@ -57,7 +58,7 @@ async def upload(kind: str, file: UploadFile = File(...), fecha: str | None = Fo
 
 
 @router.get("/api/loads")
-def loads(user=Depends(current_user), conn=Depends(get_db)):
+def loads(user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return administracion.cargas(conn)
 
 
@@ -69,7 +70,7 @@ TEMPLATES = {
 
 
 @router.get("/api/templates/{kind}")
-def template(kind: str, user=Depends(current_user)):
+def template(kind: str, user=Depends(ABASTECIMIENTO)):
     if kind not in TEMPLATES:
         raise HTTPException(404, "Plantilla no encontrada.")
     return Response("﻿" + ",".join(TEMPLATES[kind]) + "\n", media_type="text/csv; charset=utf-8",

@@ -33,11 +33,10 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 |---|---|
 | **Casos** | Todas las líneas del backlog con filtros (solución, tienda, estado, alertas, Super ASP), agrupación y orden. El detalle de cada caso muestra alertas, fechas calculadas, gestión, tránsito (KGB), pedido en Apple (Open Orders), datos de Apple, comentarios o notas, e historial. Permite selección múltiple para aplicar cambios a varios casos. |
 | **Guías** | Casos agrupados por número de guía, con su estado en el KGB. Al registrar la llegada de una guía, todos sus casos quedan recibidos. |
-| **Abastecimiento** | Por parte: demanda del backlog frente a lo que viene en el KGB, lo pedido en Open Orders, el inventario propio y las compras en Miami. Señala las partes que nadie está trayendo. |
+| **Abastecimiento** | Incluye el porcentaje del KGB que va a Colombia. Por parte: demanda del backlog frente a lo que viene en el KGB, lo pedido en Open Orders, el inventario propio y las compras en Miami. Señala las partes que nadie está trayendo. |
 | **Correos** | Correo diario por tienda (texto para copiar o borrador `.eml` para Outlook). Identifica cada línea por notificación y número de parte; nunca incluye precios, PO ni datos de otras tiendas. Tiene buscador por tienda, ship-to o correo, y el panel para asociar tiendas con el archivo de tiendas. |
-| **Indicadores** | Aging promedio del backlog y de despacho, fill rate, líneas en riesgo, OH por despachar, espera de la ACM, flujo diario, tiendas y porcentaje del KGB que va a Colombia. |
+| **Indicadores** | Aging promedio del backlog y de despacho, fill rate, líneas en riesgo, OH por despachar, espera de la ACM, flujo diario y tiendas. |
 | **Cargas** | Subir los archivos y ver el historial de cargas. Hay plantillas para inventario, precios y tiendas. |
-| **Solicitudes** | Solo supervisor y administrador: aprobar o rechazar los cambios de fechas de recepción y despacho. |
 | **Administración** | Solo administrador: usuarios y roles, parámetros, días no hábiles y bitácora. |
 
 ### Estados del caso
@@ -50,7 +49,7 @@ el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se
 ### Avisos
 
 - **Campana "Avisos"** (equipo interno). Muestra las solicitudes de cambio de fecha pendientes (para supervisor y administrador) y las respuestas recientes a las propias.
-- **Solicitudes pendientes.** El administrador ve en la misma campana las solicitudes de cambio de fecha que esperan su respuesta.
+- **Solicitudes pendientes.** Ya no hay una pestaña aparte: el botón "Revisar y resolver" de la campana abre la lista para aprobar o rechazar (supervisor y administrador).
 
 ---
 
@@ -59,25 +58,32 @@ el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se
 El control está en el servidor. Cada petición se valida contra lo que su rol puede hacer, y la pantalla solo
 muestra lo permitido.
 
-| Acción | Administrador | Supervisor | Comprador | Atención al cliente |
-|---|:-:|:-:|:-:|:-:|
-| Ver casos, guías, abastecimiento, indicadores, precios, Miami e inventario | Sí | Sí | Sí | Sí |
-| Cambiar gestión del caso (estado, responsable, novedad, propuesta, aprobación) | Sí | Sí | Sí | No |
-| Registrar recepción y despacho | Sí, y puede corregirlas | Sí, y puede corregirlas | Una sola vez; para cambiar, solicitud | No |
-| Aprobar o rechazar solicitudes de cambio de fecha (pestaña Solicitudes) | Sí | Sí | No | No |
-| Selección múltiple (cambios en bloque) y deshacer la tanda | Sí | Sí (también las ajenas) | Sí (solo las propias) | No |
-| Registrar llegada de guías | Sí | Sí | Sí | No |
-| Compras en Miami | Sí | Sí | Sí | No |
-| Comentar casos | Sí | Sí | Sí | Sí |
-| Correos a tiendas, correo de cada tienda y asociación de tiendas | Sí | Sí | No | Sí |
-| Cargar backlog e inventario | Sí | Sí | No | No |
-| Cargar KGB y Open Orders | Sí | Sí | Sí | No |
-| Cargar precios y Parts Data | Sí | No | Sí | No |
-| Cargar archivo de tiendas | Sí | Sí | No | Sí |
-| Exportar CSV | Sí | Sí | Sí | Sí |
-| Usuarios, parámetros, festivos, bitácora | Sí | No | No | No |
+| Acción | Administrador | Supervisor | Comprador | Atención al cliente | Logística |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Ver casos | Sí | Sí | Sí | Sí | Sí, sin precios |
+| Ver guías, abastecimiento, indicadores, compras e inventario propio | Sí | Sí | Sí | Sí | No |
+| Ver precios, valor del backlog y exportar CSV | Sí | Sí | Sí | Sí | No |
+| Reportes del SOW (vista previa y descarga) | Sí | Sí | No | No | No |
+| Cambiar gestión del caso (estado, responsable, novedad, propuesta, aprobación) | Sí | Sí | Sí | No | No |
+| Registrar recepción y despacho | Sí, y puede corregirlas | Sí, y puede corregirlas | Una sola vez; para cambiar, solicitud | No | No |
+| Aprobar o rechazar solicitudes de cambio de fecha | Sí | Sí | No | No | No |
+| Selección múltiple (cambios en bloque) y deshacer la tanda | Sí | Sí (también las ajenas) | Sí (solo las propias) | No | No |
+| Registrar llegada de guías | Sí | Sí | Sí | No | No |
+| Compras en Miami y CEVA Colombia | Sí | Sí | Sí | No | No |
+| Confirmar reservas hechas en IWM | Sí | Sí | No | No | Sí |
+| Comentar casos | Sí | Sí | Sí | Sí | Sí |
+| Correos a tiendas, contactos y asociación de tiendas | Sí | Sí | No | Sí | No |
+| Cargar backlog e inventario | Sí | Sí | No | Sí | No |
+| Cargar KGB, Open Orders y ONHAND de CEVA | Sí | Sí | Sí | Sí | No |
+| Cargar precios, sustitutos y Parts Data | Sí | No | Sí | Sí | No |
+| Cargar archivo de tiendas | Sí | Sí | No | Sí | No |
+| Usuarios, parámetros, festivos, bitácora | Sí | No | No | No | No |
 
-La matriz vive en `application/acceso.py` (constantes `EDITORES`, `APROBADORES`, `CORREOS` y `CARGAS`): para cambiar
+Pestañas por rol: **administrador** todas; **supervisor** todas menos Administración; **comprador** Casos, Guías, Abastecimiento, Indicadores y Cargas;
+**atención** Casos, Guías, Abastecimiento, Correos, Contactos, Indicadores y Cargas; **logística** solo Casos. Todos tienen Mi usuario.
+Los parámetros completos solo los lee el administrador: los demás roles reciben únicamente la firma general de los correos.
+
+La matriz vive en `application/acceso.py` (constantes `EDITORES`, `APROBADORES`, `CORREOS`, `PRECIOS`, `ABASTECIMIENTO`, `REPORTES`, `CARGAS` y `PESTANAS`): para cambiar
 un permiso se edita ahí y se actualiza esta tabla. El servidor valida el rol en cada petición; la interfaz solo oculta
 lo que el rol no puede usar.
 
@@ -112,17 +118,17 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 - **Latencia:** el servidor está a unos 120 ms por viaje. Las escrituras masivas viajan en lotes y las lecturas de cada pantalla en un solo viaje; una carga de backlog de 3.000 líneas toma unos 20 s. Conviene instalar la app en un servidor cercano a la base.
 - **Confidencialidad:** los archivos de datos (`.xlsx`, `.csv`, `.eml`, `.db`) y el `.env` están excluidos del repositorio (`.gitignore`).
 
-### Tablas (27)
+### Tablas (31)
 
 | Grupo | Tablas | Cómo se escriben |
 |---|---|---|
 | Casos | `cases`, `case_history`, `snapshots` | La carga del backlog inserta y actualiza los casos; los cambios de Apple quedan en `case_history` y la foto diaria en `snapshots`. Los casos nunca se borran: se cierran. |
 | Gestión del equipo | `comments`, `notas_leidas`, `solicitudes_fecha`, `lotes`, `guide_arrivals`, `emails_log` | Las escriben los usuarios desde la app. Los comentarios no se pueden editar ni borrar (triggers). |
 | Datos de Apple | `kgb`, `open_orders`, `open_order_history` | Cada carga reemplaza el KGB y el Open Orders vigentes; el historial de Open Orders acumula una foto por día. |
-| Abastecimiento propio | `inventario`, `inventario_history`, `miami_purchases` | El inventario se reemplaza en cada carga y guarda su foto diaria. Las compras en Miami se registran a mano. |
-| Maestros | `prices`, `parts`, `shipto`, `shipto_alias`, `holidays_extra`, `settings` | Precios y Parts Data se reemplazan completos en cada carga. Las tiendas se actualizan una por una. Lo demás se edita en Administración. |
+| Abastecimiento | `inventario`, `inventario_history`, `ceva_onhand`, `miami_purchases` | El inventario propio y el ONHAND de CEVA Colombia se reemplazan en cada carga (el inventario guarda su foto diaria). Las compras (Miami o CEVA Colombia, columna `proveedor`) se registran a mano. |
+| Maestros | `prices`, `parts`, `sustitutos`, `shipto`, `shipto_alias`, `holidays_extra`, `settings` | Precios y Parts Data se reemplazan completos en cada carga. Las tiendas se actualizan una por una. Lo demás se edita en Administración. |
 | Publicación | `caso_calculado` | La reconstruye la app (no se edita a mano): una fila por caso para Power BI. |
-| Acceso y control | `users`, `sessions`, `user_shipto` (sin uso desde que las tiendas salieron de la app), `loads`, `audit_log` | `audit_log` es la bitácora: no se puede editar ni borrar (triggers). `loads` registra cada archivo cargado. |
+| Acceso y control | `users`, `sessions`, `user_shipto` (sin uso desde que las tiendas salieron de la app), `loads`, `audit_log`, `contactos`, `case_locks` | `audit_log` es la bitácora: no se puede editar ni borrar (triggers). `loads` registra cada archivo cargado. |
 
 ### Reglas de escritura
 
@@ -161,6 +167,29 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 - **Aging de despacho:** días promedio de la creación al despacho, en lo despachado los últimos 30 días.
 - **Fill rate:** líneas cuya primera ETA de Apple ya pasó; cuentan a tiempo si se despacharon en esa ETA o antes. La primera ETA no se mueve aunque Apple la corra.
 
+**Sustitutos y reemplazos.** Apple llama «sustitutos» a todo; en el tablero se separan:
+- **Sustituto:** misma parte, fit y función, con otro número de parte, tomado del listado oficial de Apple (Cargas →
+  Sustitutos oficiales). No lo aprueba Apple. El detalle del caso muestra cuáles hay en inventario, en tránsito, en Open
+  Orders o en CEVA Colombia, y la propuesta «Sustituto» solo acepta un SKU de ese listado (SOW 6.1.8).
+- **Reemplazo:** WUR, Upgrade (color, almacenamiento o modelo superior) o FG. Lo aprueba la ACM y, si es Upgrade, el
+  cliente. Luego se pide a Apple por correo (ver «Correos a Apple»).
+
+**CEVA Colombia.** Su ONHAND (Cargas) es lo que nos puede vender, no inventario propio. El tablero reparte esas unidades
+(de la parte o de un sustituto oficial) entre los casos sin otra salida y avisa «CEVA Colombia lo tiene». Comprar a CEVA no
+requiere aprobación de Apple: se propone «CEVA Colombia» y se registra la compra en el detalle (como en Miami). La llegada
+por defecto es la compra + 2 días hábiles (parámetro).
+
+**Correos a Apple** (plantillas de ALAC Field Service, diciembre de 2026):
+1. *Aprobación de la ACM:* un correo con todos los reemplazos por aprobar en el formato Template_Subs (notificación, parte,
+   precio stocking, guía, EDD y aging; SKU de reemplazo, precio, diferencia, ETA y aging con el reemplazo). La tabla va
+   en el cuerpo y en un Excel adjunto.
+2. *Con la aprobación:* un correo por caso a `alac_upgrades@apple.com` con copia a ALAC Field Service. WUR, Upgrade y
+   cambio de color: asunto `COL - Substitution - fecha - SRO` con las tablas «Pieza original (cancelar)» y «Pieza
+   sustituta» y la línea del KBB y el RMA. FG: asunto `Colombia: Finish Good Product Replacement: <Dispatch>` con la
+   plantilla del CRU; se adjunta a mano la aprobación de Field Services. Necesitan el **Dispatch ID** del caso
+   (reparación en GSX), que se escribe en Gestión o en la pestaña Correos.
+Todos salen como borradores `.eml` para revisar y enviar desde Outlook.
+
 **Prioridad.** OH primero, luego rojos, luego ámbar y, dentro de cada grupo, lo más cercano al plazo.
 Super ASP (estrategia Z8.2) desempata.
 
@@ -178,6 +207,9 @@ Super ASP (estrategia Z8.2) desempata.
 | Llegada sin recepción | Ámbar | Ya debió llegar y nadie registró la recepción |
 | Esperando a la ACM | Ámbar | Aprobación de la ACM pendiente por más de 2 días |
 | Se puede despachar con inventario propio | Ámbar | El inventario cargado tiene unidad libre para el caso |
+| CEVA Colombia lo tiene | Ámbar | El ONHAND de CEVA tiene la parte o un sustituto oficial para un caso sin otra salida |
+| Compra a CEVA atrasada | Ámbar | Pasó la llegada esperada de la compra a CEVA y no está recibida |
+| Sustituto oficial en tránsito | Info | Un sustituto oficial viene en el KGB y la guía del caso no trae la parte |
 | Fuera de SLA Apple | Info | Apple marca la guía fuera de su SLA, pero llega antes de la ETA |
 | ETA en día no hábil | Info | La ETA cae en fin de semana o festivo |
 
@@ -230,6 +262,26 @@ Para usar otra versión de Python: `poetry env use C:\ruta\python.exe` y luego `
 
 No cambie `HOST` en `src/backlog_asp/config.py` para abrirla a la red sin HTTPS: las contraseñas viajarían en claro.
 
+**Actualizar el servidor (TI).** Cada vez que se baja una versión nueva:
+
+1. Cerrar la aplicación (la ventana de `iniciar.bat` o detener el servicio). **Si no se cierra, sigue corriendo el código
+   anterior** mientras la pantalla ya es la nueva: fallan varias consultas y aparecen errores en la consola del
+   navegador. La pantalla lo avisa con una franja roja.
+2. `git pull` de la rama `main`.
+3. Abrir de nuevo con `iniciar.bat` (o iniciar el servicio). Al arrancar instala dependencias y agrega a la base las
+   tablas y columnas nuevas. Para eso el usuario de SQL Server necesita permiso `ALTER` sobre el esquema `backlog` y
+   `CREATE TABLE` en la base. Sin ese permiso la app no arranca y el motivo queda en `data/logs/errores.log`. En ese
+   caso, un DBA corre el DDL que muestra el diagnóstico.
+4. Correr el diagnóstico: `poetry run backlog-diagnostico`. Revisa:
+   - que la app abierta corra el mismo código que hay en disco;
+   - la conexión, los permisos y las tablas y columnas;
+   - cada función de la app contra la base.
+
+   Deja el informe en `data/logs/diagnostico_<fecha>.txt`.
+
+**Errores.** Cualquier error inesperado queda en `data/logs/errores.log` con la consulta SQL que falló (sin los valores) y
+una referencia corta que la pantalla le muestra al usuario. Con esa referencia se encuentra la traza.
+
 **Archivos que se cargan.**
 
 | Archivo | Frecuencia | Efecto |
@@ -238,6 +290,8 @@ No cambie `HOST` en `src/backlog_asp/config.py` para abrirla a la red sin HTTPS:
 | KGB Open Order | Diario | Reemplaza el tránsito; se filtra al cliente configurado |
 | Colombia Open Orders | Diario | Reemplaza los pedidos pendientes y guarda la foto del día |
 | Inventario propio | Cuando se tenga | Reemplaza el inventario; reconoce columnas como Parte/Material y Cantidad/On hand |
+| ONHAND de CEVA Colombia | Diario | Reemplaza lo que CEVA nos puede vender (SKU y ONHAND-REAL) |
+| Sustitutos oficiales de Apple | Ocasional | Reemplaza el listado de sustitutos (R1 y R2 vigentes) |
 | Precios | Ocasional | Reemplaza todos los precios |
 | Parts Data de Apple | Ocasional | Reemplaza descripciones y sustitutos oficiales |
 | Tiendas (ship-to) | Ocasional | Actualiza nombre, ciudad, correo y copia de cada tienda |
@@ -256,6 +310,9 @@ No cambie `HOST` en `src/backlog_asp/config.py` para abrirla a la red sin HTTPS:
 | Días máximos de OH | 1 | Hábiles |
 | Tránsito de Open Orders | 22 | Días de Apple a Colombia después del Recovery ETA |
 | Lead time de Miami | 7 | Días desde la compra hasta la llegada |
+| Lead time de CEVA Colombia | 2 | Días hábiles desde la compra hasta la llegada |
+| Correo del soporte de Apple | alac_upgrades@apple.com | Recibe los reemplazos aprobados |
+| Copia del correo a Apple | mzomperomonte@apple.com | ALAC Field Service; varios separados por ; |
 
 ---
 
@@ -314,6 +371,10 @@ comentarios no se pueden borrar:
 ```
 poetry run pytest
 ```
+
+Antes de pasar cambios a `main`, conviene correr `poetry run pytest` en el servidor (con su `.env`): así se prueban
+contra SQL Server, que es más estricto que el modo SQLite. Crea y borra un esquema `backlog_test_…`, para lo que el
+usuario necesita permiso `CREATE SCHEMA`.
 
 Para probar con archivos reales: definir `BACKLOG_TEST_BACKLOG` y `BACKLOG_TEST_KGB` con sus rutas.
 La variable `BACKLOG_HOY` fija la fecha de "hoy" y existe solo para pruebas.

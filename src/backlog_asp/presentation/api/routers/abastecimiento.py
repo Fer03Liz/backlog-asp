@@ -3,32 +3,33 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ....application import abastecimiento, auditoria, contexto, indicadores, inventario, miami
-from ..dependencias import EDITORS, current_user, get_db
+from ..dependencias import ABASTECIMIENTO, EDITORS, get_db
 
 router = APIRouter()
 
 
 @router.get("/api/kpis")
-def get_kpis(user=Depends(current_user), conn=Depends(get_db)):
+def get_kpis(user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return indicadores.kpis(conn, contexto.Context(conn))
 
 
 @router.get("/api/supply")
-def supply(todas: int = 0, user=Depends(current_user), conn=Depends(get_db)):
+def supply(todas: int = 0, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return abastecimiento.por_parte(conn, contexto.Context(conn), incluir_sin_casos=bool(todas))
 
 
 @router.get("/api/supply/{part}")
-def supply_part(part: str, user=Depends(current_user), conn=Depends(get_db)):
+def supply_part(part: str, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return abastecimiento.detalle_parte(conn, contexto.Context(conn), part)
 
 
 @router.get("/api/kgb-colombia")
-def kgb_colombia(user=Depends(current_user), conn=Depends(get_db)):
+def kgb_colombia(user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return abastecimiento.kgb_historial(conn)
 
 
 class MiamiIn(BaseModel):
+    proveedor: str | None = Field(None, max_length=30)    # Miami (por defecto) o CEVA Colombia
     fecha_compra: str | None = None
     eta: str | None = None
     cantidad: float | None = None
@@ -47,9 +48,10 @@ class MiamiUpdate(BaseModel):
 
 
 @router.get("/api/cases/{key}/miami")
-def miami_caso(key: str, user=Depends(current_user), conn=Depends(get_db)):
-    return {"compras": miami.listar_caso(conn, key),
-            "lead_dias": int(auditoria.get_settings(conn).get("miami_lead_days", "7"))}
+def miami_caso(key: str, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
+    cfg = auditoria.get_settings(conn)
+    return {"compras": miami.listar_caso(conn, key), "lead_dias": int(cfg.get("miami_lead_days", "7")),
+            "lead_ceva": int(cfg.get("ceva_lead_days", "2"))}
 
 
 @router.post("/api/cases/{key}/miami")
@@ -67,10 +69,10 @@ def miami_actualizar(pid: int, body: MiamiUpdate, user=Depends(EDITORS), conn=De
 
 
 @router.get("/api/miami")
-def miami_listado(todas: int = 0, user=Depends(current_user), conn=Depends(get_db)):
+def miami_listado(todas: int = 0, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return miami.listado(conn, contexto.Context(conn), incluir_cerradas=bool(todas))
 
 
 @router.get("/api/inventario/resumen")
-def inventario_resumen(user=Depends(current_user), conn=Depends(get_db)):
+def inventario_resumen(user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return inventario.resumen(conn, contexto.Context(conn))

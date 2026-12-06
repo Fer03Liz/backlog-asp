@@ -3,13 +3,13 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ....application import contactos
-from ..dependencias import CORREOS, INTERNOS, get_db
+from ..dependencias import CORREOS, get_db
 
 router = APIRouter()
 
 
 @router.get("/api/contactos")
-def listar(user=Depends(INTERNOS), conn=Depends(get_db)):
+def listar(user=Depends(CORREOS), conn=Depends(get_db)):
     return contactos.listar(conn)
 
 

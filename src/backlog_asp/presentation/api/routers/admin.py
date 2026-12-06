@@ -45,7 +45,10 @@ def update_user(uid: int, body: UserUpdate, user=Depends(ADMINS), conn=Depends(g
 
 @router.get("/api/settings")
 def get_settings(user=Depends(current_user), conn=Depends(get_db)):
-    return administracion.parametros(conn)
+    p = administracion.parametros(conn)
+    if user["role"] != "admin":                      # los demás roles solo necesitan la firma general de los correos
+        p = {**p, "settings": {k: v for k, v in p["settings"].items() if k == "email_signature"}}
+    return p
 
 
 class SettingsIn(BaseModel):

@@ -17,3 +17,7 @@ __pycache__/
 .pytest_cache/
 dist/
 .vscode/
+
+# Respaldos de código que se hacen antes de cada cambio: se quedan en el equipo, no en el repositorio
+_respaldo*/
+data/respaldo*/

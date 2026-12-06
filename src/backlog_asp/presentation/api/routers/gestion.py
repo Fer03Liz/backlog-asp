@@ -22,7 +22,7 @@ def solicitud_crear(key: str, body: SolicitudIn, user=Depends(EDITORS), conn=Dep
 
 
 @router.get("/api/solicitudes")
-def solicitud_lista(estado: str | None = None, user=Depends(INTERNOS), conn=Depends(get_db)):
+def solicitud_lista(estado: str | None = None, user=Depends(APROBADORES), conn=Depends(get_db)):
     return gestion.solicitudes(conn, estado)
 
 

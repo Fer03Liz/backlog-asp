@@ -12,6 +12,7 @@ DEFAULT_SETTINGS = {
     "precios_caida_max_pct": "20",     # la carga de precios se rechaza si trae más de este % menos partes que la actual
     "oo_transit_days": "22",           # Open Orders: días de Apple a Colombia después del Recovery ETA
     "miami_lead_days": "7",            # Miami: días desde la compra hasta la llegada (por defecto)
+    "ceva_lead_days": "2",             # CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)
     "reserva_vence_dias": "15",        # días calendario tras los que una reserva sin aprobación de la ACM se libera sola
     "eta_sin_fecha_dias": "10",        # cuando Apple no da ETA, la fecha estimada son N días hábiles desde hoy
     "miss_usuarios": "",               # usuarios (además del admin) que pueden clasificar el motivo «Miss», separados por ;
@@ -20,9 +21,12 @@ DEFAULT_SETTINGS = {
     "email_signature": "Equipo de Planeación ASP\nIngram Micro",
     "acm_email": "",                   # correo de la ACM para pedir aprobación de reemplazos (varios separados por ;)
     "logistica_email": "",             # jefe de logística: reserva en IWM el SKU de los reemplazos
+    # Equipo de soporte de Apple que procesa los reemplazos (WUR, Upgrade, cambio de color y FG); Mariana va en copia
+    "apple_soporte_email": "alac_upgrades@apple.com",
+    "apple_soporte_cc": "mzomperomonte@apple.com",
 }
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
-                    "email_transit_days", "oo_transit_days", "miami_lead_days", "precios_caida_max_pct",
+                    "email_transit_days", "oo_transit_days", "miami_lead_days", "ceva_lead_days", "precios_caida_max_pct",
                     "reserva_vence_dias", "eta_sin_fecha_dias"}
 
 ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "En tránsito por Miami",
@@ -30,7 +34,10 @@ ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "En tr�
 # Nombres anteriores de los estados: la base los actualiza sola al arrancar (infrastructure/esquema.py).
 ESTADOS_RENOMBRADOS = {"Cotización enviada": "En cotización", "Pendiente aprobación ACM": "En autorización"}
 APROBACION_KAM = ["No requiere", "Pendiente", "Aprobada", "Rechazada"]
-PROPUESTAS = ["", "Mantener", "FG", "Upgrade", "WUR", "Miami", "Sustituto", "Otra"]
+PROPUESTAS = ["", "Mantener", "FG", "Upgrade", "WUR", "Miami", "CEVA Colombia", "Sustituto", "Otra"]
+# Proveedores a los que el equipo compra la pieza (se registran como compras en el detalle del caso). CEVA Colombia vende
+# lo que tiene en su ONHAND y no requiere aprobación de Apple.
+PROVEEDORES = ["Miami", "CEVA Colombia"]
 # Segundos sin señal tras los cuales un caso abierto deja de considerarse en uso (la pantalla avisa cada ~40 s).
 LOCK_SEGUNDOS = 120
 # Reemplazos (solo WUR, Upgrade y FG): primero los aprueba la ACM; el Upgrade, además, lo confirma el cliente.
