@@ -29,6 +29,7 @@ def kgb_colombia(user=Depends(current_user), conn=Depends(get_db)):
 
 
 class MiamiIn(BaseModel):
+    proveedor: str | None = Field(None, max_length=30)    # Miami (por defecto) o CEVA Colombia
     fecha_compra: str | None = None
     eta: str | None = None
     cantidad: float | None = None
@@ -48,8 +49,9 @@ class MiamiUpdate(BaseModel):
 
 @router.get("/api/cases/{key}/miami")
 def miami_caso(key: str, user=Depends(current_user), conn=Depends(get_db)):
-    return {"compras": miami.listar_caso(conn, key),
-            "lead_dias": int(auditoria.get_settings(conn).get("miami_lead_days", "7"))}
+    cfg = auditoria.get_settings(conn)
+    return {"compras": miami.listar_caso(conn, key), "lead_dias": int(cfg.get("miami_lead_days", "7")),
+            "lead_ceva": int(cfg.get("ceva_lead_days", "2"))}
 
 
 @router.post("/api/cases/{key}/miami")

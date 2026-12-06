@@ -606,3 +606,137 @@ def test_reportes_sow(app):
     finally:
         conn.close()
 
+
+
+def _ceva_xlsx(filas) -> bytes:
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["SKU", "Description", "ONHAND-REAL", "Qty On Hand", "Qty Allocated", "Pendiente por ingresar", "TSL"])
+    for f in filas:
+        ws.append(f)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_ceva_colombia(app):
+    """ONHAND de CEVA: avisa qué casos puede surtir (la parte o un sustituto oficial); comprarle no pide aprobación de Apple."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    data = _ceva_xlsx([["661-40007", "PARTE 7", 2, 3, 1, 0, 5], ["661-49001", "SUSTITUTO R1", 0, 4, 4, 0, 1],
+                       ["661-49002", "SUSTITUTO R2", 5, 5, 0, 0, 1], ["XYZ", "sin número de parte", 9, 9, 0, 0, 0]])
+    ca, HA = entrar(app, _usuario("atencion", "Atención CEVA", "ClaveAtencion2031"), "ClaveAtencion2031")
+    assert ca.post("/api/upload/ceva", files={"file": ("ONHANDCEVA-DICIEMBRE05.xlsx", data)}, headers=HA).status_code == 403
+    r = c.post("/api/upload/ceva", files={"file": ("ONHANDCEVA-DICIEMBRE05.xlsx", data)}, data={"fecha": HOY.isoformat()}, headers=H)
+    assert r.status_code == 200, r.text
+    res = r.json()["resultado"]
+    assert res["partes"] == 2 and res["unidades"] == 7          # 661-49001 no tiene disponibles y XYZ no es una parte
+    assert c.get("/api/me").json()["ultimas_cargas"]["ceva"] == HOY.isoformat()
+    casos = c.get("/api/cases").json()["casos"]
+    con_ceva = [x for x in casos if any(a["code"] == "CEVA_DISPONIBLE" for a in x["alerts"])]
+    assert con_ceva and all(x["ceva"] and x["pendiente"] and not x["inventario"] for x in con_ceva)
+    assert sum(1 for x in con_ceva if x["ceva"]["parte"] == "661-40007") <= 2     # no reparte más unidades de las que tiene CEVA
+    k = next(x for x in con_ceva if x["ceva"]["parte"] == "661-40007")["key_notif"]
+    assert c.post(f"/api/cases/{k}/miami", json={"proveedor": "Otro", "fecha_compra": HOY.isoformat()}, headers=H).status_code == 422
+    r = c.post(f"/api/cases/{k}/miami", json={"proveedor": "CEVA Colombia", "fecha_compra": HOY.isoformat()}, headers=H)
+    assert r.status_code == 200 and r.json()["proveedor"] == "CEVA Colombia", r.text
+    eta = date.fromisoformat(r.json()["eta"])
+    assert eta > HOY and eta.weekday() < 5                         # llegada: la compra + 2 días hábiles de Colombia
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert caso["llegada_fuente"] == "Compra CEVA" and caso["compra_miami"]["proveedor"] == "CEVA Colombia"
+    assert not any(a["code"] == "CEVA_DISPONIBLE" for a in caso["alerts"]) and caso["aprobacion_kam"] == "No requiere"
+    assert c.post(f"/api/cases/{k}/miami", json={"proveedor": "Miami", "fecha_compra": HOY.isoformat()}, headers=H).status_code == 409
+    listado = c.get("/api/miami").json()
+    assert any(x["proveedor"] == "CEVA Colombia" and x["key_notif"] == k for x in listado["compras"])
+    assert {"ceva_disponibles", "ceva_sin_compra"} <= set(listado["resumen"])
+    # Proponer CEVA Colombia no pasa por la ACM; sin compra registrada queda el aviso
+    otro = next(x for x in casos if x["pendiente"] and not x.get("propuesta") and not x["compra_miami"] and x["key_notif"] != k
+                and x["aprobacion_kam"] == "No requiere" and not x["fecha_despacho"])
+    assert c.patch(f"/api/cases/{otro['key_notif']}", json={"propuesta": "CEVA Colombia"}, headers=H).status_code == 200
+    o = c.get(f"/api/cases/{otro['key_notif']}").json()["caso"]
+    assert o["aprobacion_kam"] == "No requiere" and any(a["code"] == "CEVA_SIN_COMPRA" for a in o["alerts"])
+
+
+def test_sustituto_oficial_sin_aprobacion(app):
+    """Sustituto = listado oficial (misma parte, fit y función): no pide aprobación; otro SKU como sustituto se rechaza."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    casos = c.get("/api/cases").json()["casos"]
+    x = next(x for x in casos if x["assembly"] == "661-40001" and x["pendiente"] and not x["fecha_despacho"]
+             and x["aprobacion_kam"] == "No requiere" and not x.get("propuesta"))
+    k = x["key_notif"]
+    assert x["sustitutos_oficiales"] == ["661-49001", "661-49002"]
+    r = c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "sku_reemplazo": "661-55555"}, headers=H)
+    assert r.status_code == 422 and "reemplazo" in r.text
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "sku_reemplazo": "661-49002"}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert caso["propuesta"] == "Sustituto" and caso["sku_reemplazo"] == "661-49002"
+    assert caso["aprobacion_kam"] == "No requiere" and caso["estado"] != "En autorización"
+    assert caso["sustituto_disponible"] and any(s["parte"] == "661-49002" and s["ceva"] == 5 for s in caso["sustitutos_disponibles"])
+    # guardar otros campos no vuelve a validar el sustituto ya elegido
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "novedad_despacho": "ok"}, headers=H).status_code == 200
+
+
+def test_correos_apple(app):
+    """ACM: tabla del Template_Subs (cuerpo y Excel). Aprobado: un correo por caso a alac_upgrades con copia a Mariana."""
+    import email
+    from email import policy
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    libres = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta")
+              and x["aprobacion_kam"] == "No requiere" and not x.get("reserva_sku") and x["assembly"] != "661-40011"]
+    wur, fg, upg = (x["key_notif"] for x in libres[:3])
+    fg_parte = libres[1]["assembly"]
+    assert c.patch(f"/api/cases/{wur}", json={"propuesta": "WUR", "sku_reemplazo": "661-40011"}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{fg}", json={"propuesta": "FG", "sku_reemplazo": fg_parte}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{upg}", json={"propuesta": "Upgrade", "sku_reemplazo": "661-40010",
+                                              "reemplazo_tipo": "Cambio de color"}, headers=H).status_code == 200
+    # 1) Solicitud de aprobación a la ACM en el formato de Apple
+    acm = c.get("/api/emails-internos").json()["acm"]
+    assert {wur, fg, upg} <= set(acm["casos"]) and "html" not in acm and "_filas" not in acm
+    r = c.post("/api/emails-internos/acm", headers=H)
+    assert r.status_code == 200, r.text
+    msg = email.message_from_bytes(r.content, policy=policy.default)
+    cuerpo = msg.get_body(("html",)).get_content()
+    assert "Repair information" in cuerpo and "Substitute information" in cuerpo and "Aging SRO with this EDD" in cuerpo
+    adjuntos = list(msg.iter_attachments())
+    assert len(adjuntos) == 1 and adjuntos[0].get_filename().endswith(".xlsx")
+    ws = openpyxl.load_workbook(io.BytesIO(adjuntos[0].get_content())).active
+    assert ws["A1"].value == "Repair information" and ws["K1"].value == "Substitute information"
+    assert [x.value for x in ws[2]][:4] == ["Notification", "Part", "Description", "WC"] and ws.max_row == len(acm["casos"]) + 2
+    fila = next(f for f in ws.iter_rows(min_row=3, values_only=True) if f[10] == "661-40011")
+    assert fila[12] == 100011 and fila[13] == 100011 - fila[4] and fila[16].startswith("WUR")
+    # 2) Aprobado por la ACM: correo a alac_upgrades (el Upgrade espera además la confirmación del cliente)
+    assert not any(g["key"] == wur for g in c.get("/api/emails-apple").json()["correos"])
+    for k in (wur, fg, upg):
+        assert c.patch(f"/api/cases/{k}", json={"aprobacion_kam": "Aprobada"}, headers=H).status_code == 200
+    ap = {g["key"]: g for g in c.get("/api/emails-apple").json()["correos"]}
+    assert wur in ap and fg in ap and upg not in ap
+    g = ap[wur]
+    assert g["para"] == "alac_upgrades@apple.com" and g["cc"] == "mzomperomonte@apple.com" and g["falta"] == ["Dispatch ID (reparación)"]
+    assert c.post(f"/api/emails-apple/{wur}", headers=H).status_code == 409
+    assert c.patch(f"/api/cases/{wur}", json={"dispatch_id": " g695280826 "}, headers=H).status_code == 200
+    r = c.post(f"/api/emails-apple/{wur}", headers=H)
+    assert r.status_code == 200, r.text
+    m = email.message_from_bytes(r.content, policy=policy.default)
+    assert m["To"] == "alac_upgrades@apple.com" and m["Cc"] == "mzomperomonte@apple.com"
+    assert m["Subject"] == f"COL - Substitution - {HOY:%d/%m/%Y} - G695280826"
+    texto = m.get_body(("plain",)).get_content()
+    caso = c.get(f"/api/cases/{wur}").json()["caso"]
+    assert "Pieza Original (cancelar)" in texto and "opción (WUR)" in texto and "Reparación: G695280826" in texto
+    assert f"El KBB que se va a retornar es el 661-40011. Por favor cancelar el RMA de la parte {caso['assembly']}." in texto
+    assert caso["apple_enviado"] == HOY.isoformat()
+    assert wur not in {x["key"] for x in c.get("/api/emails-apple").json()["correos"]}
+    # FG: plantilla del CRU (mismo SKU = like for like) y aviso de adjuntar la aprobación de Field Services
+    assert ap[fg]["plantilla"] == "fg" and "Like for Like NO CUSTOMER CONTACT IS NEDDED" in ap[fg]["body"] and ap[fg]["aviso"]
+    assert c.patch(f"/api/cases/{fg}", json={"dispatch_id": "G111"}, headers=H).status_code == 200
+    m = email.message_from_bytes(c.post(f"/api/emails-apple/{fg}", headers=H).content, policy=policy.default)
+    assert m["Subject"] == "Colombia: Finish Good Product Replacement: G111"
+    assert "NUMERO DE REPARACIÓN: G111" in m.get_body(("plain",)).get_content()
+    # Upgrade de color: con la confirmación del cliente sale como «Cambio de Color»
+    assert c.patch(f"/api/cases/{upg}", json={"confirmacion_cliente": "Aprobada", "dispatch_id": "G222"}, headers=H).status_code == 200
+    g = next(x for x in c.get("/api/emails-apple").json()["correos"] if x["key"] == upg)
+    assert "opción (Cambio de Color)" in g["body"] and g["falta"] == []
+    # atención al cliente registra correos, pero no edita casos (el Dispatch ID lo pone quien gestiona)
+    ca, HA = entrar(app, _usuario("atencion", "Atención Apple", "ClaveAtencion2032"), "ClaveAtencion2032")
+    assert ca.get("/api/emails-apple").status_code == 200
+    assert ca.patch(f"/api/cases/{upg}", json={"dispatch_id": "G9"}, headers=HA).status_code == 403

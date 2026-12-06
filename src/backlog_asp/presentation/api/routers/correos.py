@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import administracion, contexto, correos, reemplazos
+from ....application import administracion, contexto, correos, correos_apple, reemplazos
 from ..dependencias import CORREOS, current_user, get_db
 
 router = APIRouter()
@@ -19,7 +19,8 @@ def emails(user=Depends(current_user), conn=Depends(get_db)):
 def internal_emails(user=Depends(CORREOS), conn=Depends(get_db)):
     """Correos pendientes para la ACM (aprobar reemplazos) y para el jefe de logística (reservar en IWM)."""
     ctx = contexto.Context(conn)
-    return reemplazos.correos_internos(conn, ctx, correos.signature(conn, user))
+    grupos = reemplazos.correos_internos(conn, ctx, correos.signature(conn, user))
+    return {k: {c: v for c, v in g.items() if not c.startswith("_") and c != "html"} for k, g in grupos.items()}
 
 
 @router.post("/api/emails-internos/{tipo}")
@@ -30,10 +31,31 @@ def internal_email_register(tipo: str, user=Depends(CORREOS), conn=Depends(get_d
     grupo = reemplazos.correos_internos(conn, ctx, correos.signature(conn, user)).get(tipo)
     if not grupo:
         raise HTTPException(404, "No hay nada pendiente por enviar.")
+    adjuntos = [(grupo["adjunto_nombre"], correos_apple.adjunto_acm(grupo, ctx.currency), correos_apple.XLSX)] if tipo == "acm" else []
+    data = correos_apple.eml(grupo, adjuntos) if tipo == "acm" else reemplazos.eml(grupo)
     reemplazos.marcar_enviado(conn, user, tipo, grupo)
     conn.commit()
-    return Response(reemplazos.eml(grupo), media_type="message/rfc822",
+    return Response(data, media_type="message/rfc822",
                     headers={"Content-Disposition": f'attachment; filename="correo_{tipo}.eml"'})
+
+
+@router.get("/api/emails-apple")
+def apple_emails(user=Depends(CORREOS), conn=Depends(get_db)):
+    """Reemplazos aprobados listos para el correo al equipo de soporte de Apple (alac_upgrades)."""
+    ctx = contexto.Context(conn)
+    return {"correos": correos_apple.pendientes_apple(conn, ctx, correos.signature(conn, user)),
+            "para": ctx.settings.get("apple_soporte_email"), "cc": ctx.settings.get("apple_soporte_cc")}
+
+
+@router.post("/api/emails-apple/{key}")
+def apple_email_register(key: str, user=Depends(CORREOS), conn=Depends(get_db)):
+    """Descarga el borrador para Apple y deja el caso como enviado (no vuelve a salir en la lista)."""
+    ctx = contexto.Context(conn)
+    grupo = correos_apple.preparar_envio(conn, ctx, user, key, correos.signature(conn, user))
+    conn.commit()
+    nombre = "".join(ch for ch in grupo["notificacion"] if ch.isalnum() or ch in "-_")
+    return Response(correos_apple.eml(grupo), media_type="message/rfc822",
+                    headers={"Content-Disposition": f'attachment; filename="apple_{nombre}.eml"'})
 
 
 class EmailIn(BaseModel):

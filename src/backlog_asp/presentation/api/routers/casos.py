@@ -42,6 +42,7 @@ class CaseUpdate(BaseModel):
     reemplazo_tipo: str | None = Field(None, max_length=40)
     confirmacion_cliente: str | None = None
     motivo: str | None = Field(None, max_length=60)
+    dispatch_id: str | None = Field(None, max_length=40)
 
 
 @router.patch("/api/cases/{key}")

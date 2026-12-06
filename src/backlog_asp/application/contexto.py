@@ -5,7 +5,7 @@ from datetime import timedelta
 from ..domain.calendario import Calendar, iso, today
 from ..domain.casos import enrich
 from ..domain.partes import norm_part
-from . import inventario
+from . import ceva, inventario
 
 _CONSULTAS = [
     ("settings", "SELECT [key], value FROM settings"),
@@ -22,8 +22,10 @@ _CONSULTAS = [
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
     ("inv", "SELECT part_norm, SUM(cantidad) q FROM inventario GROUP BY part_norm"),
-    ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku FROM cases
-                          WHERE source_status='abierto' AND fecha_despacho IS NULL AND fecha_recepcion IS NULL"""),
+    ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku, tracking
+                          FROM cases WHERE source_status='abierto' AND fecha_despacho IS NULL AND fecha_recepcion IS NULL"""),
+    ("ceva_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='ceva'"),
+    ("ceva", "SELECT part_norm, SUM(disponible) q FROM ceva_onhand GROUP BY part_norm"),
 ]
 
 
@@ -92,9 +94,16 @@ class Context:
         # Inventario propio repartido entre los casos pendientes
         self.inv_fecha = f["inv_fecha"][0]["m"] if f["inv_fecha"] else None
         self.inv_por_parte, self.inv_asignado = {}, {}
+        pendientes = [dict(r) for r in f["inv_pendientes"]]
         if self.inv_fecha:
             self.inv_por_parte = {r["part_norm"]: r["q"] for r in f["inv"]}
-            self.inv_asignado = inventario.asignar(self, [dict(r) for r in f["inv_pendientes"]])
+            self.inv_asignado = inventario.asignar(self, pendientes)
+
+        # ONHAND de CEVA Colombia (lo que nos puede vender), repartido entre los casos que no tienen otra salida
+        self.ceva_fecha = f["ceva_fecha"][0]["m"] if f["ceva_fecha"] else None
+        self.ceva_por_parte = ceva.disponible_por_parte(f["ceva"], self.miami.values(), self.ceva_fecha) if self.ceva_fecha else {}
+        self.ceva_asignado = ceva.asignar(self, pendientes) if self.ceva_por_parte else {}
+        self.ceva_lead = int(self.settings.get("ceva_lead_days", "2"))
 
 
 

@@ -12,6 +12,7 @@ from datetime import timedelta
 from ..domain.calendario import today
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
+from ..domain.partes import norm_part
 from . import bloqueos, reemplazos
 from .acceso import APROBADORES
 from .auditoria import audit, get_settings, now_iso
@@ -40,6 +41,28 @@ def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
         raise GestionError("El motivo «Miss» solo lo clasifica el administrador o un usuario autorizado en Parámetros.", 403)
 
 
+def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
+    """SOW 6.1.8: un sustituto (misma parte, fit y función; no lo aprueba Apple) solo sale del listado oficial. Cualquier
+    otro SKU es un reemplazo (WUR, Upgrade o FG) y lo aprueba la ACM."""
+    propuesta = changes.get("propuesta", old.get("propuesta"))
+    sku = changes.get("sku_reemplazo", old.get("sku_reemplazo"))
+    cambia = propuesta != old.get("propuesta") or sku != old.get("sku_reemplazo")
+    if propuesta != "Sustituto" or not sku or not cambia:
+        return
+    parte, sn = norm_part(old.get("assembly")), norm_part(sku)
+    if sn == parte:
+        return
+    oficial, listado = conn.select_many([
+        ("SELECT 1 x FROM sustitutos WHERE part_norm=? AND sustituto_norm=?", (parte, sn)),
+        ("SELECT TOP 1 1 x FROM sustitutos", ()),
+    ])
+    if not listado:
+        raise GestionError("Cargue el listado oficial de sustitutos (pestaña Cargas) antes de proponer un sustituto.", 409)
+    if not oficial:
+        raise GestionError(f"{sku} no está en el listado oficial de sustitutos de {old.get('assembly')}: es un reemplazo "
+                           "(WUR, Upgrade o FG) y lo aprueba la ACM.", 422)
+
+
 def cambiar_caso(conn, user, key: str, body: dict) -> int:
     row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
     if not row:
@@ -48,6 +71,7 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
     old = dict(row)
     changes = normalizar(body)
     _exigir_miss(conn, user, old, changes)
+    _exigir_sustituto_oficial(conn, old, changes)
     bloq = protegidas_bloqueadas(user, old, changes)
     if bloq:
         nombres = " y ".join(NOMBRE[f] for f in bloq)

@@ -4,7 +4,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from .... import config
-from ....application import abastecimiento, acceso, administracion, calculado, cargas, inventario, reemplazos, tiendas
+from ....application import abastecimiento, acceso, administracion, calculado, cargas, ceva, inventario, reemplazos, tiendas
 from ..dependencias import INTERNOS, current_user, date_or_none, get_db
 
 router = APIRouter()
@@ -14,6 +14,7 @@ CARGADORES = {
     "kgb": lambda conn, data, name, fecha, user: abastecimiento.load_kgb(conn, data, name, fecha, user),
     "openorders": lambda conn, data, name, fecha, user: abastecimiento.load_open_orders(conn, data, name, fecha, user),
     "inventario": lambda conn, data, name, fecha, user: inventario.load_inventario(conn, data, name, fecha, user),
+    "ceva": lambda conn, data, name, fecha, user: ceva.load_ceva(conn, data, name, fecha, user),
     "precios": lambda conn, data, name, fecha, user: cargas.load_prices(conn, data, name, user),
     "partes": lambda conn, data, name, fecha, user: cargas.load_parts(conn, data, name, user),
     "sustitutos": lambda conn, data, name, fecha, user: cargas.load_sustitutos(conn, data, name, user),

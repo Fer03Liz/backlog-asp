@@ -14,7 +14,7 @@ from email.message import EmailMessage
 from ..domain.calendario import fmt, today as ctx_hoy
 from ..domain.errores import GestionError
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
-from . import bloqueos, contexto
+from . import bloqueos, contexto, correos_apple
 from .auditoria import audit, now_iso
 from .correos import _lista
 
@@ -67,12 +67,14 @@ def sugerencias(conn, ctx, key: str, extra: str = None) -> dict:
             "reservada_aqui": mia, "reservada_otros": len([k for k in reservadas.get(n, []) if k != key]),
             "transito_qty": int(transito["qty"]) if transito else 0, "transito_edd": transito["edd"] if transito else None,
             "guias": sorted(transito["guides"])[:5] if transito else [], "open_order": ctx.oo_llegada.get(n),
+            "ceva": int(ctx.ceva_por_parte.get(n, 0)),
             "disponibilidad": ("En inventario" if libres else "En tránsito" if transito and transito["qty"] > 0
-                               else "Open Orders" if ctx.oo_llegada.get(n) else "Sin disponibilidad"),
+                               else "CEVA Colombia" if ctx.ceva_por_parte.get(n) else "Open Orders" if ctx.oo_llegada.get(n)
+                               else "Sin disponibilidad"),
         })
-    rank = {"En inventario": 0, "En tránsito": 1, "Open Orders": 2, "Sin disponibilidad": 3}
+    rank = {"En inventario": 0, "En tránsito": 1, "CEVA Colombia": 2, "Open Orders": 3, "Sin disponibilidad": 4}
     filas.sort(key=lambda f: (rank[f["disponibilidad"]], f["origen"] != "Pieza original"))
-    return {"key": key, "inventario_fecha": ctx.inv_fecha, "kgb_fecha": ctx.kgb_date, "candidatas": filas,
+    return {"key": key, "inventario_fecha": ctx.inv_fecha, "kgb_fecha": ctx.kgb_date, "ceva_fecha": ctx.ceva_fecha, "candidatas": filas,
             "aplica": bool(APRUEBA_CLIENTE), "reserva": c.get("reserva_sku")}
 
 
@@ -200,16 +202,8 @@ def correos_internos(conn, ctx, firma: str) -> dict:
         if c.get("reserva_sku") and not c.get("reserva_correo"):
             logi.append(c)
     out = {}
-    if acm:
-        lineas = []
-        for c in sorted(acm, key=lambda c: (c["notifctn"] or "", c["line_item"] or 0)):
-            tipo = f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else ""
-            lineas.append(f"- {_ref(c)} | {c.get('list_name') or c['ship_to']} | Pieza original {c.get('assembly') or '—'} | "
-                          f"Reemplazo propuesto: {c.get('sku_reemplazo') or 'por definir'} | Tipo: {c['propuesta']}{tipo}")
-        out["acm"] = {"para": "; ".join(_lista(ctx.settings.get("acm_email"))), "casos": [c["key_notif"] for c in acm],
-                      "subject": f"Solicitud de aprobación de reemplazos – {fmt(t)}",
-                      "body": "Hola,\n\nSolicitamos su aprobación para los siguientes reemplazos (WUR, Upgrade y FG):\n\n"
-                              + "\n".join(lineas) + "\n\nQuedamos atentos a su respuesta.\n\nSaludos,\n" + firma}
+    if acm:      # formato de Apple (Template_Subs): tabla en el cuerpo y Excel adjunto (application/correos_apple.py)
+        out["acm"] = correos_apple.solicitud_acm(conn, ctx, acm, "; ".join(_lista(ctx.settings.get("acm_email"))), firma)
     if logi:
         lineas = [f"- {c['reserva_sku']} | 1 unidad | {_ref(c)} | {c.get('list_name') or c['ship_to']} | "
                   f"Reemplazo de {c.get('assembly') or '—'} ({c.get('propuesta') or 'reemplazo'})"

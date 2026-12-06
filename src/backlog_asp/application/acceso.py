@@ -20,6 +20,7 @@ CARGAS = {                                              # quién carga cada arch
     "kgb": ("admin", "supervisor", "comprador"),
     "openorders": ("admin", "supervisor", "comprador"),
     "inventario": ("admin", "supervisor"),
+    "ceva": ("admin", "supervisor", "comprador"),
     "precios": ("admin", "comprador"),
     "partes": ("admin", "comprador"),
     "sustitutos": ("admin", "comprador"),

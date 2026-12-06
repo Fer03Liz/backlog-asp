@@ -20,10 +20,21 @@ def nivel_de(alerts) -> str:
 
 
 # ---------------------------------------------------------------- alertas de Miami e inventario
+CEVA = "CEVA Colombia"
+
+
 def alertas_miami(c, ctx, compra, limite, pnorm, sustituto) -> list:
-    """Alertas de Miami para un caso pendiente."""
+    """Alertas de las compras de un caso pendiente: Miami (puede convenir cancelarla) o CEVA Colombia."""
     t, cal, out = ctx.today, ctx.cal, []
     opt = c.get("option_jenny") or ""
+    if not compra and c.get("propuesta") == CEVA:
+        out.append(_alert("CEVA_SIN_COMPRA", "info", "Solución CEVA Colombia sin compra registrada en el tablero."))
+    if compra and compra.get("proveedor") == CEVA:
+        eta = d(compra.get("eta"))
+        if eta and eta < t:
+            out.append(_alert("CEVA_ATRASADA", "ambar",
+                              f"La compra a CEVA Colombia debía llegar el {fmt(eta)} y no está marcada como recibida."))
+        return out
     if compra:
         eta = d(compra.get("eta"))
         grupo = {pnorm} | ({norm_part(sustituto)} if sustituto else set())
@@ -88,8 +99,19 @@ def enrich(c: dict, ctx) -> dict:
     closed = c.get("source_status") == "cerrado"
     shipped = d(c.get("fecha_despacho"))
     pending = not closed and not shipped
-    compra = ctx.miami.get(c.get("key_notif"))     # compra en Miami activa
+    compra = ctx.miami.get(c.get("key_notif"))     # compra activa (Miami o CEVA Colombia)
     inv = ctx.inv_asignado.get(c.get("key_notif"))  # unidad de inventario propio asignada
+    ceva_c = getattr(ctx, "ceva_asignado", {}).get(c.get("key_notif"))   # unidad que CEVA Colombia nos puede vender
+    # Sustitutos oficiales (misma parte, fit y función; no los aprueba Apple) que tenemos, vienen o podemos comprar
+    sust_disp = []
+    for x in oficiales:
+        n = x["norm"]
+        kgb_x = ctx.kgb_by_part.get(n)
+        fila = {"parte": x["parte"], "prioridad": x["prioridad"], "inventario": int(ctx.inv_por_parte.get(n, 0) or 0),
+                "transito": int(kgb_x["qty"]) if kgb_x else 0, "transito_edd": kgb_x["edd"] if kgb_x else None,
+                "open_orders": ctx.oo_llegada.get(n), "ceva": int(getattr(ctx, "ceva_por_parte", {}).get(n, 0) or 0)}
+        if fila["inventario"] or fila["transito"] or fila["open_orders"] or fila["ceva"]:
+            sust_disp.append(fila)
 
     # --- Cruce con KGB por guía (número de tracking que escribe la KAM)
     guide_rows = [r for tk in tokens for r in ctx.kgb_by_trk.get(tk, [])]
@@ -127,7 +149,7 @@ def enrich(c: dict, ctx) -> dict:
     elif opt == "In Transit" and kgb_edd:
         llegada, fuente = kgb_edd, "KGB (guía)"
     elif compra and compra.get("eta"):
-        llegada, fuente = d(compra["eta"]), "Compra Miami"
+        llegada, fuente = d(compra["eta"]), "Compra CEVA" if compra.get("proveedor") == CEVA else "Compra Miami"
     elif eta:
         llegada, fuente = eta, "ETA Apple"
     else:
@@ -193,6 +215,18 @@ def enrich(c: dict, ctx) -> dict:
                 alerts.append(_alert("RESERVA_PENDIENTE", "ambar", f"No hay unidades libres de {c['sku_reemplazo']}: la reserva queda "
                                      "pendiente y se hace sola cuando llegue inventario."))
         alerts.extend(alertas_inventario(c, ctx, inv))
+        if ceva_c and not received:
+            extra = f" (sustituto oficial de {c.get('assembly')})" if ceva_c["via"] == "sustituto" else ""
+            alerts.append(_alert("CEVA_DISPONIBLE", "ambar",
+                                 f"CEVA Colombia tiene {ceva_c['parte']}{extra} para vendernos ({ceva_c['qty']} unid. en el ONHAND del "
+                                 f"{fmt(d(ctx.ceva_fecha))}). Comprarla no requiere aprobación de Apple."))
+        en_kgb = [x for x in sust_disp if x["transito"] > 0]
+        if (en_kgb and not received and not inv and not compra and match not in ("guia_parte", "guia_sustituto")
+                and pnorm not in ctx.kgb_by_part):
+            x = en_kgb[0]
+            alerts.append(_alert("SUSTITUTO_EN_TRANSITO", "info",
+                                 f"El sustituto oficial {x['parte']} viene en el KGB ({x['transito']} unid., primera llegada "
+                                 f"{fmt(d(x['transito_edd']))}): no requiere aprobación de Apple."))
         if c.get("aprobacion_kam") == "Pendiente":
             sol = d(c.get("kam_solicitado"))
             if sol and (t - sol).days > ctx.kam_days:
@@ -257,6 +291,9 @@ def enrich(c: dict, ctx) -> dict:
         "edad_despacho": (despacho - d(c["created_on"])).days if despacho and c.get("created_on") else None,
         "sustituto_pd": sustituto,
         "sustitutos_oficiales": [x["parte"] for x in oficiales],
+        "sustitutos_disponibles": sust_disp,
+        "sustituto_disponible": bool(sust_disp),
+        "ceva": ceva_c,
         "subs_clasif": subs_clasif,
         "kgb_trae": trae,
         "motivo_sugerido": motivo_sugerido,
