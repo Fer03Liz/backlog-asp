@@ -13,7 +13,7 @@ from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt, today as ctx_hoy
 from ..domain.errores import GestionError
-from ..domain.partes import APRUEBA_CLIENTE, norm_part
+from ..domain.partes import APRUEBA_CLIENTE, cliente_conforme, norm_part
 from . import bloqueos, contexto, correos_apple
 from .auditoria import audit, now_iso
 from .correos import _lista
@@ -109,9 +109,9 @@ A_LIBERAR = "iwm_liberar=CASE WHEN reserva_iwm IS NOT NULL THEN reserva_sku ELSE
 
 
 def aprobado(c) -> bool:
-    """La ACM aprobó y, si es Upgrade, el cliente también: la pieza reservada ya se puede despachar."""
+    """La ACM aprobó y el cliente está conforme (si había que preguntarle): la pieza reservada ya se puede despachar."""
     return bool(c.get("aprobacion_cliente") and c.get("aprobacion_kam") == "Aprobada"
-                and (c["aprobacion_cliente"] != "Upgrade" or c.get("confirmacion_cliente") == "Aprobada"))
+                and cliente_conforme(c["aprobacion_cliente"], c.get("confirmacion_cliente")))
 
 
 def rechazado(c) -> bool:

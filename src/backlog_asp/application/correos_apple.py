@@ -22,7 +22,7 @@ from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt
 from ..domain.errores import GestionError
-from ..domain.partes import norm_part
+from ..domain.partes import cliente_conforme, norm_part
 from . import contexto
 from .auditoria import audit, now_iso
 
@@ -222,9 +222,9 @@ def adjunto_acm(grupo: dict, moneda: str) -> bytes:
 
 # ---------------------------------------------------------------- 2. correo al equipo de soporte de Apple
 def listo_para_apple(c) -> bool:
-    """Reemplazo aprobado por la ACM (y, si es Upgrade, confirmado por el cliente) que aún no se le envió a Apple."""
+    """Reemplazo aprobado por la ACM (y por el cliente: siempre en Upgrade, en FG solo si se le pidió) que aún no se le envió a Apple."""
     return bool(c["pendiente"] and c.get("aprobacion_cliente") and c.get("aprobacion_kam") == "Aprobada"
-                and (c.get("aprobacion_cliente") != "Upgrade" or c.get("confirmacion_cliente") == "Aprobada")
+                and cliente_conforme(c.get("aprobacion_cliente"), c.get("confirmacion_cliente"))
                 and not c.get("apple_enviado"))
 
 

@@ -384,6 +384,8 @@ La variable `BACKLOG_HOY` fija la fecha de "hoy" y existe solo para pruebas.
   No registra compras.
 - **WUR, Upgrade y FG** quedan esperando a la ACM aunque la solución venga de Apple y nadie la haya cambiado. Al correo de
   la ACM solo entran los que tienen SKU de reemplazo.
+- **Confirmación del cliente:** obligatoria en Upgrade; opcional en FG (se marca al proponerlo o en Gestión). Si se pide,
+  el caso no se despacha ni va a Apple hasta que el cliente apruebe.
 - **Correo a la ACM:** al descargarlo queda guardado en Correos hasta pulsar «Borrar».
 - **Pestaña Reservas** (logística, supervisor, administrador): por reservar o liberar en IWM, días reservados y lo aprobado
   para despachar.

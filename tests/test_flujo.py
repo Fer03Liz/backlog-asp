@@ -888,6 +888,32 @@ def test_correo_acm_se_guarda_hasta_borrarlo(app):
     assert nuevo["id"] not in {g["id"] for g in c.get("/api/emails-guardados").json()}
 
 
+def test_fg_confirmacion_del_cliente_opcional(app):
+    """FG se despacha con la ACM sola; si el equipo pide la confirmación del cliente, también la espera."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    k = next(x["key_notif"] for x in c.get("/api/cases").json()["casos"]
+             if x["pendiente"] and not x.get("propuesta") and not x["fecha_despacho"] and x.get("aprobacion_kam") in (None, "No requiere"))
+
+    def caso(**cambios):
+        if cambios:
+            assert c.patch(f"/api/cases/{k}", json=cambios, headers=H).status_code == 200
+        return c.get(f"/api/cases/{k}").json()["caso"]
+
+    # el formulario envía la confirmación sin tocar: en Upgrade se pide sola, en FG no
+    x = caso(propuesta="Upgrade", sku_reemplazo="661-40009", confirmacion_cliente="No requiere", aprobacion_kam="No requiere")
+    assert x["confirmacion_cliente"] == "Pendiente" and x["aprobacion_kam"] == "Pendiente"
+    x = caso(propuesta="FG")
+    assert x["confirmacion_cliente"] == "No requiere"
+    x = caso(aprobacion_kam="Aprobada")
+    assert not x["reemplazo_pendiente"] and reemplazos.aprobado(x)
+    x = caso(confirmacion_cliente="Pendiente")
+    assert x["reemplazo_pendiente"] and not reemplazos.aprobado(x)
+    x = caso(confirmacion_cliente="Rechazada")
+    assert x["reemplazo_pendiente"] and reemplazos.rechazado(x)
+    x = caso(confirmacion_cliente="Aprobada")
+    assert not x["reemplazo_pendiente"] and reemplazos.aprobado(x)
+
+
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     """Va de último: archiva y vacía lo operativo, conserva maestros y usuarios, y no se repite."""
     import zipfile

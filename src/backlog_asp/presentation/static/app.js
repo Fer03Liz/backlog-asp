@@ -556,7 +556,7 @@ async function abrirDetalle(key) {
       c.motivo_sugerido && S.me.puede_motivo !== false ? h('p', { class: 'nota ancho' }, `El sistema sugiere «${c.motivo_sugerido}» (tránsito demorado o en aduana). Elíjalo y guarde para confirmarlo.`) : null,
       campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
-      campo('Confirmación del cliente (Upgrade)', g.confirmacion_cliente),
+      campo('Confirmación del cliente (Upgrade; opcional en FG)', g.confirmacion_cliente),
       campo('Dispatch ID (reparación en GSX; va en el correo a Apple)', g.dispatch_id),
       campo('Novedad en despacho', g.novedad_despacho, true),
       c.kam_solicitado ? h('p', { class: 'nota ancho' }, `Solicitada ${fechaLarga(c.kam_solicitado)}${c.kam_respuesta ? `, respondida ${fechaLarga(c.kam_respuesta)}` : ''}.`) : null),
@@ -815,7 +815,7 @@ async function pintarReservas() {
   const hecho = async (url, msg) => { await api('POST', url); aviso(msg); insigniaReservas(); pintarReservas(); };
   const url = (f, fin) => `/api/cases/${encodeURIComponent(f.key)}/${fin}`;
   const respuesta = (f) => [`ACM: ${f.acm}${f.respuesta_acm && f.acm !== 'Pendiente' ? ` (${fecha(f.respuesta_acm)})` : ''}`,
-    f.solucion === 'Upgrade' ? `Cliente: ${f.cliente}` : null].filter(Boolean).join(' · ');
+    f.solucion === 'Upgrade' || (f.cliente && f.cliente !== 'No requiere') ? `Cliente: ${f.cliente}` : null].filter(Boolean).join(' · ');
   const seccion = (titulo, texto, filas, accion) => h('div', { class: 'panel' }, h('h2', {}, `${titulo} (${filas.length})`), h('p', {}, texto),
     filas.length ? h('div', { class: 'marco' }, h('table', { class: 'mini' },
       h('thead', {}, h('tr', {}, ['SKU', 'Caso', 'Tienda', 'Solución', 'Aprobación', 'Días reservado', 'En IWM', 'Mismo SKU', ''].map((t) => h('th', {}, t)))),
@@ -1185,7 +1185,8 @@ function bloqueSoluciones(c, key, editable) {
       }
     }
     if (enReemplazo) {
-      const aprobado = acm === 'Aprobada' && (solucion !== 'Upgrade' || c.confirmacion_cliente === 'Aprobada');
+      const sinCliente = solucion !== 'Upgrade' && (!c.confirmacion_cliente || c.confirmacion_cliente === 'No requiere');
+      const aprobado = acm === 'Aprobada' && (sinCliente || c.confirmacion_cliente === 'Aprobada');
       pasos.push(paso(c.apple_enviado ? 'hecho' : aprobado ? 'actual' : 'espera', 'Apple',
         c.apple_enviado ? `Correo a alac_upgrades el ${fecha(c.apple_enviado)}` : aprobado ? `Falta el correo a alac_upgrades${c.dispatch_id ? '' : ' (y el Dispatch ID)'}` : 'Después de las aprobaciones'));
     }
@@ -1198,7 +1199,9 @@ function bloqueSoluciones(c, key, editable) {
   const tipo = h('select', { 'aria-label': 'Tipo de reemplazo' }, SOL_APRUEBA.map((t) => h('option', { value: t, selected: t === (solucion || 'WUR') }, t)));
   const motivo = h('select', { 'aria-label': 'Motivo del Upgrade' }, S.me.tipos_upgrade.map((t) => h('option', { value: t, selected: t === c.reemplazo_tipo }, t)));
   const campoMotivo = h('label', { class: 'campo' }, 'Motivo del Upgrade', motivo);
-  const verMotivo = () => { campoMotivo.hidden = tipo.value !== 'Upgrade'; };
+  const pedirCliente = h('input', { type: 'checkbox', checked: solucion === 'FG' && !!c.confirmacion_cliente && c.confirmacion_cliente !== 'No requiere' });
+  const campoCliente = h('label', { class: 'nota ancho' }, pedirCliente, ' Pedir confirmación del cliente (opcional; por ejemplo, un modelo de línea superior)');
+  const verMotivo = () => { campoMotivo.hidden = tipo.value !== 'Upgrade'; campoCliente.hidden = tipo.value !== 'FG'; };
   tipo.addEventListener('change', verMotivo); verMotivo();
 
   const pintar = (sug) => {
@@ -1238,15 +1241,20 @@ function bloqueSoluciones(c, key, editable) {
   if (editable) {
     caja.append(h('div', { class: 'proponer' },
       h('div', { class: 'form' },
-        h('label', { class: 'campo ancho' }, 'SKU de reemplazo', sku), h('label', { class: 'campo' }, 'Tipo', tipo), campoMotivo),
+        h('label', { class: 'campo ancho' }, 'SKU de reemplazo', sku), h('label', { class: 'campo' }, 'Tipo', tipo), campoMotivo, campoCliente),
       h('div', { class: 'acciones' },
         h('button', { class: 'btn sec', type: 'button', onclick: () => { if (sku.value.trim()) cargar(sku.value.trim()); else aviso('Escriba un SKU para consultarlo.', true); } }, 'Consultar SKU'),
         h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
           if (!sku.value.trim()) { aviso('Escriba o elija el SKU de reemplazo.', true); return; }
-          await api('PATCH', url, { propuesta: tipo.value, sku_reemplazo: sku.value, reemplazo_tipo: tipo.value === 'Upgrade' ? motivo.value : '' });
+          const body = { propuesta: tipo.value, sku_reemplazo: sku.value, reemplazo_tipo: tipo.value === 'Upgrade' ? motivo.value : '' };
+          if (tipo.value === 'FG') {
+            const yaConfirmo = c.confirmacion_cliente === 'Aprobada' && solucion === 'FG' && sku.value.trim().toUpperCase() === c.sku_reemplazo;
+            if (!yaConfirmo) body.confirmacion_cliente = pedirCliente.checked ? 'Pendiente' : 'No requiere';
+          }
+          await api('PATCH', url, body);
           await recargar('Reemplazo propuesto. Queda pendiente de la ACM: el correo está en Correos.');
         }) }, 'Proponer reemplazo')),
-      h('p', { class: 'nota' }, 'La ACM aprueba WUR, Upgrade y FG. El Upgrade (color, almacenamiento o modelo superior) además lo confirma el cliente de la tienda. Reservar aparta la pieza mientras llegan las aprobaciones. Con las aprobaciones, el correo a Apple (alac_upgrades) queda en Correos; necesita el Dispatch ID del caso.')));
+      h('p', { class: 'nota' }, 'La ACM aprueba WUR, Upgrade y FG. El Upgrade (color, almacenamiento o modelo superior) además lo confirma el cliente de la tienda; en FG esa confirmación es opcional. Reservar aparta la pieza mientras llegan las aprobaciones. Con las aprobaciones, el correo a Apple (alac_upgrades) queda en Correos; necesita el Dispatch ID del caso.')));
   }
   return caja;
 }

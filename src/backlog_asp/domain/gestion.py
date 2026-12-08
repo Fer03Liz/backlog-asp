@@ -78,9 +78,12 @@ def calcular(old: dict, changes: dict) -> dict:
         changes["estado"] = "Despachado"
     elif changes.get("fecha_recepcion") and not old["fecha_recepcion"] and sin_cambio_estado and old["estado"] in PRE_RECEPCION:
         changes["estado"] = "Recibido"
+    # El formulario envía todos los campos: una confirmación sin tocar no cuenta como decisión de quien edita
+    if "confirmacion_cliente" in changes and changes["confirmacion_cliente"] == (old.get("confirmacion_cliente") or "No requiere"):
+        del changes["confirmacion_cliente"]
     nueva = changes.get("propuesta")
     if nueva in REEMPLAZOS and nueva != old["propuesta"]:      # proponer un reemplazo pide la aprobación de la ACM
-        if "aprobacion_kam" not in changes and old["aprobacion_kam"] in (None, "No requiere", "Rechazada"):
+        if changes.get("aprobacion_kam", old["aprobacion_kam"]) == old["aprobacion_kam"] and old["aprobacion_kam"] in (None, "No requiere", "Rechazada"):
             changes["aprobacion_kam"] = "Pendiente"
         if changes.get("estado", old["estado"]) in ("Nuevo", "En gestión"):
             changes["estado"] = "En autorización"
@@ -89,8 +92,8 @@ def calcular(old: dict, changes: dict) -> dict:
     if "propuesta" in changes and nueva != old["propuesta"]:
         antes = solucion_con_aprobacion(old.get("option_jenny"), old["propuesta"])
         ahora = solucion_con_aprobacion(old.get("option_jenny"), nueva)
-        if antes == "Upgrade" and ahora != "Upgrade" and "confirmacion_cliente" not in changes:
-            changes["confirmacion_cliente"] = "No requiere"
+        if antes != ahora and antes in ("Upgrade", "FG") and ahora != "Upgrade" and "confirmacion_cliente" not in changes:
+            changes["confirmacion_cliente"] = "No requiere"     # lo que dijo el cliente era sobre la solución anterior
         if antes and not ahora:        # la solución ya no necesita aprobación (p. ej. sustituto oficial o Miami)
             if changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente":
                 changes["aprobacion_kam"] = "No requiere"
