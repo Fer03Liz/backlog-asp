@@ -147,9 +147,9 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
             "Description_Assembly": c.get("description"), "Warranty_coverage": c.get("warranty"),
             "Created_on": c.get("created_on"), "Aging (days)": c.get("edad"), "Apple option": c.get("option_jenny"),
             "Apple ETA": c.get("eta_jenny"), "Reason": _categoria(motivo), "Reason detail": motivo,
-            "Resolution date": fr, "Resolution date type": tipo, "Solution": c.get("propuesta") or None,
+            "Resolution date": fr, "Resolution date type": tipo, "Solution": c.get("propuesta") or c.get("aprobacion_cliente"),
             "Substitute / replacement part": c.get("sku_reemplazo"),
-            "ACM approval": c.get("aprobacion_kam") if c.get("propuesta") in APRUEBA_CLIENTE else None,
+            "ACM approval": c.get("aprobacion_kam") if c.get("aprobacion_cliente") else None,
             "Status": c.get("estado")})
     filas.sort(key=lambda r: (r["Created_on"] or "", r["Key_Notif"]))
     avisos = []

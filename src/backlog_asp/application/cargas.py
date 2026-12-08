@@ -1,4 +1,4 @@
-"""Carga de archivos: backlog diario, precios, Parts Data y tiendas (ship-to).
+"""Carga de archivos: backlog diario, precios, sustitutos y tiendas (ship-to).
 
 Regla de oro del backlog: lo que viene de Apple se actualiza; lo que registra el equipo nunca se sobrescribe.
 Las escrituras fila por fila se acumulan (`defer`) y viajan en lotes: el servidor está lejos.
@@ -10,7 +10,7 @@ from datetime import date
 
 from ..domain.abastecimiento import date_from_name
 from ..domain.errores import LoadError
-from ..domain.partes import norm_part, parse_parts, parse_tracking
+from ..domain.partes import norm_part, parse_parts, parse_tracking, solucion_con_aprobacion
 from .archivos import _empty, columns, pick, read_raw, read_table, require, to_date, to_num, to_str
 from .auditoria import audit, get_settings, now_iso
 
@@ -116,6 +116,12 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
             extra["oh_since"] = file_date
         elif rec["option_jenny"] != "OH":
             extra["oh_since"] = None
+        # Apple quitó el WUR, Upgrade o FG (y el equipo no propuso otro): ya no hay nada que aprobar
+        if (solucion_con_aprobacion(old["option_jenny"], old["propuesta"])
+                and not solucion_con_aprobacion(rec["option_jenny"], old["propuesta"]) and old["aprobacion_kam"] == "Pendiente"):
+            extra.update(aprobacion_kam="No requiere", confirmacion_cliente="No requiere")
+            if old["estado"] == "En autorización":
+                extra["estado"] = "En gestión"
         if old["source_status"] == "cerrado":
             extra.update(source_status="abierto", closed_on=None, close_reason=None, reopened=1)
             conn.defer(_HIST, (key, load_id, file_date, "Estado del reporte", "cerrado", "reabierto"))
@@ -139,7 +145,7 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
     return {"fecha": file_date, **stats}
 
 
-# ---------------------------------------------------------------- precios, Parts Data y ship-to
+# ---------------------------------------------------------------- precios, sustitutos y ship-to
 PRICE_COLUMNS = {   # encabezado del archivo (en minúsculas) -> columna en la base
     "precio de inventario": "stocking", "stocking price": "stocking", "stocking": "stocking",
     "precio de intercambio": "exchange", "exchange price": "exchange", "exchange": "exchange",
@@ -206,50 +212,8 @@ def load_prices(conn, data: bytes, name: str, user) -> dict:
     return stats
 
 
-def load_parts(conn, data: bytes, name: str, user) -> dict:
-    """Parts Data de Apple: descripción, producto y sustituto de cada parte.
-    Los precios de este archivo no se usan (vienen del archivo de precios)."""
-    import openpyxl
-    if not name.lower().endswith((".xlsx", ".xlsm")):
-        raise LoadError("El Parts Data debe ser un archivo .xlsx.")
-    try:
-        wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-    except Exception as exc:
-        raise LoadError(f"No se pudo leer el archivo: {exc.__class__.__name__}.") from exc
-    rows = wb.worksheets[0].iter_rows(values_only=True)
-    header = [str(h).strip() if h is not None else "" for h in next(rows, [])]
-    idx = {h: i for i, h in enumerate(header)}
-    missing = [c for c in ("Part Number", "Part Description", "Substitute Part") if c not in idx]
-    if missing:
-        raise LoadError(f"Al Parts Data le faltan columnas: {', '.join(missing)}.")
-    get = lambda r, col: to_str(r[idx[col]]) if col in idx and idx[col] < len(r) else None
-    parts = {}
-    for r in rows:
-        pn = get(r, "Part Number")
-        if not pn:
-            continue
-        pn = pn.upper()
-        rec = parts.setdefault(pn, {"description": get(r, "Part Description"), "product": get(r, "Product Name"),
-                                    "group": get(r, "Component Group"), "substitute": None})
-        sub = get(r, "Substitute Part")
-        if sub:
-            rec["substitute"] = sub.upper()
-    wb.close()
-    if not parts:
-        raise LoadError("El Parts Data no tiene partes.")
-    now = now_iso()
-    conn.execute("DELETE FROM parts")
-    conn.executemany(
-        "INSERT INTO parts(part, part_norm, description, product, component_group, substitute, updated_at) VALUES(?,?,?,?,?,?,?)",
-        [(pn, norm_part(pn), v["description"], v["product"], v["group"], v["substitute"], now) for pn, v in parts.items()])
-    stats = {"partes": len(parts), "con_sustituto": sum(1 for v in parts.values() if v["substitute"])}
-    register_load(conn, "partes", name, hashlib.sha256(data).hexdigest(), date.today().isoformat(), user, len(parts), stats)
-    audit(conn, user, "load_parts", name, stats)
-    return stats
-
-
 def load_sustitutos(conn, data: bytes, name: str, user) -> dict:
-    """Listado oficial de sustitutos de Apple (reemplaza al Parts Data). Se ignoran las filas marcadas para borrar
+    """Listado oficial de sustitutos de Apple (única fuente de sustitutos). Se ignoran las filas marcadas para borrar
     (DeletionIndicator X) y la prioridad R0 (es la misma parte); R1, R2... son los sustitutos, en ese orden."""
     import openpyxl
     if not name.lower().endswith((".xlsx", ".xlsm")):

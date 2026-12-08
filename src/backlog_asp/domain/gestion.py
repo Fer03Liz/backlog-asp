@@ -3,7 +3,7 @@ from datetime import date
 
 from .calendario import today
 from .catalogos import APROBACION_KAM, ESTADOS, MOTIVOS, PROPUESTAS, TIPOS_UPGRADE
-from .partes import APRUEBA_CLIENTE as REEMPLAZOS
+from .partes import APRUEBA_CLIENTE as REEMPLAZOS, solucion_con_aprobacion
 from .errores import GestionError
 
 PROTEGIDAS = ("fecha_recepcion", "fecha_despacho")
@@ -86,8 +86,16 @@ def calcular(old: dict, changes: dict) -> dict:
             changes["estado"] = "En autorización"
         if nueva == "Upgrade" and "confirmacion_cliente" not in changes and (old.get("confirmacion_cliente") or "No requiere") == "No requiere":
             changes["confirmacion_cliente"] = "Pendiente"      # el cliente de la tienda también debe aceptarlo
-    if "propuesta" in changes and nueva != "Upgrade" and old["propuesta"] == "Upgrade" and "confirmacion_cliente" not in changes:
-        changes["confirmacion_cliente"] = "No requiere"
+    if "propuesta" in changes and nueva != old["propuesta"]:
+        antes = solucion_con_aprobacion(old.get("option_jenny"), old["propuesta"])
+        ahora = solucion_con_aprobacion(old.get("option_jenny"), nueva)
+        if antes == "Upgrade" and ahora != "Upgrade" and "confirmacion_cliente" not in changes:
+            changes["confirmacion_cliente"] = "No requiere"
+        if antes and not ahora:        # la solución ya no necesita aprobación (p. ej. sustituto oficial o Miami)
+            if changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente":
+                changes["aprobacion_kam"] = "No requiere"
+            if changes.get("estado", old["estado"]) == "En autorización":
+                changes["estado"] = "En gestión"
     if changes.get("estado") == "En autorización" and "aprobacion_kam" not in changes:
         changes["aprobacion_kam"] = "Pendiente"
     if "aprobacion_kam" in changes and changes["aprobacion_kam"] != old["aprobacion_kam"]:
@@ -95,6 +103,10 @@ def calcular(old: dict, changes: dict) -> dict:
             changes["kam_solicitado"], changes["kam_respuesta"], changes["kam_enviado"] = hoy, None, None
         elif changes["aprobacion_kam"] in ("Aprobada", "Rechazada"):
             changes["kam_respuesta"] = hoy
+    # Cambiar el SKU mientras se espera a la ACM obliga a pedirle de nuevo la aprobación
+    if ("sku_reemplazo" in changes and changes["sku_reemplazo"] != old.get("sku_reemplazo")
+            and changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente"):
+        changes["kam_enviado"] = None
     return {k: {"antes": old.get(k), "ahora": v} for k, v in changes.items() if old.get(k) != v}
 
 

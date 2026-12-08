@@ -1,8 +1,9 @@
 """Usuarios, parámetros, días no hábiles y bitácora (solo administrador, salvo la lectura de parámetros)."""
 from fastapi import APIRouter, Depends
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from ....application import administracion, sesiones
+from ....application import administracion, golive, sesiones
 from ....application.auditoria import audit
 from ..dependencias import ADMINS, current_user, date_or_none, get_db
 
@@ -79,6 +80,28 @@ def delete_holiday(day: str, user=Depends(ADMINS), conn=Depends(get_db)):
     administracion.quitar_festivo(conn, user, day)
     conn.commit()
     return {"ok": True}
+
+
+@router.get("/api/golive")
+def golive_status(user=Depends(ADMINS), conn=Depends(get_db)):
+    return golive.estado(conn)
+
+
+class GoLiveIn(BaseModel):
+    confirmacion: str = Field(max_length=20)
+
+
+@router.post("/api/golive")
+def golive_run(body: GoLiveIn, user=Depends(ADMINS), conn=Depends(get_db)):
+    r = golive.ejecutar(conn, user, body.confirmacion)
+    conn.commit()
+    return r
+
+
+@router.get("/api/golive/archivo")
+def golive_file(user=Depends(ADMINS), conn=Depends(get_db)):
+    ruta = golive.ruta_archivo(conn)
+    return FileResponse(ruta, media_type="application/zip", filename=ruta.name)
 
 
 @router.get("/api/audit")

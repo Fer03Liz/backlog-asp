@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from ... import config, version
 from ...domain.errores import ErrorNegocio
-from ...application import calculado
+from ...application import calculado, reemplazos
 from ...infrastructure import database, esquema
 from .routers import abastecimiento, admin, auth, cargas, casos, contactos, correos, gestion, reportes, tiendas
 
@@ -46,6 +46,8 @@ def preparar_base() -> None:
     conn = database.connect()
     try:
         esquema.init_db(conn)
+        reemplazos.sincronizar_reservas(conn, None)     # los casos que ya estaban en WUR, Upgrade o FG quedan por aprobar
+        conn.commit()
     except Exception as exc:               # p. ej. el usuario de SQL Server no tiene permiso para crear tablas o columnas
         log.error("No se pudo preparar la base al arrancar (esquema %s, commit %s):\n%s", config.DB_SCHEMA,
                   version.COMMIT_ARRANQUE, "".join(traceback.format_exception(exc)))

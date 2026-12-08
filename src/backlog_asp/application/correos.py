@@ -94,7 +94,7 @@ def email_groups(conn, ctx, firma: str) -> list:
             def confirmar(c):
                 tipo = f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else ""
                 sku = f" | Reemplazo: {c['sku_reemplazo']}" if c.get("sku_reemplazo") else ""
-                return f"- {ref(c)} | Solución: {c['propuesta']}{tipo}{sku}{eta(c)}"
+                return f"- {ref(c)} | Solución: {c['aprobacion_cliente']}{tipo}{sku}{eta(c)}"
             parts.append("Confirme con su cliente (Apple ya aprobó el reemplazo; necesitamos que su cliente acepte el cambio "
                          "y nos responda este correo)\n" + "\n".join(confirmar(c) for c in g["confirmar"]))
         if g["fecha"]:

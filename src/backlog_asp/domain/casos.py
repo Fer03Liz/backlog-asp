@@ -208,7 +208,7 @@ def enrich(c: dict, ctx) -> dict:
             alerts.append(_alert("POSIBLE_DOBLE_COMPRA", "ambar",
                                  f"Esta parte (o su sustituto) viene en el KGB: {int(part_ref['qty'])} unid., primera llegada {fmt(d(part_ref['edd']))}."))
         alerts.extend(alertas_miami(c, ctx, compra, limite, pnorm, sustituto))
-        if c.get("propuesta") in APRUEBA_CLIENTE and c.get("aprobacion_kam") != "Rechazada" and not c.get("reserva_sku"):
+        if solucion_con_aprobacion(opt, c.get("propuesta")) and c.get("aprobacion_kam") != "Rechazada" and not c.get("reserva_sku"):
             if not c.get("sku_reemplazo"):
                 alerts.append(_alert("REEMPLAZO_SIN_SKU", "ambar", "Falta el SKU del reemplazo: sin él no se puede reservar la pieza."))
             else:
@@ -274,7 +274,8 @@ def enrich(c: dict, ctx) -> dict:
         **c,
         "option_short": OPTION_SHORT.get(opt, opt or "—"),
         "aprobacion_cliente": solucion_con_aprobacion(opt, c.get("propuesta")),
-        "reemplazo_pendiente": reemplazo_en_aprobacion(c.get("propuesta"), c.get("aprobacion_kam"), c.get("confirmacion_cliente")),
+        "reemplazo_pendiente": reemplazo_en_aprobacion(solucion_con_aprobacion(opt, c.get("propuesta")), c.get("aprobacion_kam"),
+                                                        c.get("confirmacion_cliente")),
         "tracking_list": tokens,
         "subs_list": json.loads(c.get("subs") or "[]"),
         "super_asp": super_asp,

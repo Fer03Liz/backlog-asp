@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from ....application import abastecimiento, auditoria, contexto, indicadores, inventario, miami
-from ..dependencias import ABASTECIMIENTO, EDITORS, get_db
+from ..dependencias import ABASTECIMIENTO, COMPRADORES, get_db
 
 router = APIRouter()
 
@@ -55,14 +55,14 @@ def miami_caso(key: str, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
 
 
 @router.post("/api/cases/{key}/miami")
-def miami_registrar(key: str, body: MiamiIn, user=Depends(EDITORS), conn=Depends(get_db)):
+def miami_registrar(key: str, body: MiamiIn, user=Depends(COMPRADORES), conn=Depends(get_db)):
     res = miami.registrar(conn, key, body.model_dump(), user)
     conn.commit()
     return {"ok": True, **res}
 
 
 @router.patch("/api/miami/{pid}")
-def miami_actualizar(pid: int, body: MiamiUpdate, user=Depends(EDITORS), conn=Depends(get_db)):
+def miami_actualizar(pid: int, body: MiamiUpdate, user=Depends(COMPRADORES), conn=Depends(get_db)):
     res = miami.actualizar(conn, pid, body.model_dump(exclude_unset=True), user)
     conn.commit()
     return res

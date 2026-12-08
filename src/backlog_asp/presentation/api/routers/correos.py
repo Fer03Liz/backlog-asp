@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import administracion, contexto, correos, correos_apple, reemplazos
+from ....application import administracion, contexto, correos, correos_apple, correos_guardados, reemplazos
 from ..dependencias import CORREOS, get_db
 
 router = APIRouter()
@@ -20,7 +20,27 @@ def internal_emails(user=Depends(CORREOS), conn=Depends(get_db)):
     """Correos pendientes para la ACM (aprobar reemplazos) y para el jefe de logística (reservar en IWM)."""
     ctx = contexto.Context(conn)
     grupos = reemplazos.correos_internos(conn, ctx, correos.signature(conn, user))
-    return {k: {c: v for c, v in g.items() if not c.startswith("_") and c != "html"} for k, g in grupos.items()}
+    return {k: g if k == "sin_sku" else {c: v for c, v in g.items() if not c.startswith("_") and c != "html"}
+            for k, g in grupos.items()}
+
+
+@router.get("/api/emails-guardados")
+def saved_emails(user=Depends(CORREOS), conn=Depends(get_db)):
+    return correos_guardados.listar(conn)
+
+
+@router.get("/api/emails-guardados/{cid}/descargar")
+def saved_email_download(cid: int, user=Depends(CORREOS), conn=Depends(get_db)):
+    tipo, data = correos_guardados.archivo(conn, cid)
+    return Response(data, media_type="message/rfc822",
+                    headers={"Content-Disposition": f'attachment; filename="correo_{tipo}_{cid}.eml"'})
+
+
+@router.delete("/api/emails-guardados/{cid}")
+def saved_email_delete(cid: int, user=Depends(CORREOS), conn=Depends(get_db)):
+    correos_guardados.borrar(conn, user, cid)
+    conn.commit()
+    return {"ok": True}
 
 
 @router.post("/api/emails-internos/{tipo}")
@@ -34,6 +54,8 @@ def internal_email_register(tipo: str, user=Depends(CORREOS), conn=Depends(get_d
     adjuntos = [(grupo["adjunto_nombre"], correos_apple.adjunto_acm(grupo, ctx.currency), correos_apple.XLSX)] if tipo == "acm" else []
     data = correos_apple.eml(grupo, adjuntos) if tipo == "acm" else reemplazos.eml(grupo)
     reemplazos.marcar_enviado(conn, user, tipo, grupo)
+    if tipo == "acm":
+        correos_guardados.guardar(conn, user, tipo, grupo, data)
     conn.commit()
     return Response(data, media_type="message/rfc822",
                     headers={"Content-Disposition": f'attachment; filename="correo_{tipo}.eml"'})

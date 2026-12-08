@@ -22,7 +22,7 @@ from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt
 from ..domain.errores import GestionError
-from ..domain.partes import APRUEBA_CLIENTE, norm_part
+from ..domain.partes import norm_part
 from . import contexto
 from .auditoria import audit, now_iso
 
@@ -87,9 +87,9 @@ def eta_reemplazo(ctx, sku):
 
 def opcion_texto(c) -> str:
     """Cómo se nombra la opción en la plantilla de Apple: WUR, Upgrade o Cambio de Color (FG tiene su propia plantilla)."""
-    if c.get("propuesta") == "Upgrade" and c.get("reemplazo_tipo") == "Cambio de color":
+    if c.get("aprobacion_cliente") == "Upgrade" and c.get("reemplazo_tipo") == "Cambio de color":
         return "Cambio de Color"
-    return c.get("propuesta") or "Reemplazo"
+    return c.get("aprobacion_cliente") or "Reemplazo"
 
 
 def fila_template(conn, ctx, c, cache=None) -> dict:
@@ -99,7 +99,7 @@ def fila_template(conn, ctx, c, cache=None) -> dict:
     sku = c.get("sku_reemplazo")
     eta_sub, origen = eta_reemplazo(ctx, sku)
     p_orig, p_sub = _precio(ctx, c.get("assembly")), _precio(ctx, sku)
-    tipo = c["propuesta"] + (f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else "")
+    tipo = (c.get("aprobacion_cliente") or "Reemplazo") + (f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else "")
     return {
         "key": c["key_notif"],
         "notification": f"{c.get('notifctn') or ''}-{int(c.get('line_item') or 0)}",
@@ -223,8 +223,8 @@ def adjunto_acm(grupo: dict, moneda: str) -> bytes:
 # ---------------------------------------------------------------- 2. correo al equipo de soporte de Apple
 def listo_para_apple(c) -> bool:
     """Reemplazo aprobado por la ACM (y, si es Upgrade, confirmado por el cliente) que aún no se le envió a Apple."""
-    return bool(c["pendiente"] and c.get("propuesta") in APRUEBA_CLIENTE and c.get("aprobacion_kam") == "Aprobada"
-                and (c.get("propuesta") != "Upgrade" or c.get("confirmacion_cliente") == "Aprobada")
+    return bool(c["pendiente"] and c.get("aprobacion_cliente") and c.get("aprobacion_kam") == "Aprobada"
+                and (c.get("aprobacion_cliente") != "Upgrade" or c.get("confirmacion_cliente") == "Aprobada")
                 and not c.get("apple_enviado"))
 
 
@@ -301,7 +301,7 @@ def _plantilla_fg(conn, ctx, c, firma) -> tuple:
 def correo_apple(conn, ctx, c, firma) -> dict:
     """Borrador para alac_upgrades de un caso aprobado. `falta` dice qué dato impide generarlo."""
     falta = [x for x, ok in (("Dispatch ID (reparación)", c.get("dispatch_id")), ("SKU de reemplazo", c.get("sku_reemplazo"))) if not ok]
-    fg = c.get("propuesta") == "FG"
+    fg = c.get("aprobacion_cliente") == "FG"
     subject, texto, cuerpo = (_plantilla_fg if fg else _plantilla_sustitucion)(conn, ctx, c, firma)
     return {
         "key": c["key_notif"], "notificacion": f"{c['notifctn']}-{int(c['line_item'] or 0):02d}",

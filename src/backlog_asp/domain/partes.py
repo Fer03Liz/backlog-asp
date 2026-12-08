@@ -16,7 +16,7 @@ OPTION_SHORT = {
 }
 
 
-APRUEBA_CLIENTE = ("WUR", "Upgrade", "FG")     # cambios de solución que necesitan la aprobación del cliente
+APRUEBA_CLIENTE = ("WUR", "Upgrade", "FG")     # soluciones que necesitan aprobación (ACM), vengan de Apple o del equipo
 
 
 def reemplazo_en_aprobacion(propuesta, aprobacion_kam, confirmacion_cliente) -> bool:

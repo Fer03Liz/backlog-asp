@@ -79,6 +79,18 @@ def confirm_iwm(key: str, user=Depends(LOGISTICA), conn=Depends(get_db)):
     return {"ok": True}
 
 
+@router.get("/api/reservas")
+def reservations(user=Depends(LOGISTICA), conn=Depends(get_db)):
+    return reemplazos.panel_reservas(conn, contexto.Context(conn))
+
+
+@router.post("/api/cases/{key}/iwm-liberada")
+def released_iwm(key: str, user=Depends(LOGISTICA), conn=Depends(get_db)):
+    reemplazos.confirmar_liberada_iwm(conn, user, key)
+    conn.commit()
+    return {"ok": True}
+
+
 @router.delete("/api/cases/{key}/reserva")
 def release_part(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
     reemplazos.liberar_reserva(conn, user, key)

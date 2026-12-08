@@ -14,7 +14,7 @@ from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain.partes import norm_part
 from . import bloqueos, reemplazos
-from .acceso import APROBADORES
+from .acceso import APROBADORES, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
 
@@ -34,6 +34,8 @@ def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
     """El motivo «Miss» (responsabilidad de TSL, SOW 6.1.2) solo lo clasifica el administrador o los usuarios autorizados."""
     if "motivo" not in changes or (changes["motivo"] or "") == (old.get("motivo") or ""):
         return
+    if user["role"] not in MOTIVO:
+        raise GestionError("Servicio al cliente no clasifica el motivo del backlog.", 403)
     if not any((v or "").startswith("Miss") for v in (changes["motivo"], old.get("motivo"))):
         return
     autorizados = {u.strip().lower() for u in get_settings(conn).get("miss_usuarios", "").split(";") if u.strip()}

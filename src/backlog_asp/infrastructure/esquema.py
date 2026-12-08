@@ -100,6 +100,9 @@ TABLAS = {
     # Quién tiene un caso abierto en pantalla (se renueva cada ~40 s; vence a los 2 minutos sin señal).
     "case_locks": f"""key_notif {K} PRIMARY KEY, user_id INT NOT NULL, username NVARCHAR(64) NOT NULL, nombre {T},
         since {D} NOT NULL, heartbeat {D} NOT NULL""",
+    # Borradores a la ACM ya descargados: se conservan hasta que alguien pulse «Borrar».
+    "correos_guardados": f"""id INT IDENTITY(1,1) PRIMARY KEY, tipo NVARCHAR(20) NOT NULL, at {D} NOT NULL,
+        username NVARCHAR(64), para NVARCHAR(1000), asunto {T}, cuerpo {TX}, casos {TX}, archivo {TX} NOT NULL""",
     "lotes": f"""id INT IDENTITY(1,1) PRIMARY KEY, at {D} NOT NULL, user_id INT, username NVARCHAR(64),
         cambios {TX} NOT NULL, casos {TX} NOT NULL, comentarios {TX}, deshecho_at {D}, deshecho_por NVARCHAR(64)""",
 }
@@ -132,6 +135,7 @@ MIGRACIONES: list = [
     ("miami_purchases", "proveedor", "NVARCHAR(30)"),     # Miami (vacío, compras anteriores) o CEVA Colombia
     ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
+    ("cases", "iwm_liberar", T),                          # SKU que logística debe liberar en IWM
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
 
