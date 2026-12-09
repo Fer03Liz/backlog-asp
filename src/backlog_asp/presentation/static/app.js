@@ -94,8 +94,9 @@ async function iniciar() {
   pintarFuentes();
   montarCampana();
   await cargarCasos();
-  mostrar('casos');
+  mostrar(S.me.pestanas[0]);
   insigniaCorreos();
+  insigniaReservas();
 }
 
 // Si el servidor corre otro código que esta pantalla (se bajaron cambios y la app no se reinició), varias funciones fallan.
@@ -115,14 +116,14 @@ function pintarFuentes() {
   };
   vaciar($('#fuentes')).append(
     h('span', {}, 'Hoy: ', h('strong', {}, fecha(hoyISO()))),
-    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('CEVA', u.ceva), item('Precios', u.precios), item('Sustitutos', u.sustitutos || u.partes), item('Tiendas', u.shipto),
+    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('CEVA', u.ceva), item('Precios', u.precios), item('Sustitutos', u.sustitutos), item('Tiendas', u.shipto),
     h('span', {}, `Cumplimiento de 1ª ETA: despachado en la primera ETA o antes · Plazo de alertas: ETA + ${S.me.tolerancia} días`),
   );
 }
 
-const vistas = { casos: pintarCasos, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
+const vistas = { casos: pintarCasos, reservas: pintarReservas, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
 function mostrar(tab) {
-  if (tab !== 'solicitudes' && !S.me.pestanas.includes(tab)) tab = 'casos';        // solicitudes se abre desde la campana
+  if (tab !== 'solicitudes' && !S.me.pestanas.includes(tab)) tab = S.me.pestanas[0];        // solicitudes se abre desde la campana
   if (tab !== 'casos') soltarCaso();
   document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab || (tab === 'solicitudes' && b.dataset.tab === 'casos'))));
   document.querySelectorAll('.vista').forEach((v) => { v.hidden = v.id !== `v-${tab}`; });
@@ -507,6 +508,7 @@ async function abrirDetalle(key) {
   const editable = puedeEditar() && !ocupado;
   Object.values(g).forEach((el) => { el.disabled = !editable; });
   g.responsable.disabled = true; g.responsable.title = 'Queda a nombre de quien edita el caso.';
+  if (S.me.puede_motivo === false) { g.motivo.disabled = true; g.motivo.title = 'El motivo no lo clasifica servicio al cliente.'; }
   if (!S.me.puede_aprobar) { if (c.fecha_recepcion) g.fecha_recepcion.disabled = true; if (c.fecha_despacho) g.fecha_despacho.disabled = true; }
   const texto = h('textarea', { maxlength: 2000, placeholder: 'Cómo se está solucionando este caso…' });
   const orig = Object.fromEntries(Object.entries(g).map(([k, el]) => [k, el.value]));
@@ -551,10 +553,10 @@ async function abrirDetalle(key) {
     h('div', { class: 'form' },
       campo('Estado', g.estado), campo('Responsable (quien lo editó)', g.responsable),
       campo('Motivo del backlog', g.motivo),
-      c.motivo_sugerido ? h('p', { class: 'nota ancho' }, `El sistema sugiere «${c.motivo_sugerido}» (tránsito demorado o en aduana). Elíjalo y guarde para confirmarlo.`) : null,
+      c.motivo_sugerido && S.me.puede_motivo !== false ? h('p', { class: 'nota ancho' }, `El sistema sugiere «${c.motivo_sugerido}» (tránsito demorado o en aduana). Elíjalo y guarde para confirmarlo.`) : null,
       campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
-      campo('Confirmación del cliente (Upgrade)', g.confirmacion_cliente),
+      campo('Confirmación del cliente (Upgrade; opcional en FG)', g.confirmacion_cliente),
       campo('Dispatch ID (reparación en GSX; va en el correo a Apple)', g.dispatch_id),
       campo('Novedad en despacho', g.novedad_despacho, true),
       c.kam_solicitado ? h('p', { class: 'nota ancho' }, `Solicitada ${fechaLarga(c.kam_solicitado)}${c.kam_respuesta ? `, respondida ${fechaLarga(c.kam_respuesta)}` : ''}.`) : null),
@@ -585,10 +587,10 @@ async function abrirDetalle(key) {
 
   if (c.pendiente && c.sustitutos_oficiales.length) panel.append(bloqueSustitutos(c, key, editable));
 
-  // Soluciones: solo se muestra si la propuesta es WUR, Upgrade o FG, o si el caso ya tiene una pieza reservada.
+  // Soluciones: siempre que la solución (de Apple o propuesta) sea WUR, Upgrade o FG, o haya una pieza reservada.
   if (c.pendiente) {
     const bloqueSol = bloqueSoluciones(c, key, editable);
-    const verSoluciones = () => { bloqueSol.style.display = (SOL_APRUEBA.includes(g.propuesta.value) || c.reserva_sku) ? '' : 'none'; };
+    const verSoluciones = () => { bloqueSol.style.display = (solucionAprueba(c.option_short, g.propuesta.value) || c.reserva_sku) ? '' : 'none'; };
     verSoluciones();
     g.propuesta.addEventListener('change', verSoluciones);
     panel.append(bloqueSol);
@@ -729,6 +731,8 @@ async function pintarCorreos() {
       }, 'Descargar todos (.zip)') : null)));
   const internos = await panelCorreosInternos();
   if (internos) v.append(internos);
+  const guardados = await panelCorreosGuardados();
+  if (guardados) v.append(guardados);
   if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
   if (!r.grupos.length) { v.append(h('div', { class: 'vacio' }, 'No hay casos pendientes ni despachos recientes.')); return; }
   const lista = h('div', {});
@@ -752,8 +756,10 @@ async function pintarCorreos() {
 async function panelCorreosInternos() {
   const r = await api('GET', '/api/emails-internos');
   const tipos = [['acm', 'Aprobación de reemplazos (ACM)', 'acm_email'], ['logistica', 'Reserva en IWM (jefe de logística)', 'logistica_email']].filter(([t]) => r[t]);
-  if (!tipos.length) return null;
+  const sinSku = (r.sin_sku || []).length;
+  if (!tipos.length && !sinSku) return null;
   return h('div', { class: 'panel' }, h('h2', {}, 'Correos por enviar a la ACM y a logística'),
+    sinSku ? h('div', { class: 'alerta ambar' }, `${sinSku} caso${sinSku > 1 ? 's' : ''} en WUR, Upgrade o FG sin SKU de reemplazo: no entran al correo de la ACM hasta que se elija (en el caso, cuadro Soluciones). ${r.sin_sku.slice(0, 15).join(', ')}${sinSku > 15 ? '…' : ''}`) : null,
     tipos.map(([t, titulo]) => {
       const g = r[t];
       return h('article', { class: 'correo' },
@@ -768,6 +774,64 @@ async function panelCorreosInternos() {
           }),
         }, 'Descargar borrador')) : null);
     }));
+}
+
+// Borradores a la ACM ya descargados: se quedan aquí hasta que alguien pulse «Borrar».
+async function panelCorreosGuardados() {
+  if (!S.me.puede_correos) return null;
+  const filas = await api('GET', '/api/emails-guardados');
+  if (!filas.length) return null;
+  return h('div', { class: 'panel' }, h('h2', {}, 'Correos a la ACM guardados'),
+    h('p', {}, 'Ya se descargaron y quedan aquí hasta que usted pulse «Borrar».'),
+    filas.map((g) => h('article', { class: 'correo' },
+      h('header', {}, h('h3', {}, g.asunto), h('span', { class: 'sub' }, `${g.casos.length} caso${g.casos.length > 1 ? 's' : ''} · descargado por ${g.username} el ${g.at.replace('T', ' ').slice(0, 16)}`)),
+      h('pre', {}, `Para: ${g.para || '—'}\n\n${g.cuerpo}`),
+      h('div', { class: 'acciones' },
+        h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+          const resp = await api('GET', `/api/emails-guardados/${g.id}/descargar`, undefined, true);
+          descargar(await resp.blob(), `correo_acm_${g.id}.eml`);
+        }) }, 'Descargar de nuevo'),
+        h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+          if (!confirm('¿Borrar este correo guardado? No se puede recuperar; sus casos siguen como pedidos a la ACM.')) return;
+          await api('DELETE', `/api/emails-guardados/${g.id}`); aviso('Correo borrado.'); pintarCorreos();
+        }) }, 'Borrar')))));
+}
+
+// ------------------------------------------------------------------ reservas en IWM (logística)
+async function insigniaReservas() {
+  const b = document.querySelector('#tabs button[data-tab=reservas]');
+  if (!b || !S.me.pestanas.includes('reservas')) return;
+  try {
+    const r = await api('GET', '/api/reservas');
+    const n = r.reservar.length + r.liberar.length + r.despachar.length;
+    b.querySelector('.cuenta-tab')?.remove();
+    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Por reservar, despachar o liberar' }, n));
+  } catch (e) { /* la insignia no es esencial */ }
+}
+
+async function pintarReservas() {
+  const v = vaciar($('#v-reservas'));
+  const r = await api('GET', '/api/reservas');
+  const hecho = async (url, msg) => { await api('POST', url); aviso(msg); insigniaReservas(); pintarReservas(); };
+  const url = (f, fin) => `/api/cases/${encodeURIComponent(f.key)}/${fin}`;
+  const respuesta = (f) => [`ACM: ${f.acm}${f.respuesta_acm && f.acm !== 'Pendiente' ? ` (${fecha(f.respuesta_acm)})` : ''}`,
+    f.solucion === 'Upgrade' || (f.cliente && f.cliente !== 'No requiere') ? `Cliente: ${f.cliente}` : null].filter(Boolean).join(' · ');
+  const seccion = (titulo, texto, filas, accion) => h('div', { class: 'panel' }, h('h2', {}, `${titulo} (${filas.length})`), h('p', {}, texto),
+    filas.length ? h('div', { class: 'marco' }, h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, ['SKU', 'Caso', 'Tienda', 'Solución', 'Aprobación', 'Días reservado', 'En IWM', 'Mismo SKU', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, filas.map((f) => h('tr', {},
+        h('td', {}, h('b', {}, f.sku)), h('td', {}, f.notificacion), h('td', {}, f.tienda), h('td', {}, f.solucion || '—'),
+        h('td', {}, respuesta(f)), h('td', { class: 'num' }, f.dias ?? '—'), h('td', {}, f.iwm ? fecha(f.iwm) : 'No'),
+        h('td', {}, f.casos_mismo_sku > 1 ? `${f.casos_mismo_sku} casos, ${f.unidades} unid.` : '—'),
+        h('td', {}, accion ? accion(f) : null)))))) : h('p', { class: 'nota' }, 'Nada pendiente.'));
+  const reservar = (f) => (f.iwm ? null : h('button', { class: 'btn chico', type: 'button', onclick: intentar(() => hecho(url(f, 'reserva-iwm'), 'Reserva en IWM registrada.')) }, 'Ya la reservé en IWM'));
+  v.append(
+    seccion('Para despachar', 'Ya respondieron y aprobaron: despachar.', r.despachar, reservar),
+    seccion('Por reservar en IWM', 'Apartadas en el tablero mientras responde la ACM o el cliente. Resérvelas en IWM.', r.reservar, reservar),
+    seccion('Reservadas, esperando respuesta', 'Ya están en IWM; falta la ACM o el cliente.', r.esperando),
+    seccion('Por liberar en IWM', 'Se rechazaron, cambiaron de solución o vencieron: libere la pieza en IWM.', r.liberar,
+      (f) => h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(() => hecho(url(f, 'iwm-liberada'), 'Liberación registrada.')) }, 'Ya la liberé')),
+    seccion('Sin unidades libres', `Necesitan la pieza pero no quedan unidades en el inventario propio${r.inventario_fecha ? ` del ${fecha(r.inventario_fecha)}` : ' (sin cargar)'}.`, r.sin_unidades));
 }
 
 // Reemplazos aprobados: un correo por caso al equipo de soporte de Apple (alac_upgrades) con copia a ALAC Field Service.
@@ -1093,7 +1157,8 @@ function bloqueSoluciones(c, key, editable) {
   const caja = h('div', { class: 'bloque soluciones' }, h('h3', {}, 'Soluciones'));
   const recargar = async (msg) => { if (msg) aviso(msg); await cargarCasos(); pintarTabla(); insigniaCorreos(); abrirDetalle(key); };
   const url = `/api/cases/${encodeURIComponent(key)}`;
-  const enReemplazo = SOL_APRUEBA.includes(c.propuesta || '');
+  const solucion = c.aprobacion_cliente;
+  const enReemplazo = !!solucion;
   const enBodega = ['Recibido', 'En inventario', 'Inventario propio'].includes(c.llegada_fuente);
 
   // Recorrido del reemplazo: es una secuencia real (cada paso espera al anterior).
@@ -1101,37 +1166,47 @@ function bloqueSoluciones(c, key, editable) {
     const paso = (estado, titulo, detalle) => h('li', { class: `paso ${estado}` }, h('b', {}, titulo), h('span', {}, detalle));
     const acm = c.aprobacion_kam;
     const pasos = [];
+    // La reserva va primero: así dos casos que esperan aprobación no cuentan con la misma pieza.
+    const pasoReserva = () => {
+      if (!c.reserva_sku) return paso(c.sku_reemplazo ? 'actual' : 'espera', 'Reserva', c.sku_reemplazo ? 'Sin unidades libres' : 'Falta el SKU');
+      const n = c.reserva_at ? diasEntre(c.reserva_at, hoyISO()) : 0;
+      return paso('hecho', 'Reserva', `${c.reserva_sku}, hace ${n} día${n === 1 ? '' : 's'}. ${c.reserva_iwm ? `En IWM desde el ${fecha(c.reserva_iwm)}` : 'Falta en IWM'}`);
+    };
+    if (!enReemplazo) pasos.push(pasoReserva());
     if (enReemplazo) {
-      pasos.push(paso(c.sku_reemplazo ? 'hecho' : 'actual', 'Propuesto', c.sku_reemplazo ? `${c.propuesta}${c.reemplazo_tipo ? `: ${c.reemplazo_tipo}` : ''}, SKU ${c.sku_reemplazo}` : 'Falta el SKU'));
+      pasos.push(paso(c.sku_reemplazo ? 'hecho' : 'actual', 'Propuesto', c.sku_reemplazo ? `${solucion}${c.reemplazo_tipo ? `: ${c.reemplazo_tipo}` : ''}, SKU ${c.sku_reemplazo}` : `${solucion}: falta el SKU`));
+      pasos.push(pasoReserva());
       pasos.push(paso(acm === 'Aprobada' ? 'hecho' : acm === 'Rechazada' ? 'mal' : 'actual', 'ACM',
         acm === 'Pendiente' ? (c.kam_enviado ? `Pedida el ${fecha(c.kam_enviado)}` : 'Falta enviar el correo') : acm));
-      if (c.propuesta === 'Upgrade' || (c.confirmacion_cliente && c.confirmacion_cliente !== 'No requiere')) {
+      if (solucion === 'Upgrade' || (c.confirmacion_cliente && c.confirmacion_cliente !== 'No requiere')) {
         const cl = c.confirmacion_cliente;
         pasos.push(paso(cl === 'Aprobada' ? 'hecho' : cl === 'Rechazada' ? 'mal' : acm === 'Aprobada' ? 'actual' : 'espera', 'Cliente',
           cl === 'Pendiente' ? (acm === 'Aprobada' ? 'La tienda debe confirmar' : 'Después de la ACM') : cl));
       }
     }
     if (enReemplazo) {
-      const aprobado = acm === 'Aprobada' && (c.propuesta !== 'Upgrade' || c.confirmacion_cliente === 'Aprobada');
+      const sinCliente = solucion !== 'Upgrade' && (!c.confirmacion_cliente || c.confirmacion_cliente === 'No requiere');
+      const aprobado = acm === 'Aprobada' && (sinCliente || c.confirmacion_cliente === 'Aprobada');
       pasos.push(paso(c.apple_enviado ? 'hecho' : aprobado ? 'actual' : 'espera', 'Apple',
         c.apple_enviado ? `Correo a alac_upgrades el ${fecha(c.apple_enviado)}` : aprobado ? `Falta el correo a alac_upgrades${c.dispatch_id ? '' : ' (y el Dispatch ID)'}` : 'Después de las aprobaciones'));
     }
-    pasos.push(paso(c.reserva_sku ? 'hecho' : 'espera', 'Reserva', c.reserva_sku
-      ? `${c.reserva_sku}, ${c.reserva_correo ? `logística avisada el ${fecha(c.reserva_correo)}` : 'falta avisar a logística'}` : 'Sin reservar'));
-    pasos.push(paso(enBodega ? 'hecho' : 'espera', 'En bodega', enBodega ? 'Lista para despachar' : (c.kgb_match === 'guia_parte' || c.kgb_match === 'guia_sustituto' ? 'En tránsito' : 'Pendiente')));
+    pasos.push(paso(enBodega ? 'hecho' : 'espera', 'En bodega', enBodega ? (c.reemplazo_pendiente ? 'Apartada; falta aprobación' : 'Lista para despachar') : (c.kgb_match === 'guia_parte' || c.kgb_match === 'guia_sustituto' ? 'En tránsito' : 'Pendiente')));
     caja.append(h('ol', { class: 'pasos' }, pasos));
   }
 
   const lista = h('div', { class: 'candidatas' }, h('p', { class: 'nota' }, 'Consultando inventario y tránsito…'));
   const sku = h('input', { value: c.sku_reemplazo || '', maxlength: 60, placeholder: 'Ej. 661-12345', 'aria-label': 'SKU de reemplazo' });
-  const tipo = h('select', { 'aria-label': 'Tipo de reemplazo' }, SOL_APRUEBA.map((t) => h('option', { value: t, selected: t === (enReemplazo ? c.propuesta : solucionAprueba(c.option_short, null) || 'WUR') }, t)));
+  const tipo = h('select', { 'aria-label': 'Tipo de reemplazo' }, SOL_APRUEBA.map((t) => h('option', { value: t, selected: t === (solucion || 'WUR') }, t)));
   const motivo = h('select', { 'aria-label': 'Motivo del Upgrade' }, S.me.tipos_upgrade.map((t) => h('option', { value: t, selected: t === c.reemplazo_tipo }, t)));
   const campoMotivo = h('label', { class: 'campo' }, 'Motivo del Upgrade', motivo);
-  const verMotivo = () => { campoMotivo.hidden = tipo.value !== 'Upgrade'; };
+  const pedirCliente = h('input', { type: 'checkbox', checked: solucion === 'FG' && !!c.confirmacion_cliente && c.confirmacion_cliente !== 'No requiere' });
+  const campoCliente = h('label', { class: 'nota ancho' }, pedirCliente, ' Pedir confirmación del cliente (opcional; por ejemplo, un modelo de línea superior)');
+  const verMotivo = () => { campoMotivo.hidden = tipo.value !== 'Upgrade'; campoCliente.hidden = tipo.value !== 'FG'; };
   tipo.addEventListener('change', verMotivo); verMotivo();
 
   const pintar = (sug) => {
     vaciar(lista);
+    if ((sug.otros_mismo_sku || []).length) lista.append(h('div', { class: 'alerta ambar' }, `Otros casos esperan aprobación con este mismo SKU (${c.sku_reemplazo}): ${sug.otros_mismo_sku.join(', ')}.`));
     lista.append(h('p', { class: 'nota' }, `Inventario propio al ${sug.inventario_fecha ? fechaLarga(sug.inventario_fecha) : '(sin cargar)'}, KGB al ${sug.kgb_fecha ? fechaLarga(sug.kgb_fecha) : '(sin cargar)'}, ONHAND de CEVA al ${sug.ceva_fecha ? fechaLarga(sug.ceva_fecha) : '(sin cargar)'}.`));
     sug.candidatas.forEach((f) => {
       const clase = f.libres ? 'hay' : f.transito_qty || f.ceva ? 'viene' : 'nada';
@@ -1157,7 +1232,7 @@ function bloqueSoluciones(c, key, editable) {
             : (f.origen !== 'Pieza original' ? h('button', { class: 'btn sec chico', type: 'button', onclick: () => { sku.value = f.parte; sku.focus(); } }, 'Usar como reemplazo') : null),
           f.reservada_aqui
             ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => { await api('DELETE', `${url}/reserva`); await recargar('Reserva liberada.'); }) }, 'Liberar reserva')
-            : (f.libres && !c.reserva_sku ? h('button', { class: 'btn chico', type: 'button', onclick: intentar(async () => { await api('POST', `${url}/reserva`, { sku: f.parte }); await recargar('Pieza reservada. Envíe el correo a logística desde Correos.'); }) }, 'Reservar pieza') : null)) : null));
+            : (f.libres && !c.reserva_sku ? h('button', { class: 'btn chico', type: 'button', onclick: intentar(async () => { await api('POST', `${url}/reserva`, { sku: f.parte }); await recargar('Pieza reservada. Logística la ve en la pestaña Reservas.'); }) }, 'Reservar pieza') : null)) : null));
     });
   };
   const cargar = (extra) => intentar(async () => pintar(await api('GET', `${url}/sugerencias${extra ? `?sku=${encodeURIComponent(extra)}` : ''}`)))();
@@ -1166,15 +1241,20 @@ function bloqueSoluciones(c, key, editable) {
   if (editable) {
     caja.append(h('div', { class: 'proponer' },
       h('div', { class: 'form' },
-        h('label', { class: 'campo ancho' }, 'SKU de reemplazo', sku), h('label', { class: 'campo' }, 'Tipo', tipo), campoMotivo),
+        h('label', { class: 'campo ancho' }, 'SKU de reemplazo', sku), h('label', { class: 'campo' }, 'Tipo', tipo), campoMotivo, campoCliente),
       h('div', { class: 'acciones' },
         h('button', { class: 'btn sec', type: 'button', onclick: () => { if (sku.value.trim()) cargar(sku.value.trim()); else aviso('Escriba un SKU para consultarlo.', true); } }, 'Consultar SKU'),
         h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
           if (!sku.value.trim()) { aviso('Escriba o elija el SKU de reemplazo.', true); return; }
-          await api('PATCH', url, { propuesta: tipo.value, sku_reemplazo: sku.value, reemplazo_tipo: tipo.value === 'Upgrade' ? motivo.value : '' });
+          const body = { propuesta: tipo.value, sku_reemplazo: sku.value, reemplazo_tipo: tipo.value === 'Upgrade' ? motivo.value : '' };
+          if (tipo.value === 'FG') {
+            const yaConfirmo = c.confirmacion_cliente === 'Aprobada' && solucion === 'FG' && sku.value.trim().toUpperCase() === c.sku_reemplazo;
+            if (!yaConfirmo) body.confirmacion_cliente = pedirCliente.checked ? 'Pendiente' : 'No requiere';
+          }
+          await api('PATCH', url, body);
           await recargar('Reemplazo propuesto. Queda pendiente de la ACM: el correo está en Correos.');
         }) }, 'Proponer reemplazo')),
-      h('p', { class: 'nota' }, 'La ACM aprueba WUR, Upgrade y FG. El Upgrade (color, almacenamiento o modelo superior) además lo confirma el cliente de la tienda. Reservar aparta la pieza mientras llegan las aprobaciones. Con las aprobaciones, el correo a Apple (alac_upgrades) queda en Correos; necesita el Dispatch ID del caso.')));
+      h('p', { class: 'nota' }, 'La ACM aprueba WUR, Upgrade y FG. El Upgrade (color, almacenamiento o modelo superior) además lo confirma el cliente de la tienda; en FG esa confirmación es opcional. Reservar aparta la pieza mientras llegan las aprobaciones. Con las aprobaciones, el correo a Apple (alac_upgrades) queda en Correos; necesita el Dispatch ID del caso.')));
   }
   return caja;
 }
@@ -1238,6 +1318,7 @@ async function panelKgbColombia() {
 
 // ------------------------------------------------------------------ compras en Miami (bloque B3)
 function bloqueMiami(c) {
+  const puedeComprar = () => !!S.me.puede_comprar;
   const activaCaso = c.compra_miami;
   const sugerido = activaCaso ? (activaCaso.proveedor || 'Miami')
     : (c.propuesta === 'CEVA Colombia' || (c.ceva && c.propuesta !== 'Miami' && c.option_jenny !== 'Miami') ? 'CEVA Colombia' : 'Miami');
@@ -1246,7 +1327,7 @@ function bloqueMiami(c) {
   intentar(async () => {
     const r = await api('GET', `/api/cases/${encodeURIComponent(c.key_notif)}/miami`);
     const activa = r.compras.find((x) => x.estado === 'Comprada');
-    const editable = puedeEditar();
+    const editable = puedeComprar();
     if (activa) {
       caja.append(h('dl', { class: 'datos' },
         dato('Proveedor', activa.proveedor || 'Miami'),
@@ -1622,8 +1703,7 @@ async function pintarCargas() {
     tarjeta('ceva', 'ONHAND de CEVA Colombia', 'Lo que CEVA Colombia nos puede vender (archivo ONHANDCEVA: SKU y ONHAND-REAL, o Qty On Hand y Qty Allocated). No es inventario propio: el tablero avisa qué casos, o sus sustitutos oficiales, puede surtir CEVA. Reemplaza al anterior.', true),
     tarjeta('inventario', 'Inventario propio', 'Nuestro inventario en bodega (on hand). Acepta columnas como Parte o Material, y Cantidad, Libre utilización u On hand; la bodega es opcional. Reemplaza al anterior y guarda la foto del día.', true, true),
     tarjeta('precios', 'Precios', 'Archivo de precios en COP (tabla dinámica "Average of Precio" o columnas Precio de inventario e intercambio). Cada caso se valora a stocking.', false, true),
-    tarjeta('sustitutos', 'Sustitutos oficiales', 'Listado oficial de sustitutos de Apple (.xlsx). Toma R1 y R2 de cada parte; ignora las filas marcadas para borrar y las R0. Reemplaza al listado anterior y al sustituto del Parts Data.', false),
-    tarjeta('partes', 'Parts Data (descripciones)', 'Parts Data de Apple (.xlsx). Solo se usa para la descripción de la parte; el sustituto sale del listado oficial. Tarda cerca de un minuto.', false),
+    tarjeta('sustitutos', 'Sustitutos oficiales', 'Listado oficial de sustitutos de Apple (.xlsx). Toma R1 y R2 de cada parte; ignora las filas marcadas para borrar y las R0. Reemplaza al listado anterior.', false),
     tarjeta('shipto', 'Tiendas', 'Archivo ASPs-Ingram-SHIPTO: shipto, nombre, ciudad, Service manager (para) y Coordinador (copia). No se guardan direcciones.', false, true)));
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Historial de cargas'), h('div', { id: 'historial' })));
   pintarHistorial();
@@ -1637,7 +1717,6 @@ function resumenCarga(kind, r) {
   if (kind === 'openorders') return `Open Orders del ${fecha(r.fecha)}: ${r.lineas} líneas de ${r.ordenes} órdenes (${r.unidades} unid.), ${r.nuevas} nuevas, ${r.salieron} salieron, ${r.sin_fecha} sin fecha de salida.${r.columnas_nuevas.length ? ` ATENCIÓN, columnas nuevas en el archivo: ${r.columnas_nuevas.join(', ')}.` : ''}`;
   if (kind === 'precios') return `${r.partes} partes con precio, ${r.con_exchange} con precio exchange.`;
   if (kind === 'sustitutos') return `${r.sustitutos} sustitutos vigentes de ${r.partes} partes (${r.ignoradas} filas ignoradas: R0 o marcadas para borrar).`;
-  if (kind === 'partes') return `${r.partes} partes, ${r.con_sustituto} con sustituto oficial.`;
   return `${r.tiendas} tiendas cargadas${r.inactivas_omitidas ? ` (${r.inactivas_omitidas} inactivas omitidas)` : ''}${r.con_copia ? ', con correo y copia' : ''}.`;
 }
 
@@ -1661,7 +1740,7 @@ async function pintarAdmin() {
   const nu = { username: h('input', { maxlength: 64 }), full_name: h('input', { maxlength: 120 }),
     role: h('select', {}, S.me.roles.map((r) => h('option', { value: r, selected: r === 'atencion' }, ROL_NOMBRE[r] || r))), password: h('input', { type: 'password', autocomplete: 'new-password' }) };
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Usuarios'),
-    h('p', {}, 'Administrador: todo, incluida esta pestaña. Supervisor (bodega, abastecimiento y atención): gestiona casos, registra recepción y despacho, aprueba solicitudes de fechas, ve los reportes del SOW y carga backlog, KGB, Open Orders e inventario. Comprador: gestiona casos, recepción y despacho, compras en Miami y CEVA, ve abastecimiento e indicadores, y carga KGB, Open Orders, precios y Parts Data. Atención al cliente: carga todos los archivos, ve casos, abastecimiento, indicadores y precios (para proponer la solución más barata), comenta y registra los correos a las tiendas. Logística: solo ve los casos (sin precios), comenta y confirma las reservas en IWM. La ACM y las tiendas ya no entran a la app: ven sus casos en Power BI. Las contraseñas nuevas o restablecidas obligan a cambiarlas en el siguiente ingreso.'),
+    h('p', {}, 'Administrador: todo, incluida esta pestaña. Supervisor (bodega, abastecimiento y atención): gestiona casos, registra recepción y despacho, aprueba solicitudes de fechas, ve los reportes del SOW y carga backlog, KGB, Open Orders e inventario. Comprador: gestiona casos, recepción y despacho, compras en Miami y CEVA, ve abastecimiento e indicadores, y carga KGB, Open Orders y precios. Atención al cliente: hace la gestión del backlog (menos el motivo), es la encargada de los correos, carga los archivos y ve abastecimiento, indicadores y precios. No registra compras. Logística: ve solo la pestaña Reservas (sin precios) y marca lo reservado o liberado en IWM. La ACM y las tiendas ya no entran a la app: ven sus casos en Power BI. Las contraseñas nuevas o restablecidas obligan a cambiarlas en el siguiente ingreso.'),
     h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Usuario', 'Nombre', 'Rol', 'Activo', 'Estado', ''].map((t) => h('th', {}, t)))),
       h('tbody', {}, usuarios.map((u) => {
         const rol = h('select', { class: 'solo', onchange: intentar(async (ev) => { await api('PATCH', `/api/users/${u.id}`, { role: ev.target.value }); aviso('Rol actualizado.'); }) },
@@ -1716,6 +1795,20 @@ async function pintarAdmin() {
     }) }, 'Agregar día')),
     cfg.festivos_extra.map((x) => h('div', { class: 'acciones' }, `${fechaLarga(x.day)} ${x.name || ''}`,
       h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => { await api('DELETE', `/api/holidays/${x.day}`); pintarAdmin(); }) }, 'Quitar')))));
+
+  const gl = await api('GET', '/api/golive');
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Go live: empezar con nuestros datos'),
+    gl.hecho ? [h('p', {}, `Hecho el ${gl.hecho.replace('T', ' ').slice(0, 16)} por ${gl.por}. Solo se hace una vez.`),
+      h('div', { class: 'acciones' }, h('a', { class: 'btn sec', href: '/api/golive/archivo' }, 'Descargar el archivo (.zip)'))]
+      : [h('p', {}, `Archiva en un .zip los casos (hoy hay ${gl.casos}), su gestión y las cargas diarias (backlog, KGB, Open Orders, inventario y CEVA), y deja el tablero vacío. Se conservan usuarios, parámetros, festivos, precios, sustitutos, tiendas y contactos. Se hace una sola vez y no se puede deshacer desde la app.`),
+        h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
+          if (!confirm('¿Está seguro de archivar la información y empezar de cero? Solo se hace una vez.')) return;
+          const t = prompt('Para confirmar, escriba ARCHIVAR');
+          if (t === null) return;
+          await api('POST', '/api/golive', { confirmacion: t });
+          alert('Listo: la información quedó archivada. Cargue ahora los archivos de Ingram.');
+          location.reload();
+        }) }, 'Archivar y empezar'))]));
 
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Bitácora'),
     h('p', {}, 'Registro de solo lectura: ingresos, cargas, cambios de casos, correos y administración. No se puede editar ni borrar desde la app.'),

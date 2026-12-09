@@ -75,7 +75,7 @@ muestra lo permitido.
 | Correos a tiendas, contactos y asociación de tiendas | Sí | Sí | No | Sí | No |
 | Cargar backlog e inventario | Sí | Sí | No | Sí | No |
 | Cargar KGB, Open Orders y ONHAND de CEVA | Sí | Sí | Sí | Sí | No |
-| Cargar precios, sustitutos y Parts Data | Sí | No | Sí | Sí | No |
+| Cargar precios y sustitutos | Sí | No | Sí | Sí | No |
 | Cargar archivo de tiendas | Sí | Sí | No | Sí | No |
 | Usuarios, parámetros, festivos, bitácora | Sí | No | No | No | No |
 
@@ -126,7 +126,7 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 | Gestión del equipo | `comments`, `notas_leidas`, `solicitudes_fecha`, `lotes`, `guide_arrivals`, `emails_log` | Las escriben los usuarios desde la app. Los comentarios no se pueden editar ni borrar (triggers). |
 | Datos de Apple | `kgb`, `open_orders`, `open_order_history` | Cada carga reemplaza el KGB y el Open Orders vigentes; el historial de Open Orders acumula una foto por día. |
 | Abastecimiento | `inventario`, `inventario_history`, `ceva_onhand`, `miami_purchases` | El inventario propio y el ONHAND de CEVA Colombia se reemplazan en cada carga (el inventario guarda su foto diaria). Las compras (Miami o CEVA Colombia, columna `proveedor`) se registran a mano. |
-| Maestros | `prices`, `parts`, `sustitutos`, `shipto`, `shipto_alias`, `holidays_extra`, `settings` | Precios y Parts Data se reemplazan completos en cada carga. Las tiendas se actualizan una por una. Lo demás se edita en Administración. |
+| Maestros | `prices`, `parts`, `sustitutos`, `shipto`, `shipto_alias`, `holidays_extra`, `settings` | Los precios se reemplazan completos en cada carga. Las tiendas se actualizan una por una. Lo demás se edita en Administración. |
 | Publicación | `caso_calculado` | La reconstruye la app (no se edita a mano): una fila por caso para Power BI. |
 | Acceso y control | `users`, `sessions`, `user_shipto` (sin uso desde que las tiendas salieron de la app), `loads`, `audit_log`, `contactos`, `case_locks` | `audit_log` es la bitácora: no se puede editar ni borrar (triggers). `loads` registra cada archivo cargado. |
 
@@ -293,7 +293,6 @@ una referencia corta que la pantalla le muestra al usuario. Con esa referencia s
 | ONHAND de CEVA Colombia | Diario | Reemplaza lo que CEVA nos puede vender (SKU y ONHAND-REAL) |
 | Sustitutos oficiales de Apple | Ocasional | Reemplaza el listado de sustitutos (R1 y R2 vigentes) |
 | Precios | Ocasional | Reemplaza todos los precios |
-| Parts Data de Apple | Ocasional | Reemplaza descripciones y sustitutos oficiales |
 | Tiendas (ship-to) | Ocasional | Actualiza nombre, ciudad, correo y copia de cada tienda |
 
 ---
@@ -302,7 +301,7 @@ una referencia corta que la pantalla le muestra al usuario. Con esa referencia s
 
 | Parámetro | Por defecto | Nota |
 |---|---|---|
-| Cliente KGB | código de cliente actual | Varios separados por coma |
+| Cliente KGB | 1919847 (Ingram Micro SAS) | Varios separados por coma |
 | Tolerancia del plazo | 2 | Días después de la ETA para alertas |
 | Tolerancia en días hábiles | 0 | 0 = calendario, 1 = hábiles |
 | Garantías exchange | OO | Garantías que se pagan a precio exchange |
@@ -336,7 +335,7 @@ src/backlog_asp/
   application/             casos de uso
     puertos.py             interfaz de la conexión que necesitan los casos de uso
     contexto.py            foto de datos por petición y listado de casos
-    cargas.py              carga de backlog, precios, Parts Data y tiendas
+    cargas.py              carga de backlog, precios, sustitutos y tiendas
     abastecimiento.py      carga de KGB y Open Orders, abastecimiento por parte
     inventario.py          carga del inventario propio y asignación a casos
     gestion.py             cambios, solicitudes, avisos y selección múltiple
@@ -378,3 +377,19 @@ usuario necesita permiso `CREATE SCHEMA`.
 
 Para probar con archivos reales: definir `BACKLOG_TEST_BACKLOG` y `BACKLOG_TEST_KGB` con sus rutas.
 La variable `BACKLOG_HOY` fija la fecha de "hoy" y existe solo para pruebas.
+
+## Cambios del 8 de diciembre de 2026 (reemplazan lo anterior donde difiera)
+
+- **Servicio al cliente (atención)** gestiona los casos (todo menos el motivo del backlog) y es la encargada de los correos.
+  No registra compras.
+- **WUR, Upgrade y FG** quedan esperando a la ACM aunque la solución venga de Apple y nadie la haya cambiado. Al correo de
+  la ACM solo entran los que tienen SKU de reemplazo.
+- **Confirmación del cliente:** obligatoria en Upgrade; opcional en FG (se marca al proponerlo o en Gestión). Si se pide,
+  el caso no se despacha ni va a Apple hasta que el cliente apruebe.
+- **Correo a la ACM:** al descargarlo queda guardado en Correos hasta pulsar «Borrar».
+- **Pestaña Reservas** (logística, supervisor, administrador): por reservar o liberar en IWM, días reservados y lo aprobado
+  para despachar.
+- **Go live** (Administración, una sola vez): archiva en `data/archivo/` (o `BACKLOG_ARCHIVE_DIR`) y vacía casos, gestión
+  y cargas diarias. TI debe incluir esa carpeta en sus respaldos.
+- Se quitó la carga del Parts Data.
+

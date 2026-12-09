@@ -8,7 +8,8 @@ from ..domain.errores import ErrorNegocio
 from ..domain.gestion import recepcion
 from ..domain.partes import norm_part
 from . import acceso, bloqueos, contexto, gestion
-from .auditoria import audit, now_iso
+from .auditoria import audit, get_settings, now_iso
+from .casos_csv import celda
 
 
 def detalle(conn, user, key: str) -> dict:
@@ -20,9 +21,10 @@ def detalle(conn, user, key: str) -> dict:
     pnorm = norm_part(case["assembly"])
     guide_rows = [r for tk in case["tracking_list"] for r in ctx.kgb_by_trk.get(tk, [])]
     rel = {pnorm} | {norm_part(s) for s in case["subs_list"]} | {norm_part(s) for s in case["sustitutos_oficiales"]}
+    desde = get_settings(conn).get("golive_at", "")      # lo anterior al go live queda en la base, no en pantalla
     historial, auditoria = conn.select_many([
         ("SELECT file_date, field, old, new FROM case_history WHERE key_notif=? ORDER BY id DESC", (key,)),
-        ("SELECT TOP 50 at, username, detail FROM audit_log WHERE target=? AND action='case_update' ORDER BY id DESC", (key,)),
+        ("SELECT TOP 50 at, username, detail FROM audit_log WHERE target=? AND action='case_update' AND at>=? ORDER BY id DESC", (key, desde)),
     ])
     return {
         "caso": case,
@@ -120,17 +122,11 @@ EXPORT_COLS = ["key_notif", "list_name", "ship_to", "assembly", "description", "
                "repair_strategy", "kgb_match", "kgb_edd", "nivel", "source_status", "closed_on", "close_reason", "propuesta", "sku_reemplazo", "motivo", "fecha_resolucion"]
 
 
-def _cell(v):
-    """Evita inyección de fórmulas al abrir el CSV en Excel."""
-    s = "" if v is None else str(v)
-    return "'" + s if s[:1] in ("=", "+", "-", "@", "\t", "\r") else s
-
-
 def exportar_csv(conn, user, ctx) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(EXPORT_COLS + ["alertas"])
     for c in contexto.load_cases(conn, ctx, include_closed=True, closed_days=3650):
-        w.writerow([_cell(c.get(k)) for k in EXPORT_COLS] + [_cell(" | ".join(a["text"] for a in c["alerts"]))])
+        w.writerow([celda(c.get(k)) for k in EXPORT_COLS] + [celda(" | ".join(a["text"] for a in c["alerts"]))])
     audit(conn, user, "export", "cases.csv")
     return "﻿" + buf.getvalue()

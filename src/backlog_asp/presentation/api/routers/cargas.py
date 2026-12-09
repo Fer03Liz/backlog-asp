@@ -16,7 +16,6 @@ CARGADORES = {
     "inventario": lambda conn, data, name, fecha, user: inventario.load_inventario(conn, data, name, fecha, user),
     "ceva": lambda conn, data, name, fecha, user: ceva.load_ceva(conn, data, name, fecha, user),
     "precios": lambda conn, data, name, fecha, user: cargas.load_prices(conn, data, name, user),
-    "partes": lambda conn, data, name, fecha, user: cargas.load_parts(conn, data, name, user),
     "sustitutos": lambda conn, data, name, fecha, user: cargas.load_sustitutos(conn, data, name, user),
     "shipto": lambda conn, data, name, fecha, user: cargas.load_shipto(conn, data, name, user),
 }

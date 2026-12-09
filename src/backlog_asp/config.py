@@ -29,6 +29,10 @@ STATIC_DIR = PACKAGE_DIR / "presentation" / "static"
 _log_dir = Path(os.environ.get("BACKLOG_LOG_DIR") or "data/logs")
 LOG_DIR = _log_dir if _log_dir.is_absolute() else PROJECT_DIR / _log_dir
 
+# Archivo del go live (copia de los datos anteriores al arranque).
+_arch = Path(os.environ.get("BACKLOG_ARCHIVE_DIR") or "data/archivo")
+ARCHIVE_DIR = _arch if _arch.is_absolute() else PROJECT_DIR / _arch
+
 # Solo escucha en este equipo. Abrirlo a la red requiere aprobación de TI,
 # HTTPS y un proxy inverso (ver README, sección "Uso en equipo").
 HOST = "127.0.0.1"

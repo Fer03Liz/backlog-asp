@@ -21,7 +21,7 @@ import pandas as pd  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backlog_asp import config  # noqa: E402
-from backlog_asp.application import sesiones  # noqa: E402
+from backlog_asp.application import reemplazos, sesiones  # noqa: E402
 from backlog_asp.infrastructure import database, esquema  # noqa: E402
 from backlog_asp.presentation.api.app import create_app  # noqa: E402
 
@@ -60,7 +60,7 @@ def _backlog(n=40, desde=0) -> pd.DataFrame:
 def _kgb() -> pd.DataFrame:
     return pd.DataFrame([{
         "TRACKING_NR": f"ACSP{100000 + i % 8}", "PROD_ID": f"661-{40000 + i % 12}", "EDD": pd.Timestamp(HOY + timedelta(days=i % 4)),
-        "CUST_ID": "460241" if i % 5 else "999999", "STATUS_DESC": "In Transit", "CURRENT_EVENT": "Shipment Delay" if i == 3 else "Departed",
+        "CUST_ID": "1919847" if i % 5 else "999999", "STATUS_DESC": "In Transit", "CURRENT_EVENT": "Shipment Delay" if i == 3 else "Departed",
         "DELIVERY_ID": f"D{i}", "DELIVERY_QTY": 1 + i % 2, "POSO_NR": f"SO{i % 10}", "POSO_ITEM_NR": f"{10 * (i % 3 + 1)}",
         "SHIP_TO_COUNTRY_CD": "CO" if i % 5 else "MX",
     } for i in range(30)])
@@ -68,7 +68,7 @@ def _kgb() -> pd.DataFrame:
 
 def _open_orders() -> pd.DataFrame:
     return pd.DataFrame([{
-        "Cust Num": "460241", "Sales Ord#": f"SO{i}", "Item": "10", "Material Num": f"661-{40000 + i % 12}",
+        "Cust Num": "1919847", "Sales Ord#": f"SO{i}", "Item": "10", "Material Num": f"661-{40000 + i % 12}",
         "Remaining Qty": 2, "Status": "Backorder", "Recovery ETA": f"Recovery Date: 2026-Nov-{i % 20 + 1}",
         "Cust. PO num.": "12345" if i % 2 else "CHANNELFOC_X",
     } for i in range(15)])
@@ -222,14 +222,15 @@ def test_flujo_completo(app):
     assert c.patch(f"/api/cases/{kn}", json={"estado": "Cotización enviada"}, headers=H).status_code == 422
     assert c.patch(f"/api/cases/{kn}", json={"estado": antes, "novedad_despacho": ""}, headers=H).status_code == 200
 
-    # Atención no edita casos pero carga todos los archivos; el comprador registra el despacho una vez y pide el cambio;
+    # Atención gestiona casos (sin el motivo) y carga todos los archivos; el comprador registra el despacho una vez y pide el cambio;
     # el supervisor aprueba (el comprador no) y la administración sigue siendo solo del admin
     cl, hl = entrar(app, "atencion.test", "ClaveAtencion2026")
-    assert cl.patch(f"/api/cases/{key}", json={"estado": "Despachado"}, headers=hl).status_code == 403
+    assert cl.patch(f"/api/cases/{key}", json={"motivo": "Pico de demanda"}, headers=hl).status_code == 403
     assert cl.post("/api/upload/kgb", files={"file": ("kgb.csv", b"a,b\n1,2")}, headers=hl).status_code == 400   # pasa el permiso; el archivo no es un KGB
     assert cl.get("/api/users").status_code == 403
     perfil_a = cl.get("/api/me").json()
-    assert perfil_a["puede_correos"] and not perfil_a["puede_editar"] and "shipto" in perfil_a["cargas"] and len(perfil_a["cargas"]) == 9
+    assert perfil_a["puede_correos"] and perfil_a["puede_editar"] and not perfil_a["puede_motivo"] and not perfil_a["puede_comprar"]
+    assert "shipto" in perfil_a["cargas"] and len(perfil_a["cargas"]) == 8
     assert cl.get("/api/emails").status_code == 200 and cl.get("/api/tienda/casos").status_code == 404
     assert cl.post(f"/api/cases/{key}/comments", json={"text": "Nota de atención"}, headers=hl).status_code == 200
     ce, he = entrar(app, "comprador.test", "ClaveCompra2026")
@@ -354,8 +355,7 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert c.patch(f"/api/cases/{k1}", json={"aprobacion_kam": "Aprobada"}, headers=H).status_code == 200
     grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
     assert "Confirme con su cliente" in grupo["body"] and "Modelo superior" in grupo["body"] and grupo["conteo"]["confirmar"] >= 1
-    # reservar: solo quien gestiona; el correo al jefe de logística sale con el SKU
-    assert ca.post(f"/api/cases/{k1}/reserva", json={"sku": "661-40001"}, headers=ha).status_code == 403
+    # reservar: quien gestiona (incluida servicio al cliente); el correo al jefe de logística sale con el SKU
     assert c.post(f"/api/cases/{k1}/reserva", json={"sku": "661-77777"}, headers=H).status_code == 409   # sin unidades libres
     assert c.post(f"/api/cases/{k1}/reserva", json={"sku": "661-40001"}, headers=H).status_code == 200
     caso = c.get(f"/api/cases/{k1}").json()["caso"]
@@ -388,7 +388,7 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert cc.post(f"/api/cases/{k2}/miami", json={"fecha_compra": HOY.isoformat()}, headers=hc).status_code == 423
     prev = cc.post("/api/lote/vista-previa", json={"keys": [k2], "cambios": {"estado": "En gestión"}}, headers=hc)
     assert prev.status_code == 200 and prev.json()["omitidos"] and "Admin Prueba" in prev.json()["omitidos"][0]["motivo"]
-    assert ca.post(f"/api/cases/{k2}/abrir", headers=ha).status_code == 403          # atención no gestiona casos
+    assert ca.post(f"/api/cases/{k2}/abrir", headers=ha).json()["bloqueado"]          # atención también gestiona: respeta el bloqueo
     assert cc.post(f"/api/cases/{k2}/liberar", json={"forzar": True}, headers=hc).status_code == 403
     assert c.post(f"/api/cases/{k2}/abrir", headers=H).json()["bloqueado"] is False   # renovar no cambia nada
     assert c.post(f"/api/cases/{k2}/liberar", json={}, headers=H).status_code == 200
@@ -645,7 +645,8 @@ def test_ceva_colombia(app):
     assert eta > HOY and eta.weekday() < 5                         # llegada: la compra + 2 días hábiles de Colombia
     caso = c.get(f"/api/cases/{k}").json()["caso"]
     assert caso["llegada_fuente"] == "Compra CEVA" and caso["compra_miami"]["proveedor"] == "CEVA Colombia"
-    assert not any(a["code"] == "CEVA_DISPONIBLE" for a in caso["alerts"]) and caso["aprobacion_kam"] == "No requiere"
+    assert not any(a["code"] == "CEVA_DISPONIBLE" for a in caso["alerts"]) 
+    assert caso["aprobacion_kam"] == ("Pendiente" if caso["aprobacion_cliente"] else "No requiere")
     assert c.post(f"/api/cases/{k}/miami", json={"proveedor": "Miami", "fecha_compra": HOY.isoformat()}, headers=H).status_code == 409
     listado = c.get("/api/miami").json()
     assert any(x["proveedor"] == "CEVA Colombia" and x["key_notif"] == k for x in listado["compras"])
@@ -663,7 +664,7 @@ def test_sustituto_oficial_sin_aprobacion(app):
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
     casos = c.get("/api/cases").json()["casos"]
     x = next(x for x in casos if x["assembly"] == "661-40001" and x["pendiente"] and not x["fecha_despacho"]
-             and x["aprobacion_kam"] == "No requiere" and not x.get("propuesta"))
+             and not x.get("propuesta"))
     k = x["key_notif"]
     assert x["sustitutos_oficiales"] == ["661-49001", "661-49002"]
     r = c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "sku_reemplazo": "661-55555"}, headers=H)
@@ -675,7 +676,7 @@ def test_sustituto_oficial_sin_aprobacion(app):
     assert caso["sustituto_disponible"] and any(s["parte"] == "661-49002" and s["ceva"] == 5 for s in caso["sustitutos_disponibles"])
     # un sustituto oficial no se manda a aprobar como reemplazo
     otro = next(y for y in c.get("/api/cases").json()["casos"] if y["assembly"] == "661-40001" and y["key_notif"] != k
-                and y["pendiente"] and not y["fecha_despacho"] and not y.get("propuesta") and y["aprobacion_kam"] == "No requiere")
+                and y["pendiente"] and not y["fecha_despacho"] and not y.get("propuesta"))
     r = c.patch(f"/api/cases/{otro['key_notif']}", json={"propuesta": "WUR", "sku_reemplazo": "661-49001"}, headers=H)
     assert r.status_code == 422 and "sustituto oficial" in r.text
     # guardar otros campos no vuelve a validar el sustituto ya elegido
@@ -743,10 +744,10 @@ def test_correos_apple(app):
     assert c.patch(f"/api/cases/{upg}", json={"confirmacion_cliente": "Aprobada", "dispatch_id": "G222"}, headers=H).status_code == 200
     g = next(x for x in c.get("/api/emails-apple").json()["correos"] if x["key"] == upg)
     assert "opción (Cambio de Color)" in g["body"] and g["falta"] == []
-    # atención al cliente registra correos, pero no edita casos (el Dispatch ID lo pone quien gestiona)
+    # servicio al cliente gestiona el caso, incluido el Dispatch ID del correo a Apple
     ca, HA = entrar(app, _usuario("atencion", "Atención Apple", "ClaveAtencion2032"), "ClaveAtencion2032")
     assert ca.get("/api/emails-apple").status_code == 200
-    assert ca.patch(f"/api/cases/{upg}", json={"dispatch_id": "G9"}, headers=HA).status_code == 403
+    assert ca.patch(f"/api/cases/{upg}", json={"dispatch_id": "G9"}, headers=HA).status_code == 200
 
 
 def test_version_errores_y_diagnostico(app, tmp_path, monkeypatch):
@@ -792,7 +793,7 @@ def test_matriz_de_roles(app):
     km = c.get("/api/me").json()
     assert "reportes" in km["pestanas"] and "admin" in km["pestanas"]
     pestanas = {r: roles[r][0].get("/api/me").json()["pestanas"] for r in roles}
-    assert pestanas["logistica"] == ["casos", "usuario"]
+    assert pestanas["logistica"] == ["reservas", "usuario"]
     assert "reportes" not in pestanas["atencion"] and "reportes" not in pestanas["comprador"] and "reportes" in pestanas["supervisor"]
     assert "correos" not in pestanas["comprador"] and "correos" in pestanas["atencion"]
     assert set(pestanas["atencion"]) >= {"partes", "indicadores", "cargas", "contactos"}
@@ -827,3 +828,109 @@ def test_matriz_de_roles(app):
     cc, _ = roles["comprador"]
     assert cc.get("/api/emails").status_code == 403 and cc.get("/api/contactos").status_code == 403
     assert cc.get("/api/kpis").status_code == 200
+
+
+def test_aprobacion_siempre_y_reservas_iwm(app):
+    """Apple marca WUR/FG/Upgrade: queda por aprobar sin cambiar nada. Reserva primero, logística la ve y luego despacha."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    casos = c.get("/api/cases").json()["casos"]
+    k, otro = [x["key_notif"] for x in casos if x["pendiente"] and not x["fecha_recepcion"] and not x.get("reserva_sku")
+               and x["assembly"] != "661-40005"][:2]
+    conn = database.connect()
+    try:
+        for key in (k, otro):
+            conn.execute("UPDATE cases SET option_jenny='WUR', propuesta=NULL, sku_reemplazo=NULL, aprobacion_kam='No requiere', "
+                         "confirmacion_cliente='No requiere', estado='Nuevo', reserva_por=NULL, kam_enviado=NULL WHERE key_notif=?", (key,))
+        conn.execute("UPDATE cases SET reserva_sku=NULL, reserva_por='Liberada' WHERE reserva_sku IS NOT NULL")
+        conn.execute("DELETE FROM inventario")        # una sola unidad del SKU que van a pedir dos casos
+        conn.execute("INSERT INTO inventario(part, part_norm, cantidad, file_date) VALUES('661-40005', '661-40005', 1, ?)", (HOY.isoformat(),))
+        reemplazos.sincronizar_reservas(conn, None)
+        conn.commit()
+    finally:
+        conn.close()
+    x = c.get(f"/api/cases/{k}").json()["caso"]
+    assert x["aprobacion_cliente"] == "WUR" and x["aprobacion_kam"] == "Pendiente" and x["estado"] == "En autorización"
+    assert k in c.get("/api/emails-internos").json()["sin_sku"]
+    # dos casos piden el mismo SKU y solo hay una unidad
+    for key in (k, otro):
+        assert c.patch(f"/api/cases/{key}", json={"sku_reemplazo": "661-40005"}, headers=H).status_code == 200
+    cl, HL = entrar(app, _usuario("logistica", "Logi Reservas", "ClaveLogiRes2033"), "ClaveLogiRes2033")
+    r = cl.get("/api/reservas").json()
+    fila = next(f for f in r["reservar"] if f["key"] in (k, otro))
+    assert fila["casos_mismo_sku"] >= 2 and fila["unidades"] == 1 and fila["dias"] == 0
+    primero = fila["key"]
+    segundo = otro if primero == k else k
+    assert segundo in {f["key"] for f in r["sin_unidades"]}
+    assert c.get(f"/api/cases/{segundo}/sugerencias").json()["otros_mismo_sku"]
+    assert cl.post(f"/api/cases/{primero}/reserva-iwm", headers=HL).status_code == 200
+    assert primero in {f["key"] for f in cl.get("/api/reservas").json()["esperando"]}
+    # la ACM aprueba: sale para despachar
+    assert c.patch(f"/api/cases/{primero}", json={"aprobacion_kam": "Aprobada"}, headers=H).status_code == 200
+    assert primero in {f["key"] for f in cl.get("/api/reservas").json()["despachar"]}
+    # si se rechaza: hay que liberarla en IWM y la unidad pasa al otro caso
+    assert c.patch(f"/api/cases/{primero}", json={"aprobacion_kam": "Rechazada"}, headers=H).status_code == 200
+    r = cl.get("/api/reservas").json()
+    assert primero in {f["key"] for f in r["liberar"]} and segundo in {f["key"] for f in r["reservar"]}
+    assert cl.post(f"/api/cases/{primero}/iwm-liberada", headers=HL).status_code == 200
+    assert primero not in {f["key"] for f in cl.get("/api/reservas").json()["liberar"]}
+
+
+def test_correo_acm_se_guarda_hasta_borrarlo(app):
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    antes = {g["id"] for g in c.get("/api/emails-guardados").json()}
+    k = next(x["key_notif"] for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x.get("propuesta"))
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "FG", "sku_reemplazo": "661-40009"}, headers=H).status_code == 200
+    original = c.post("/api/emails-internos/acm", headers=H).content
+    nuevo = next(g for g in c.get("/api/emails-guardados").json() if g["id"] not in antes)
+    assert k in nuevo["casos"]
+    assert c.get(f"/api/emails-guardados/{nuevo['id']}/descargar").content == original
+    assert c.delete(f"/api/emails-guardados/{nuevo['id']}", headers=H).status_code == 200
+    assert nuevo["id"] not in {g["id"] for g in c.get("/api/emails-guardados").json()}
+
+
+def test_fg_confirmacion_del_cliente_opcional(app):
+    """FG se despacha con la ACM sola; si el equipo pide la confirmación del cliente, también la espera."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    k = next(x["key_notif"] for x in c.get("/api/cases").json()["casos"]
+             if x["pendiente"] and not x.get("propuesta") and not x["fecha_despacho"] and x.get("aprobacion_kam") in (None, "No requiere"))
+
+    def caso(**cambios):
+        if cambios:
+            assert c.patch(f"/api/cases/{k}", json=cambios, headers=H).status_code == 200
+        return c.get(f"/api/cases/{k}").json()["caso"]
+
+    # el formulario envía la confirmación sin tocar: en Upgrade se pide sola, en FG no
+    x = caso(propuesta="Upgrade", sku_reemplazo="661-40009", confirmacion_cliente="No requiere", aprobacion_kam="No requiere")
+    assert x["confirmacion_cliente"] == "Pendiente" and x["aprobacion_kam"] == "Pendiente"
+    x = caso(propuesta="FG")
+    assert x["confirmacion_cliente"] == "No requiere"
+    x = caso(aprobacion_kam="Aprobada")
+    assert not x["reemplazo_pendiente"] and reemplazos.aprobado(x)
+    x = caso(confirmacion_cliente="Pendiente")
+    assert x["reemplazo_pendiente"] and not reemplazos.aprobado(x)
+    x = caso(confirmacion_cliente="Rechazada")
+    assert x["reemplazo_pendiente"] and reemplazos.rechazado(x)
+    x = caso(confirmacion_cliente="Aprobada")
+    assert not x["reemplazo_pendiente"] and reemplazos.aprobado(x)
+
+
+def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
+    """Va de último: archiva y vacía lo operativo, conserva maestros y usuarios, y no se repite."""
+    import zipfile
+    monkeypatch.setattr(config, "ARCHIVE_DIR", tmp_path)
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    key = c.get("/api/cases").json()["casos"][0]["key_notif"]
+    assert c.post(f"/api/cases/{key}/comments", json={"text": "antes del go live"}, headers=H).status_code == 200
+    usuarios = len(c.get("/api/users").json())
+    n = c.get("/api/golive").json()["casos"]
+    cs, HS = entrar(app, _usuario("supervisor", "Super Golive", "ClaveSuperGo2033"), "ClaveSuperGo2033")
+    assert cs.post("/api/golive", json={"confirmacion": "ARCHIVAR"}, headers=HS).status_code == 403
+    assert c.post("/api/golive", json={"confirmacion": "si"}, headers=H).status_code == 422
+    r = c.post("/api/golive", json={"confirmacion": "ARCHIVAR"}, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["casos"] == n and not c.get("/api/cases").json()["casos"]
+    with zipfile.ZipFile(io.BytesIO(c.get("/api/golive/archivo").content)) as z:
+        assert key in z.read("cases.csv").decode("utf-8-sig") and "antes del go live" in z.read("comments.csv").decode("utf-8-sig")
+    assert len(c.get("/api/users").json()) == usuarios + 1
+    assert {x["kind"] for x in c.get("/api/loads").json()}.isdisjoint({"backlog", "kgb", "openorders", "inventario", "ceva"})
+    assert c.post("/api/golive", json={"confirmacion": "ARCHIVAR"}, headers=H).status_code == 409

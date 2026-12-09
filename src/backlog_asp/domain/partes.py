@@ -16,12 +16,19 @@ OPTION_SHORT = {
 }
 
 
-APRUEBA_CLIENTE = ("WUR", "Upgrade", "FG")     # cambios de solución que necesitan la aprobación del cliente
+APRUEBA_CLIENTE = ("WUR", "Upgrade", "FG")     # soluciones que necesitan aprobación (ACM), vengan de Apple o del equipo
+
+
+def cliente_conforme(solucion, confirmacion_cliente) -> bool:
+    """El Upgrade exige que el cliente confirme; en FG (y WUR) solo si el equipo se lo pidió."""
+    return confirmacion_cliente == "Aprobada" or (solucion != "Upgrade" and confirmacion_cliente in (None, "", "No requiere"))
 
 
 def reemplazo_en_aprobacion(propuesta, aprobacion_kam, confirmacion_cliente) -> bool:
     """Reemplazo (WUR, Upgrade o FG) que aún espera a la ACM o a la confirmación del cliente: no se despacha ni se promete fecha."""
-    return propuesta in APRUEBA_CLIENTE and (aprobacion_kam in ("Pendiente", "Rechazada") or confirmacion_cliente == "Pendiente")
+    return propuesta in APRUEBA_CLIENTE and (aprobacion_kam in ("Pendiente", "Rechazada")
+                                             or confirmacion_cliente in ("Pendiente", "Rechazada")
+                                             or (aprobacion_kam == "Aprobada" and not cliente_conforme(propuesta, confirmacion_cliente)))
 
 
 def solucion_con_aprobacion(option_jenny, propuesta):
