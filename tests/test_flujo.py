@@ -914,6 +914,51 @@ def test_fg_confirmacion_del_cliente_opcional(app):
     assert not x["reemplazo_pendiente"] and reemplazos.aprobado(x)
 
 
+def test_correo_tienda_editable_y_envio(app, monkeypatch):
+    """El correo a la tienda se edita en pantalla, se valida a quién va y se envía por SMTP (aquí, un envío falso)."""
+    import email
+    from email import policy
+    from backlog_asp.infrastructure import correo_smtp
+    enviados = []
+    monkeypatch.setattr(correo_smtp, "enviar", lambda msg: enviados.append(msg) or {"modo": "smtp", "rechazados": []})
+    c, H = entrar(app, "supervisor.test", "ClaveSuperv2026")
+    g = c.get("/api/emails").json()["grupos"][0]
+    ship = g["ship_to"]
+    assert c.put(f"/api/shipto/{ship}", json={"email": "tienda.envio@ejemplo.com"}, headers=H).status_code == 200
+    assert "envio_correo" in c.get("/api/me").json()
+    url = f"/api/emails/{ship}/enviar"
+    cuerpo = "Hola,\n\nTexto escrito a mano por el supervisor.\n\nSaludos"
+    # destinatario que no es de la tienda ni de Ingram: no se envía
+    r = c.post(url, json={"para": "alguien@gmail.com", "cuerpo": cuerpo}, headers=H)
+    assert r.status_code == 422 and "no está registrado" in r.json()["detail"] and not enviados
+    assert c.post(url, json={"para": "no-es-correo", "cuerpo": cuerpo}, headers=H).status_code == 422
+    assert c.post(url, json={"cuerpo": "   "}, headers=H).status_code == 422
+    # borrador descargado con lo editado
+    r = c.post(f"/api/emails/{ship}", json={"formato": "eml", "asunto": "Asunto\neditado", "cuerpo": cuerpo}, headers=H)
+    m = email.message_from_bytes(r.content, policy=policy.default)
+    assert m["Subject"] == "Asunto editado" and "escrito a mano" in m.get_content()
+    # envío: la tienda en Para, un correo de Ingram en CC (permitido sin registrarlo)
+    r = c.post(url, json={"para": "tienda.envio@ejemplo.com", "cc": "planeacion@ingrammicro.com; TIENDA.envio@ejemplo.com",
+                          "asunto": "Estado de sus casos", "cuerpo": cuerpo}, headers=H)
+    assert r.status_code == 200, r.text
+    m = enviados[-1]
+    assert m["To"] == "tienda.envio@ejemplo.com" and m["Cc"] == "planeacion@ingrammicro.com" and m["From"]
+    assert "X-Unsent" not in m and "escrito a mano" in m.get_content()
+    ca, _ = entrar(app, "admin.test", "ClaveSegura2026")
+    ultimo = lambda: next(a for a in ca.get("/api/audit?limit=20").json() if a["action"] == "email" and a["target"] == ship)  # noqa: E731
+    ev = ultimo()
+    assert '"smtp"' in ev["detail"] and '"editado"' in ev["detail"] and "tienda.envio@ejemplo.com" in ev["detail"]
+    # si el servidor de correo falla, no queda registrado como enviado
+    def falla(msg):
+        raise correo_smtp.EnvioError("No se pudo enviar el correo (prueba).", 502)
+    monkeypatch.setattr(correo_smtp, "enviar", falla)
+    r = c.post(url, json={"cuerpo": cuerpo}, headers=H)
+    assert r.status_code == 502 and "prueba" in r.json()["detail"] and ultimo()["at"] == ev["at"]
+    # comprador no maneja correos
+    cc_, HC = entrar(app, "comprador.test", "ClaveCompra2026")
+    assert cc_.post(url, json={"cuerpo": cuerpo}, headers=HC).status_code == 403
+
+
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     """Va de último: archiva y vacía lo operativo, conserva maestros y usuarios, y no se repite."""
     import zipfile

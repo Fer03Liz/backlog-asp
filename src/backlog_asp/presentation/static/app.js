@@ -860,10 +860,76 @@ async function panelCorreosApple() {
     }));
 }
 
+// Correo editable: lo que se cambia queda en este navegador (por usuario, tienda y día) hasta enviarlo o restablecerlo.
+const CORREOS_EDITADOS = {
+  clave: () => `backlog-correos:${S.me ? S.me.username : ''}:${hoyISO()}`,
+  todos() { try { return JSON.parse(localStorage.getItem(this.clave()) || '{}') || {}; } catch (e) { return {}; } },
+  leer(ship) { return this.todos()[ship] || null; },
+  poner(ship, v) {
+    const t = this.todos();
+    if (v) t[ship] = v; else delete t[ship];
+    try {
+      for (const k of Object.keys(localStorage)) if (k.startsWith('backlog-correos:') && k !== this.clave()) localStorage.removeItem(k);   // días anteriores
+      localStorage.setItem(this.clave(), JSON.stringify(t));
+    } catch (e) { /* sin almacenamiento: la edición dura mientras la página siga abierta */ }
+  },
+};
+
 function tarjetaCorreo(g) {
   const correo = h('input', { class: 'solo', type: 'email', value: g.email || '', placeholder: 'correo@tienda.com', size: 30 });
-  const registrar = (formato) => api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}`, { formato }, formato === 'eml');
+  const original = { para: g.email || '', cc: g.cc || '', asunto: g.subject, cuerpo: g.body };
+  const guardado = CORREOS_EDITADOS.leer(g.ship_to);
+  const valor = (k) => (guardado && k in guardado ? guardado[k] : original[k]);
+  const editable = S.me.puede_correos;
+  const para = h('input', { type: 'text', value: valor('para'), placeholder: 'correo@tienda.com; otro@tienda.com', disabled: !editable });
+  const cc = h('input', { type: 'text', value: valor('cc'), placeholder: 'Opcional', disabled: !editable });
+  const asunto = h('input', { type: 'text', value: valor('asunto'), maxlength: 300, disabled: !editable });
+  const cuerpo = h('textarea', { class: 'correo-cuerpo', rows: 16, disabled: !editable });
+  cuerpo.value = valor('cuerpo');
+  const actual = () => ({ para: para.value, cc: cc.value, asunto: asunto.value, cuerpo: cuerpo.value });
+  const editado = () => Object.entries(actual()).some(([k, v]) => v !== original[k]);
+  const marca = h('span', { class: 'sin-guardar', hidden: true }, 'Editado');
+  const restablecer = h('button', { class: 'btn sec', type: 'button', hidden: true, onclick: () => {
+    if (!confirm('¿Volver al texto que generó el sistema? Se pierden los cambios de este correo.')) return;
+    CORREOS_EDITADOS.poner(g.ship_to, null);
+    para.value = original.para; cc.value = original.cc; asunto.value = original.asunto; cuerpo.value = original.cuerpo;
+    refrescar();
+  } }, 'Restablecer texto');
+  const refrescar = () => { const e = editado(); marca.hidden = !e; restablecer.hidden = !e; };
+  [para, cc, asunto, cuerpo].forEach((el) => el.addEventListener('input', () => {
+    CORREOS_EDITADOS.poner(g.ship_to, editado() ? actual() : null); refrescar();
+  }));
+  refrescar();
+  const datos = (extra) => ({ ...actual(), ...extra });
+  const registrar = (formato) => api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}`, datos({ formato }), formato === 'eml');
   const n = g.conteo;
+  const acciones = editable ? h('div', { class: 'acciones' }, marca, restablecer,
+    h('button', {
+      class: 'btn sec', type: 'button', onclick: intentar(async () => {
+        await navigator.clipboard.writeText(cuerpo.value); await registrar('texto'); aviso('Texto copiado. Fecha comunicada registrada.');
+      }),
+    }, 'Copiar texto'),
+    h('button', {
+      class: `btn${S.me.envio_correo ? ' sec' : ''}`, type: 'button', onclick: intentar(async () => {
+        const resp = await registrar('eml');
+        const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo.eml';
+        descargar(await resp.blob(), nombre); aviso('Borrador descargado. Ábralo con Outlook para enviarlo.');
+      }),
+    }, 'Descargar borrador'),
+    S.me.envio_correo ? h('button', {
+      class: 'btn', type: 'button', onclick: intentar(async (ev) => {
+        if (!para.value.trim()) { aviso('Escriba al menos un destinatario en «Para».', true); return; }
+        if (!confirm(`¿Enviar el correo a ${para.value}${cc.value.trim() ? ` con copia a ${cc.value}` : ''}?`)) return;
+        const boton = ev.currentTarget; boton.disabled = true; boton.textContent = 'Enviando…';
+        try {
+          const r = await api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}/enviar`, datos());
+          CORREOS_EDITADOS.poner(g.ship_to, null);
+          aviso(r.modo === 'pruebas' ? 'Modo pruebas: no se envió; el correo quedó guardado como archivo .eml.'
+            : `Correo enviado a ${r.para}${r.rechazados && r.rechazados.length ? ` (rechazados: ${r.rechazados.join(', ')})` : ''}.`);
+          pintarCorreos();
+        } finally { boton.disabled = false; boton.textContent = 'Enviar correo'; }
+      }),
+    }, 'Enviar correo') : null) : null;
   return h('article', { class: 'correo' },
     h('header', {},
       h('h3', {}, resaltar(g.tienda, S.correoQ)),
@@ -872,29 +938,23 @@ function tarjetaCorreo(g) {
       ),
       h('span', { class: 'separa' }),
       g.email ? null : h('span', { class: 'sin-correo' }, 'Sin correo registrado'),
-      S.me.puede_correos ? [correo, h('button', {
+      editable ? [correo, h('button', {
         class: 'btn sec',
         type: 'button',
+        title: 'Guarda el correo en el registro de la tienda (para todos los correos siguientes)',
         onclick: intentar(async () => {
           await api('PUT', `/api/shipto/${encodeURIComponent(g.ship_to)}`, { email: correo.value });
           aviso('Correo de la tienda guardado.');
           pintarCorreos();
         }),
       }, 'Guardar correo')] : null),
-    h('pre', {}, resaltar(`${g.cc ? `CC: ${g.cc}\n` : ''}Asunto: ${g.subject}\n\n${g.body}`, S.correoQ)),
-    S.me.puede_correos ? h('div', { class: 'acciones' },
-      h('button', {
-        class: 'btn sec', type: 'button', onclick: intentar(async () => {
-          await navigator.clipboard.writeText(g.body); await registrar('texto'); aviso('Texto copiado. Fecha comunicada registrada.');
-        }),
-      }, 'Copiar texto'),
-      h('button', {
-        class: 'btn', type: 'button', onclick: intentar(async () => {
-          const resp = await registrar('eml');
-          const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo.eml';
-          descargar(await resp.blob(), nombre); aviso('Borrador descargado. Ábralo con Outlook para enviarlo.');
-        }),
-      }, 'Descargar borrador')) : null);
+    h('div', { class: 'correo-edicion' },
+      h('label', { class: 'campo' }, 'Para', para),
+      h('label', { class: 'campo' }, 'CC', cc),
+      h('label', { class: 'campo ancho' }, 'Asunto', asunto),
+      h('label', { class: 'campo ancho' }, 'Mensaje', cuerpo),
+      editable ? h('p', { class: 'nota ancho' }, 'Puede editar el texto antes de enviarlo. Los casos y las fechas que se registran como comunicadas son los que generó el sistema, aunque borre una línea.') : null),
+    acciones);
 }
 
 // ------------------------------------------------------------------ indicadores

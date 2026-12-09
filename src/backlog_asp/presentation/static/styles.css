@@ -223,6 +223,10 @@ mark.resaltado { background: #ffeb3b; color: #000; padding: 0 2px; border-radius
 .correo header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--linea-suave); }
 .correo header h3 { margin: 0; font: 600 15px var(--display); }
 .correo pre { margin: 0; padding: 12px 14px; white-space: pre-wrap; font: 13px/1.5 var(--texto); max-height: 340px; overflow: auto; }
+.correo-edicion { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; padding: 12px 14px; }
+.correo-edicion .ancho { grid-column: 1 / -1; }
+.correo-edicion input { width: 100%; }
+.correo-edicion textarea.correo-cuerpo { min-height: 300px; font: 13px/1.5 var(--texto); white-space: pre-wrap; }
 .correo .sin-correo { color: var(--rojo); font-size: 13px; }
 .correo .acciones { padding: 10px 14px 12px; margin-top: 0; border-top: 1px solid var(--linea-suave); }
 

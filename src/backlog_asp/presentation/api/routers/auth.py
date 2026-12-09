@@ -8,6 +8,7 @@ from ....application import acceso, sesiones
 from ....application.auditoria import audit
 from ....domain import catalogos
 from ....domain.calendario import today
+from ....infrastructure import correo_smtp
 from ..dependencias import COOKIE_NAME, current_user, get_db
 
 router = APIRouter()
@@ -51,7 +52,7 @@ def me(user=Depends(current_user), conn=Depends(get_db)):
             "csrf": user["csrf"], "must_change_pw": bool(user["must_change_pw"]), "hoy": today().isoformat(),
             "ultimas_cargas": last, "estados": catalogos.ESTADOS, "aprobacion": catalogos.APROBACION_KAM,
             "propuestas": catalogos.PROPUESTAS, "tipos_upgrade": catalogos.TIPOS_UPGRADE, "motivos": catalogos.MOTIVOS, "tema": user.get("tema") or "claro", "temas": catalogos.TEMAS, "roles": catalogos.ROLES, "tolerancia": int(tol[0]["value"]) if tol else 2,
-            "version": version.estado()}
+            "version": version.estado(), "envio_correo": correo_smtp.disponible()}
 
 
 class PerfilIn(BaseModel):

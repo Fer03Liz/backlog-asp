@@ -4,6 +4,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 from ....application import administracion, contexto, correos, correos_apple, correos_guardados, reemplazos
+from ....infrastructure import correo_smtp
 from ..dependencias import CORREOS, get_db
 
 router = APIRouter()
@@ -80,16 +81,41 @@ def apple_email_register(key: str, user=Depends(CORREOS), conn=Depends(get_db)):
                     headers={"Content-Disposition": f'attachment; filename="apple_{nombre}.eml"'})
 
 
-class EmailIn(BaseModel):
+class EdicionIn(BaseModel):
+    """Lo que el usuario cambió en pantalla; lo que llega vacío (None) se deja como lo generó el sistema."""
+    para: str | None = Field(None, max_length=2000)
+    cc: str | None = Field(None, max_length=2000)
+    asunto: str | None = Field(None, max_length=300)
+    cuerpo: str | None = Field(None, max_length=correos.MAX_CUERPO)
+
+
+class EmailIn(EdicionIn):
     formato: str = "texto"   # texto | eml
 
 
-@router.post("/api/emails/{ship_to}")
-def email_register(ship_to: str, body: EmailIn, user=Depends(CORREOS), conn=Depends(get_db)):
+def _grupo(conn, user, ship_to: str, body: EdicionIn) -> dict:
     ctx = contexto.Context(conn)
     group = next((g for g in correos.email_groups(conn, ctx, correos.signature(conn, user)) if g["ship_to"] == ship_to), None)
     if not group:
         raise HTTPException(404, "No hay casos para esa tienda.")
+    return correos.editar(conn, group, body.para, body.cc, body.asunto, body.cuerpo)
+
+
+@router.post("/api/emails/{ship_to}/enviar")
+def email_send(ship_to: str, body: EdicionIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    """Envía el correo de la tienda por SMTP (con lo editado) y lo registra igual que un borrador descargado."""
+    group = _grupo(conn, user, ship_to, body)
+    if not group["email"]:
+        raise HTTPException(422, "El correo no tiene destinatario (Para).")
+    resultado = correo_smtp.enviar(correos.mensaje(group, correo_smtp.remitente()))   # si falla, no se registra nada
+    correos.registrar(conn, user, group, "smtp")
+    conn.commit()
+    return {"ok": True, "para": group["email"], "cc": group["cc"], **resultado}
+
+
+@router.post("/api/emails/{ship_to}")
+def email_register(ship_to: str, body: EmailIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    group = _grupo(conn, user, ship_to, body)
     correos.registrar(conn, user, group, body.formato)
     conn.commit()
     if body.formato != "eml":

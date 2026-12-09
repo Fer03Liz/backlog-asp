@@ -1,21 +1,18 @@
-"""Correo diario por tienda: por despachar (con fecha), en gestión (sin fecha) y despachados.
-
-Identifica cada línea por notificación y número de parte; nunca incluye precios, PO ni datos de otras tiendas.
-"""
 import io
 import json
+import re
 import zipfile
 from collections import defaultdict
 from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt, iso
+from ..domain.errores import ErrorNegocio
 from ..domain.partes import norm_part
 from . import contexto
 from .auditoria import audit, get_settings, now_iso
 
 
 def signature(conn, user) -> str:
-    """Nombre de quien envía y su firma personal (si no la definió, la firma general de los parámetros)."""
     sig = (user.get("firma") or "").strip() or get_settings(conn).get("email_signature", "")
     return f"{user['full_name']}\n{sig}" if user.get("full_name") else sig
 
@@ -43,7 +40,7 @@ def eta_estimada(c, ctx) -> tuple:
 
 def grupo_tienda(c, ctx, transit_days: int, horizon) -> str:
     """Bloque del correo a la tienda para un caso pendiente: confirmar, fecha (por despachar), arribo o gestión."""
-    if c["reemplazo_pendiente"]:       # la ACM aún no aprueba (o rechazó) o falta el visto bueno del cliente
+    if c["reemplazo_pendiente"]:       
         aprobado = c.get("aprobacion_kam") == "Aprobada" and c.get("confirmacion_cliente") == "Pendiente"
         return "confirmar" if aprobado else "gestion"
     en_bodega = c["llegada_fuente"] in ("Recibido", "En inventario", "Inventario propio")
@@ -125,16 +122,61 @@ def email_groups(conn, ctx, firma: str) -> list:
     return out
 
 
-def eml(group) -> bytes:
+DOMINIOS_INTERNOS = ("ingrammicro.com",)         
+_RX_CORREO = re.compile(r"^[^@\s<>,;\"']+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$")
+MAX_CUERPO = 50_000
+
+
+def editar(conn, group, para=None, cc=None, asunto=None, cuerpo=None) -> dict:
+    g = dict(group)
+    permitidos = {e.lower() for e in _lista(group.get("email"), group.get("cc"))}
+    for campo, valor in (("email", para), ("cc", cc)):
+        if valor is None:
+            continue
+        lista = _lista(valor)
+        for e in lista:
+            if not _RX_CORREO.match(e):
+                raise ErrorNegocio(f"«{e}» no es un correo válido.", 422)
+            dominio = e.rsplit("@", 1)[1].lower()
+            if e.lower() not in permitidos and not any(dominio == x or dominio.endswith("." + x) for x in DOMINIOS_INTERNOS):
+                raise ErrorNegocio(f"{e} no está registrado para esta tienda. Agréguelo antes en Contactos "
+                                   "o en el correo de la tienda.", 422)
+        g[campo] = "; ".join(lista) or None
+    if g.get("cc") and g.get("email"):             
+        en_para = {x.lower() for x in _lista(g["email"])}
+        g["cc"] = "; ".join(e for e in _lista(g["cc"]) if e.lower() not in en_para) or None
+    if asunto is not None:
+        asunto = " ".join(asunto.split())          
+        if not asunto:
+            raise ErrorNegocio("El asunto no puede quedar vacío.", 422)
+        g["subject"] = asunto[:300]
+    if cuerpo is not None:
+        if not cuerpo.strip():
+            raise ErrorNegocio("El texto del correo no puede quedar vacío.", 422)
+        if len(cuerpo) > MAX_CUERPO:
+            raise ErrorNegocio("El texto del correo es demasiado largo.", 422)
+        g["body"] = cuerpo.replace("\r\n", "\n")
+    g["editado"] = any(g.get(k) != group.get(k) for k in ("email", "cc", "subject", "body"))
+    return g
+
+
+def mensaje(group, remitente: str | None = None) -> EmailMessage:
     msg = EmailMessage()
+    if remitente:
+        msg["From"] = remitente
     if group["email"]:
         msg["To"] = group["email"]
     if group.get("cc"):
         msg["Cc"] = group["cc"]
     msg["Subject"] = group["subject"]
-    msg["X-Unsent"] = "1"   # Outlook lo abre como borrador listo para enviar
+    if not remitente:
+        msg["X-Unsent"] = "1"   
     msg.set_content(group["body"])
-    return bytes(msg)
+    return msg
+
+
+def eml(group) -> bytes:
+    return bytes(mensaje(group))
 
 
 def eml_name(group) -> str:
@@ -148,7 +190,12 @@ def registrar(conn, user, group, formato) -> None:
         conn.defer("UPDATE cases SET fecha_comunicada=? WHERE key_notif=?", (f, key))
     conn.defer("INSERT INTO emails_log(at, user_id, ship_to, n_cases, keys) VALUES(?,?,?,?,?)",
                (now_iso(), user["id"], group["ship_to"], len(group["casos"]), json.dumps(group["casos"])))
-    audit(conn, user, "email", group["ship_to"], {"casos": len(group["casos"]), "formato": formato})
+    detalle = {"casos": len(group["casos"]), "formato": formato}
+    if formato == "smtp":                        
+        detalle.update({"para": group.get("email"), "cc": group.get("cc"), "asunto": group.get("subject")})
+    if group.get("editado"):
+        detalle["editado"] = True
+    audit(conn, user, "email", group["ship_to"], detalle)
 
 
 def zip_del_dia(conn, user, groups) -> bytes:
