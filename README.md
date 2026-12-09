@@ -301,7 +301,7 @@ una referencia corta que la pantalla le muestra al usuario. Con esa referencia s
 
 | Parámetro | Por defecto | Nota |
 |---|---|---|
-| Cliente KGB | código de cliente actual | Varios separados por coma |
+| Cliente KGB | 1919847 (Ingram Micro SAS) | Varios separados por coma |
 | Tolerancia del plazo | 2 | Días después de la ETA para alertas |
 | Tolerancia en días hábiles | 0 | 0 = calendario, 1 = hábiles |
 | Garantías exchange | OO | Garantías que se pagan a precio exchange |

@@ -60,7 +60,7 @@ def _backlog(n=40, desde=0) -> pd.DataFrame:
 def _kgb() -> pd.DataFrame:
     return pd.DataFrame([{
         "TRACKING_NR": f"ACSP{100000 + i % 8}", "PROD_ID": f"661-{40000 + i % 12}", "EDD": pd.Timestamp(HOY + timedelta(days=i % 4)),
-        "CUST_ID": "460241" if i % 5 else "999999", "STATUS_DESC": "In Transit", "CURRENT_EVENT": "Shipment Delay" if i == 3 else "Departed",
+        "CUST_ID": "1919847" if i % 5 else "999999", "STATUS_DESC": "In Transit", "CURRENT_EVENT": "Shipment Delay" if i == 3 else "Departed",
         "DELIVERY_ID": f"D{i}", "DELIVERY_QTY": 1 + i % 2, "POSO_NR": f"SO{i % 10}", "POSO_ITEM_NR": f"{10 * (i % 3 + 1)}",
         "SHIP_TO_COUNTRY_CD": "CO" if i % 5 else "MX",
     } for i in range(30)])
@@ -68,7 +68,7 @@ def _kgb() -> pd.DataFrame:
 
 def _open_orders() -> pd.DataFrame:
     return pd.DataFrame([{
-        "Cust Num": "460241", "Sales Ord#": f"SO{i}", "Item": "10", "Material Num": f"661-{40000 + i % 12}",
+        "Cust Num": "1919847", "Sales Ord#": f"SO{i}", "Item": "10", "Material Num": f"661-{40000 + i % 12}",
         "Remaining Qty": 2, "Status": "Backorder", "Recovery ETA": f"Recovery Date: 2026-Nov-{i % 20 + 1}",
         "Cust. PO num.": "12345" if i % 2 else "CHANNELFOC_X",
     } for i in range(15)])

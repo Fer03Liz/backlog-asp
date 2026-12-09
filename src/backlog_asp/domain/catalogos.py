@@ -1,7 +1,7 @@
 """Catálogos y parámetros por defecto del negocio."""
 
 DEFAULT_SETTINGS = {
-    "kgb_cust_ids": "460241",          # cliente del KGB (cambiará a Ingram el 2-nov)
+    "kgb_cust_ids": "1919847",         # cliente del KGB: Ingram Micro SAS (antes 460241, Anovo)
     "fr_tolerance_days": "2",          # atendido = despacho hasta ETA + N días
     "fr_tolerance_business": "0",      # 0 = días calendario, 1 = días hábiles (confirmar con la KAM)
     "exchange_codes": "OO",            # garantías que se pagan a precio exchange

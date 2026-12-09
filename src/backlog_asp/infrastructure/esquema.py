@@ -203,6 +203,8 @@ def init_db(conn) -> None:
     for k, v in DEFAULT_SETTINGS.items():
         conn.execute("IF NOT EXISTS (SELECT 1 FROM settings WHERE [key]=?) INSERT INTO settings([key], value) VALUES(?, ?)",
                      (k, k, v))
+    # Operación de Ingram: el cliente del KGB pasa de Anovo (460241) a Ingram. Solo si nadie lo había cambiado a mano.
+    conn.execute("UPDATE settings SET value='1919847' WHERE [key]='kgb_cust_ids' AND value='460241'")
     conn.commit()
 
 
