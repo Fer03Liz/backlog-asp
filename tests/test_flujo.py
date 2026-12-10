@@ -1134,6 +1134,14 @@ def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     assert c.post("/api/golive", json={"confirmacion": "ARCHIVAR"}, headers=H).status_code == 409
 
 
+def test_sql_server_califica_todas_las_tablas():
+    """Una tabla que falte en `database.TABLAS` va sin esquema a SQL Server y el tablero no arranca (el modo pruebas no lo nota)."""
+    from backlog_asp.infrastructure import database as bd, esquema
+    assert set(bd.TABLAS) == set(esquema.TABLAS)
+    for tabla in esquema.TABLAS:
+        assert f"].[{tabla}]" in bd.qualify(f"SELECT 1 x FROM {tabla}")
+
+
 def test_mismo_equipo_otro_color():
     from backlog_asp.domain.partes import leer_equipo, mismo_equipo_otro_color as igual
     pedido = leer_equipo("Burgundy, 256GB, iPhone 18 Pro, ROW, CI/AR", cortable=False)
