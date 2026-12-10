@@ -11,7 +11,7 @@ from datetime import timedelta
 
 from ..domain.calendario import today
 from ..domain.errores import GestionError
-from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
+from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain.partes import norm_part
 from . import bloqueos, contexto, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
@@ -251,9 +251,56 @@ def avisos(conn, user) -> dict:
 
 
 # ---------------------------------------------------------------- selección múltiple
+def _del_letrero(conn, tipo: str, keys: list) -> dict:
+    """La solución del letrero para cada caso: {caso: (cambios, None)} o {caso: (None, por qué no)}. Las unidades se
+    reparten entre los casos elegidos, los más antiguos primero, para no proponer la misma pieza dos veces."""
+    ctx = contexto.Context(conn)
+    casos = {c["key_notif"]: c for c in contexto.load_cases(conn, ctx)}
+    usadas = {}
+    for r in conn.execute("SELECT reserva_sku FROM cases WHERE reserva_sku IS NOT NULL AND source_status='abierto'"):
+        k = ("inventario", norm_part(r["reserva_sku"]))
+        usadas[k] = usadas.get(k, 0) + 1
+    libres_color = {x["parte"]: x["libres"] for x in ctx.equipos_libres}
+
+    def tomar(fuente, parte, hay):
+        k = (fuente, norm_part(parte))
+        if usadas.get(k, 0) >= hay:
+            return False
+        usadas[k] = usadas.get(k, 0) + 1
+        return True
+
+    out = {}
+    for key in sorted(keys, key=lambda k: ((casos.get(k) or {}).get("created_on") or "9999", k)):
+        c = casos.get(key)
+        if not c or not c["pendiente"]:
+            out[key] = (None, "no está pendiente")
+        elif c.get("sku_reemplazo") or c.get("propuesta") not in (None, "", "Mantener"):
+            out[key] = (None, f"ya tiene cambio de solución ({c.get('propuesta') or c.get('sku_reemplazo')})")
+        elif tipo == "__ceva__":
+            ok = c.get("ceva") and not c.get("fecha_recepcion")
+            out[key] = ({"propuesta": "CEVA Colombia"}, None) if ok else (None, "CEVA no tiene unidades para este caso")
+        elif tipo == "__color__":
+            parte = next((p for p in c.get("cambio_color") or [] if tomar("color", p, libres_color.get(p, 0))), None)
+            out[key] = ({"propuesta": "WUR", "sku_reemplazo": parte}, None) if parte else (None, "sin otro color libre")
+        elif c.get("inventario"):
+            out[key] = (None, "ya tiene unidad propia de la parte pedida")
+        else:
+            subs = c.get("sustitutos_disponibles") or []
+            parte = None
+            for fuente in ("inventario", "ceva", "transito", "open_orders"):      # primero lo que está más cerca
+                parte = next((x["parte"] for x in subs
+                              if x[fuente] and tomar(fuente, x["parte"], len(keys) if fuente == "open_orders" else x[fuente])), None)
+                if parte:
+                    break
+            out[key] = ({"propuesta": "Sustituto", "sku_reemplazo": parte}, None) if parte else (None, "sin sustituto disponible")
+    return out
+
+
 def _plan(conn, user, keys: list, cambios: dict):
     sugerido = cambios.get("motivo") == SUGERIDO
-    cambios = normalizar({k: v for k, v in cambios.items() if k in CAMPOS_LOTE and not (sugerido and k == "motivo")})
+    letrero = cambios.get("propuesta") if cambios.get("propuesta") in DEL_LETRERO else None
+    cambios = normalizar({k: v for k, v in cambios.items() if k in CAMPOS_LOTE
+                          and not (sugerido and k == "motivo") and not (letrero and k == "propuesta")})
     sugeridos = ({c["key_notif"]: c["motivo_sugerido"] for c in contexto.load_cases(conn, contexto.Context(conn))}
                  if sugerido else {})
     unicas = list(dict.fromkeys(keys))
@@ -262,6 +309,7 @@ def _plan(conn, user, keys: list, cambios: dict):
         parte = unicas[i:i + 500]
         for r in conn.execute(f"SELECT * FROM cases WHERE key_notif IN ({','.join('?' * len(parte))})", parte):
             existentes[r["key_notif"]] = dict(r)
+    soluciones = _del_letrero(conn, letrero, unicas) if letrero else {}
     plan, omitidos = [], []
     en_uso = bloqueos.de_otros(conn, user, unicas)
     for key in unicas:
@@ -286,6 +334,12 @@ def _plan(conn, user, keys: list, cambios: dict):
                 propios["motivo"] = sugeridos[key]
             else:
                 omitidos.append({"key": key, "motivo": "no tiene motivo sugerido"})
+        if letrero:
+            solucion, por_que = soluciones[key]
+            if solucion:
+                propios.update(normalizar(solucion))
+            else:
+                omitidos.append({"key": key, "motivo": por_que})
         try:
             _exigir_miss(conn, user, old, propios)
         except GestionError as exc:
@@ -295,6 +349,8 @@ def _plan(conn, user, keys: list, cambios: dict):
         plan.append({"key": key, "tienda": old["list_name"], "parte": old["assembly"], "diff": diff})
     if sugerido:
         cambios["motivo"] = "el sugerido"
+    if letrero:
+        cambios["propuesta"] = DEL_LETRERO[letrero]
     return cambios, plan, omitidos
 
 

@@ -687,6 +687,30 @@ def test_sustituto_oficial_sin_aprobacion(app):
     assert c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "novedad_despacho": "ok"}, headers=H).status_code == 200
 
 
+def test_lote_segun_letrero(app):
+    """Selección múltiple: a cada caso su sustituto o CEVA; no reparte más unidades de las que hay ni pisa lo ya decidido."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    antes = {x["key_notif"]: x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]}
+    claves = list(antes)
+    for tipo, propuesta in (("__sustituto__", "Sustituto"), ("__ceva__", "CEVA Colombia")):
+        r = c.post("/api/lote/vista-previa", json={"keys": claves, "cambios": {"propuesta": tipo}}, headers=H)
+        assert r.status_code == 200, r.text
+        plan = [p for p in r.json()["detalle"] if p["diff"]]
+        assert plan and r.json()["omitidos"]
+        for p in plan:
+            x = antes[p["key"]]
+            assert p["diff"]["propuesta"]["ahora"] == propuesta and not x.get("sku_reemplazo")
+            if tipo == "__sustituto__":
+                assert p["diff"]["sku_reemplazo"]["ahora"] in x["sustitutos_oficiales"] and "aprobacion_kam" not in p["diff"]
+            else:
+                assert x["ceva"]
+    r = c.post("/api/lote", json={"keys": claves, "cambios": {"propuesta": "__sustituto__"}}, headers=H)
+    assert r.status_code == 200 and r.json()["con_cambios"] >= 1, r.text
+    assert c.post(f"/api/lote/{r.json()['id']}/deshacer", headers=H).status_code == 200
+    r = c.post("/api/lote/vista-previa", json={"keys": claves, "cambios": {"propuesta": "__color__"}}, headers=H)
+    assert r.status_code == 200 and all("sin otro color" in o["motivo"] or "cambio de solución" in o["motivo"] for o in r.json()["omitidos"])
+
+
 def test_fecha_comprometida_y_finalizar(app):
     """La fecha de despacho es un compromiso: el caso sigue pendiente, en el Daily Backlog y admite WUR, FG o Upgrade."""
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
