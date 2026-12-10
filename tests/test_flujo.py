@@ -1029,3 +1029,19 @@ def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     assert len(c.get("/api/users").json()) == usuarios + 1
     assert {x["kind"] for x in c.get("/api/loads").json()}.isdisjoint({"backlog", "kgb", "openorders", "inventario", "ceva"})
     assert c.post("/api/golive", json={"confirmacion": "ARCHIVAR"}, headers=H).status_code == 409
+
+
+def test_mismo_equipo_otro_color():
+    from backlog_asp.domain.partes import leer_equipo, mismo_equipo_otro_color as igual
+    pedido = leer_equipo("Burgundy, 256GB, iPhone 18 Pro, ROW, CI/AR", cortable=False)
+    assert igual(pedido, leer_equipo("SVC,IPHONE 18 PRO,ROW,256GB,BLK,CI/AR"))
+    assert not igual(pedido, leer_equipo("SVC,IPHONE 18 PRO,ROW,512GB,BLK,CI/AR"))       # otra capacidad
+    assert not igual(pedido, leer_equipo("SVC,IPHONE18PROMAX,ROW,256GB,BLK,CI/AR"))      # otro modelo
+    assert not igual(pedido, leer_equipo("SVC,IPHONE 18 PRO,ROW,256GB,BUR,CI/AR"))       # mismo color
+    tablet = leer_equipo("iPad (A16) Wi-Fi, 256GB, Silver, CI/AR, CN", cortable=False)
+    assert igual(tablet, leer_equipo("iPad (A16) Wi-Fi, 256GB, Blue, CI/AR, CN"), 100, 100)
+    # descripción cortada («Pr…» puede ser Pro o Pro Max): solo con precios iguales
+    max_ = leer_equipo("256GB, Black Titanium, ROW, iPhone 16 Pro Max, CI/AR", cortable=False)
+    cortada = leer_equipo("256GB, White Titanium, ROW, iPhone 16 Pr")
+    assert igual(max_, cortada, 200, 200) and not igual(max_, cortada, 200, 150) and not igual(max_, cortada)
+    assert leer_equipo("Display, Midnight") and not igual(leer_equipo("Display, Sky Blue"), leer_equipo("Display, Midnight"))

@@ -191,7 +191,7 @@ const ALERTAS_NOMBRE = {
   INV_DISPONIBLE: 'Se puede despachar con inventario propio', INV_OH_SIN_STOCK: 'OH sin inventario',
   MIAMI_EVALUAR: 'Miami: Apple lo trae antes', MIAMI_ATRASADA: 'Miami atrasada', MIAMI_SIN_COMPRA: 'Miami sin compra registrada',
   CEVA_DISPONIBLE: 'CEVA Colombia lo tiene', CEVA_ATRASADA: 'Compra a CEVA atrasada', CEVA_SIN_COMPRA: 'CEVA sin compra registrada',
-  SUSTITUTO_EN_TRANSITO: 'Sustituto oficial en tránsito',
+  SUSTITUTO_EN_TRANSITO: 'Sustituto oficial en tránsito', CAMBIO_COLOR: 'Posible cambio de color',
 };
 
 function pintarCasos() {

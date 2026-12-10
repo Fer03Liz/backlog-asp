@@ -40,6 +40,8 @@ def _candidatas(ctx, c, extra=None) -> list:
         add(s, "Sustituto oficial")
     for x in c.get("subs_clasif") or []:
         add(x["parte"], "Sustituto en comentarios" if x["tipo"] == "sustituto" else "Reemplazo en comentarios")
+    for x in c.get("cambio_color") or []:
+        add(x, "Otro color (requiere aprobación)")
     add(c.get("sku_reemplazo"), "SKU elegido")
     add(c.get("reserva_sku"), "SKU reservado")
     add(extra, "SKU consultado")

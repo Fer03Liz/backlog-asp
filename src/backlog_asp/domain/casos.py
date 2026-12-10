@@ -7,7 +7,7 @@ import json
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
-from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion
+from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color
 
 
 def _alert(code, level, text):
@@ -113,6 +113,19 @@ def enrich(c: dict, ctx) -> dict:
                 "open_orders": ctx.oo_llegada.get(n), "ceva": int(getattr(ctx, "ceva_por_parte", {}).get(n, 0) or 0)}
         if fila["inventario"] or fila["transito"] or fila["open_orders"] or fila["ceva"]:
             sust_disp.append(fila)
+
+    # Mismo equipo en otro color, cuando no hay de la parte pedida. Solo se sugiere: no reserva ni cambia nada
+    cambio_color = []
+    equipo = leer_equipo(c.get("description"), cortable=False)
+    if (equipo and pending and not inv and not c.get("sku_reemplazo") and not c.get("reserva_sku")
+            and not ctx.inv_por_parte.get(pnorm)):
+        prefijo = (c.get("assembly") or "").upper().removesuffix(pnorm)
+        precio = lambda parte, n: (ctx.prices.get(parte) or ctx.prices_norm.get(n) or {}).get("stocking")
+        mio = precio((c.get("assembly") or "").upper(), pnorm)
+        cambio_color = sorted((x for x in ctx.equipos_libres
+                               if x["parte"].removesuffix(x["norm"]) == prefijo
+                               and mismo_equipo_otro_color(equipo, x["equipo"], mio, precio(x["parte"], x["norm"]))),
+                              key=lambda x: (-x["libres"], x["parte"]))
 
     # --- Cruce con KGB por guía (número de tracking que escribe la KAM)
     guide_rows = [r for tk in tokens for r in ctx.kgb_by_trk.get(tk, [])]
@@ -222,6 +235,12 @@ def enrich(c: dict, ctx) -> dict:
                 alerts.append(_alert("RESERVA_PENDIENTE", "ambar", f"No hay unidades libres de {c['sku_reemplazo']}: la reserva queda "
                                      "pendiente y se hace sola cuando llegue inventario."))
         alerts.extend(alertas_inventario(c, ctx, inv))
+        if cambio_color:
+            opciones = "; ".join(f"{x['parte']} ({x['equipo']['nombre']}, {x['libres']} libre{'s' if x['libres'] > 1 else ''})"
+                                 for x in cambio_color[:3])
+            alerts.append(_alert("CAMBIO_COLOR", "ambar",
+                                 f"Posible cambio de color: {opciones}. Confirme que es el mismo equipo; requiere aprobación "
+                                 "de Apple y que el cliente acepte."))
         if ceva_c and not received:
             extra = f" (sustituto oficial de {c.get('assembly')})" if ceva_c["via"] == "sustituto" else ""
             alerts.append(_alert("CEVA_DISPONIBLE", "ambar",
@@ -302,6 +321,7 @@ def enrich(c: dict, ctx) -> dict:
         "sustitutos_oficiales": [x["parte"] for x in oficiales],
         "sustitutos_disponibles": sust_disp,
         "sustituto_disponible": bool(sust_disp),
+        "cambio_color": [x["parte"] for x in cambio_color],
         "ceva": ceva_c,
         "subs_clasif": subs_clasif,
         "kgb_trae": trae,
