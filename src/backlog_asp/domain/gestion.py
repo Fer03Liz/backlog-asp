@@ -10,6 +10,9 @@ PROTEGIDAS = ("fecha_recepcion", "fecha_despacho")
 NOMBRE = {"fecha_recepcion": "fecha de recepción", "fecha_despacho": "fecha de despacho"}
 CAMPOS_LOTE = ("estado", "responsable", "fecha_recepcion", "fecha_despacho", "novedad_despacho", "propuesta", "aprobacion_kam", "motivo")
 SUGERIDO = "__sugerido__"             # en la selección múltiple: a cada caso, su motivo sugerido
+# En la selección múltiple: a cada caso, la solución de su letrero (con su propia parte)
+DEL_LETRERO = {"__sustituto__": "Sustituto de cada caso", "__color__": "WUR con el color libre de cada caso",
+               "__ceva__": "CEVA Colombia (donde CEVA la tiene)"}
 # Estados en los que el caso aún no llegó: al registrar la recepción pasan a "Recibido".
 PRE_RECEPCION = ("Nuevo", "En gestión", "En tránsito por Miami")
 # Estados que suponen que el repuesto ya salió: elegirlos finaliza el caso (igual que el botón «Finalizar caso»).

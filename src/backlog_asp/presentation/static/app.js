@@ -153,7 +153,7 @@ function filtrados() {
     if (f.motivo === '__distinto__' && !(c.motivo_sugerido && c.motivo_sugerido !== c.motivo)) return false;
     if (f.motivo && !f.motivo.startsWith('__') && c.motivo !== f.motivo) return false;
     if (f.superAsp && !c.super_asp) return false;
-    if (f.letrero && !letreros(c).some((l) => l.tipo === f.letrero && !l.apagado)) return false;
+    if (f.letrero && !letreros(c).some((l) => !l.apagado && (f.letrero === 'cualquiera' || l.tipo === f.letrero))) return false;
     if (f.guia && !c.tracking_list.includes(f.guia)) return false;
     if (f.alerta === 'rojo' && c.nivel !== 'rojo') return false;
     if (f.alerta === 'con' && !['rojo', 'ambar'].includes(c.nivel)) return false;
@@ -212,6 +212,9 @@ function pintarCasos() {
     h('label', { class: 'campo' }, 'Motivo', h('select', { onchange: set('motivo') },
       [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__distinto__', 'Distinto al sugerido'], ...S.me.motivos.map((m) => [m, m])]
         .map(([k, t]) => h('option', { value: k, selected: f.motivo === k }, t)))),
+    h('label', { class: 'campo' }, 'Se puede resolver con', h('select', { id: 'f-letrero', onchange: set('letrero') },
+      [['', 'Todos'], ['sustituto', 'Sustituto'], ['color', 'WUR por cambio de color'], ['ceva', 'Compra a CEVA Colombia'], ['cualquiera', 'Cualquiera de las tres']]
+        .map(([k, t]) => h('option', { value: k, selected: f.letrero === k }, t)))),
     h('label', { class: 'campo' }, 'Alertas', h('select', { onchange: set('alerta') },
       h('option', { value: '' }, 'Todas'),
       h('option', { value: 'rojo', selected: f.alerta === 'rojo' }, 'Solo rojas'),
@@ -308,6 +311,7 @@ function pintarResumenLetreros() {
   const caja = $('#letreros');
   if (!caja) return;
   vaciar(caja);
+  if ($('#f-letrero')) $('#f-letrero').value = S.f.letrero;
   for (const [tipo, titulo] of Object.entries(LETREROS)) {
     const n = S.casos.filter((c) => letreros(c).some((l) => l.tipo === tipo && !l.apagado)).length;
     const activo = S.f.letrero === tipo;
@@ -1639,7 +1643,10 @@ function pintarLote() {
     responsable: h('input', { maxlength: 80, placeholder: 'Sin cambio' }),
     fecha_recepcion: h('input', { type: 'date' }), fecha_despacho: h('input', { type: 'date' }),
     novedad_despacho: h('input', { maxlength: 500, placeholder: 'Sin cambio' }),
-    propuesta: h('select', {}, h('option', { value: '__' }, '— Sin cambio —'), S.me.propuestas.map((p) => h('option', { value: p }, p || 'Quitar propuesta'))),
+    propuesta: h('select', {}, h('option', { value: '__' }, '— Sin cambio —'),
+      h('optgroup', { label: 'Según el letrero de cada caso' }, h('option', { value: '__sustituto__' }, 'Usar el sustituto de cada caso'),
+        h('option', { value: '__color__' }, 'WUR con el color libre de cada caso'), h('option', { value: '__ceva__' }, 'Comprar por CEVA Colombia')),
+      S.me.propuestas.map((p) => h('option', { value: p }, p || 'Quitar propuesta'))),
     aprobacion_kam: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.aprobacion.map((p) => h('option', { value: p }, p))),
   };
   if (S.me.puede_motivo !== false) {
