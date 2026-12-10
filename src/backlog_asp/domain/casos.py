@@ -114,6 +114,13 @@ def enrich(c: dict, ctx) -> dict:
         if fila["inventario"] or fila["transito"] or fila["open_orders"] or fila["ceva"]:
             sust_disp.append(fila)
 
+    # CEVA tiene la parte o un sustituto, pero las unidades ya se repartieron entre casos más antiguos
+    ceva_repartido = []
+    if pending and not ceva_c and not inv and not compra and c.get("option_jenny") != "OH" and not c.get("fecha_recepcion"):
+        por_parte = getattr(ctx, "ceva_por_parte", {})
+        ceva_repartido = [{"parte": p, "qty": int(por_parte[n])}
+                          for p, n in [(c.get("assembly"), pnorm), *((x["parte"], x["norm"]) for x in oficiales)] if por_parte.get(n)]
+
     # Mismo equipo en otro color, cuando no hay de la parte pedida. Solo se sugiere: no reserva ni cambia nada
     cambio_color = []
     equipo = leer_equipo(c.get("description"), cortable=False)
@@ -338,6 +345,7 @@ def enrich(c: dict, ctx) -> dict:
         "sustituto_disponible": bool(sust_disp),
         "cambio_color": [x["parte"] for x in cambio_color],
         "ceva": ceva_c,
+        "ceva_repartido": [] if opt == "In Transit" and match in ("guia_parte", "guia_sustituto") else ceva_repartido,
         "subs_clasif": subs_clasif,
         "kgb_trae": trae,
         "motivo_sugerido": motivo_sugerido,

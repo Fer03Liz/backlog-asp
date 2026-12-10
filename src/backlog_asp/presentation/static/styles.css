@@ -391,3 +391,20 @@ tr.fila .punto.ok { background: var(--verde); }
 
 /* Servidor con otra versión del código que la pantalla (ver avisoVersion en app.js) */
 .aviso-version { background: var(--rojo-suave); color: var(--tinta); border-bottom: 2px solid var(--rojo, #c62828); padding: 8px 16px; font-weight: 600; font-size: 13.5px; }
+
+/* Letreros grandes: sustituto, cambio de color y compra a CEVA */
+.letreros { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0; }
+.letreros .alerta { flex-basis: 100%; margin: 0; }
+.letrero, .sello { --fondo: #1f5fbf; background: var(--fondo); color: #fff; border: 0; }
+.letrero.color, .sello.color { --fondo: #7a35b0; }
+.letrero.ceva, .sello.ceva { --fondo: #187a4b; }
+.letrero { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 8px; font: 700 16px var(--display); text-transform: uppercase; text-align: left; }
+button.letrero { cursor: pointer; flex: 1 1 240px; }
+button.letrero b { font-size: 28px; }
+button.letrero small { margin-left: auto; font-size: 11px; font-weight: 400; text-transform: none; }
+button.letrero[aria-pressed="true"] { outline: 3px solid var(--tinta); outline-offset: 2px; }
+.letrero.grande { display: block; margin-bottom: 8px; }
+.letrero.grande b { display: block; font-size: 19px; }
+.letrero.grande span { display: block; margin-top: 4px; font-weight: 400; font-size: 13px; line-height: 1.4; text-transform: none; }
+.letrero.apagado { background: var(--suave); color: var(--grafito); border: 1px solid var(--linea); }
+.sello { display: inline-block; margin: 3px 4px 0 0; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; }

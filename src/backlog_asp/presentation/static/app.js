@@ -3,7 +3,7 @@
 
 const S = {
   me: null, casos: [], hoy: null, kgbFecha: null, cargado: {},
-  f: { q: '', opcion: '', tienda: '', estado: '', alerta: '', guia: '', motivo: '', superAsp: false, cerrados: false },
+  f: { q: '', opcion: '', tienda: '', estado: '', alerta: '', guia: '', motivo: '', letrero: '', superAsp: false, cerrados: false },
   grupo: '', orden: 'prioridad', colapsados: new Set(), sel: null, selec: new Set(),
 };
 const puedeEditar = () => !!(S.me && S.me.puede_editar);
@@ -153,6 +153,7 @@ function filtrados() {
     if (f.motivo === '__distinto__' && !(c.motivo_sugerido && c.motivo_sugerido !== c.motivo)) return false;
     if (f.motivo && !f.motivo.startsWith('__') && c.motivo !== f.motivo) return false;
     if (f.superAsp && !c.super_asp) return false;
+    if (f.letrero && !letreros(c).some((l) => l.tipo === f.letrero && !l.apagado)) return false;
     if (f.guia && !c.tracking_list.includes(f.guia)) return false;
     if (f.alerta === 'rojo' && c.nivel !== 'rojo') return false;
     if (f.alerta === 'con' && !['rojo', 'ambar'].includes(c.nivel)) return false;
@@ -233,6 +234,7 @@ function pintarCasos() {
     S.me.ver_precios ? h('a', { class: 'btn sec', href: '/api/export/cases.csv' }, 'Exportar CSV') : null,
   ));
   if (puedeEditar()) v.append(h('div', { class: 'panel lote', id: 'lote', hidden: true }));
+  v.append(h('div', { class: 'letreros', id: 'letreros' }));
   v.append(h('p', { class: 'resumen', id: 'resumen' }));
   v.append(h('div', { class: 'leyenda' },
     h('span', {}, h('i', { class: 'l-ventana' }), 'Ventana (ETA a ETA + tolerancia)'),
@@ -270,6 +272,52 @@ function carril(c) {
   return el;
 }
 
+// Letreros grandes: lo que se puede hacer con el caso sin esperar a la pieza original.
+const LETREROS = { sustituto: 'Tiene sustituto', color: 'WUR por cambio de color', ceva: 'Se puede comprar por CEVA Colombia' };
+function letreros(c) {
+  if (!c.pendiente || c.source_status === 'cerrado') return [];
+  const out = [];
+  const sust = c.sustitutos_disponibles || [];
+  if (!c.inventario && sust.length) {
+    out.push({ tipo: 'sustituto', titulo: LETREROS.sustituto, detalle: sust.map((x) => `${x.parte}: ${[
+      x.inventario ? `${x.inventario} en inventario` : null,
+      x.transito ? `${x.transito} en tránsito (llega ${fecha(x.transito_edd)})` : null,
+      x.ceva ? `${x.ceva} en CEVA` : null,
+      x.open_orders ? `Open Orders ${fecha(x.open_orders)}` : null].filter(Boolean).join(', ')}`).join('; ') + '. No requiere aprobación de Apple.' });
+  } else if (!c.inventario && c.sustitutos_oficiales.length) {
+    out.push({ tipo: 'sustituto', apagado: true, titulo: 'Tiene sustituto, sin disponibilidad', detalle: `${c.sustitutos_oficiales.join(', ')}: no hay en inventario, tránsito, CEVA ni Open Orders.` });
+  }
+  if ((c.cambio_color || []).length) {
+    out.push({ tipo: 'color', titulo: LETREROS.color, detalle: `Libre en nuestro inventario: ${c.cambio_color.join(', ')}. Requiere aprobación de Apple y que el cliente acepte.` });
+  }
+  if (c.ceva && !c.fecha_recepcion) {
+    out.push({ tipo: 'ceva', titulo: LETREROS.ceva, detalle: `CEVA tiene ${c.ceva.parte}${c.ceva.via === 'sustituto' ? ' (sustituto oficial)' : ''}: ${c.ceva.qty} unid. No requiere aprobación de Apple.` });
+  } else if ((c.ceva_repartido || []).length) {
+    out.push({ tipo: 'ceva', apagado: true, titulo: 'CEVA Colombia lo tiene, ya repartido', detalle: `${c.ceva_repartido.map((x) => `${x.parte} (${x.qty} unid.)`).join(', ')}: las unidades quedaron para casos más antiguos.` });
+  }
+  return out;
+}
+
+const avisoCeva = () => {
+  const f = (S.me.ultimas_cargas || {}).ceva;
+  if (!f) return 'No hay ONHAND de CEVA cargado: el tablero no puede saber qué se puede comprar a CEVA. Súbalo en Cargas.';
+  return diasEntre(f, hoyISO()) > 1 ? `El ONHAND de CEVA es del ${fecha(f)}: súbalo actualizado antes de comprar.` : null;
+};
+
+function pintarResumenLetreros() {
+  const caja = $('#letreros');
+  if (!caja) return;
+  vaciar(caja);
+  for (const [tipo, titulo] of Object.entries(LETREROS)) {
+    const n = S.casos.filter((c) => letreros(c).some((l) => l.tipo === tipo && !l.apagado)).length;
+    const activo = S.f.letrero === tipo;
+    caja.append(h('button', { type: 'button', class: `letrero ${tipo}${n ? '' : ' apagado'}`, 'aria-pressed': String(activo),
+      onclick: () => { S.f.letrero = activo ? '' : tipo; pintarTabla(); } },
+    h('b', {}, n), h('span', {}, titulo), activo ? h('small', {}, 'Filtrando (clic para quitar)') : null));
+  }
+  if (avisoCeva()) caja.append(h('p', { class: 'alerta rojo' }, avisoCeva()));
+}
+
 function filaCaso(c) {
   const est = c.source_status === 'cerrado'
     ? h('span', { class: 'etiqueta cerrado' }, `Cerrado ${fecha(c.closed_on)}`)
@@ -287,7 +335,8 @@ function filaCaso(c) {
   h('td', {}, h('span', { class: 'caso' }, c.key_notif), BORRADORES.hay(c.key_notif) ? [' ', etiquetaBorrador()] : null, c.super_asp ? [' ', h('span', { class: 'etiqueta super' }, 'Super ASP')] : null,
     c.responsable ? h('span', { class: 'sub' }, c.responsable) : null),
   h('td', { class: 'tienda' }, c.list_name),
-  h('td', {}, h('span', { class: 'parte' }, c.assembly), h('span', { class: 'sub desc', title: c.description || '' }, c.description)),
+  h('td', {}, h('span', { class: 'parte' }, c.assembly), h('span', { class: 'sub desc', title: c.description || '' }, c.description),
+    letreros(c).filter((l) => !l.apagado).map((l) => h('span', { class: `sello ${l.tipo}`, title: l.detalle }, l.titulo))),
   h('td', {}, h('span', { class: `etiqueta${c.option_short === 'OH' ? ' oh' : ''}` }, c.option_short),
     c.compra_miami ? h('span', { class: 'sub' }, `Miami comprada ${fecha(c.compra_miami.fecha_compra)}`) : null),
   h('td', { class: 'fecha' }, fecha(c.eta_jenny),
@@ -308,6 +357,7 @@ function pintarTabla() {
   res.append(h('b', {}, lista.length), ` líneas de ${S.casos.filter((c) => S.f.cerrados || S.f.estado === c.estado || !c.finalizado).length}`, ' | ', h('b', {}, rojas), ' con alerta roja',
     ' | ', h('b', {}, new Set(lista.map((c) => c.notifctn)).size), ' reparaciones', ...(S.me.ver_precios ? [' | valor pendiente ', h('b', {}, dinero(valor, lista[0]?.moneda))] : []),
     S.kgbFecha ? ` | KGB del ${fecha(S.kgbFecha)}` : ' | sin KGB cargado');
+  pintarResumenLetreros();
   const marco = vaciar($('#marco'));
   if (!S.casos.length) {
     marco.append(h('div', { class: 'vacio' }, 'Aún no hay casos. Cargue el backlog del día en la pestaña Cargas.'));
@@ -473,6 +523,13 @@ async function abrirDetalle(key) {
       puedeEditar() && S.me.puede_aprobar ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
         await api('POST', `/api/cases/${encodeURIComponent(key)}/liberar`, { forzar: true }); aviso('Caso liberado.'); abrirDetalle(key);
       }) }, 'Liberar caso') : null));
+  }
+
+  const grandes = letreros(c);
+  if (grandes.length || (c.pendiente && !c.inventario && avisoCeva())) {
+    panel.append(h('div', { class: 'bloque' },
+      grandes.map((l) => h('div', { class: `letrero grande ${l.tipo}${l.apagado ? ' apagado' : ''}` }, h('b', {}, l.titulo), h('span', {}, l.detalle))),
+      c.pendiente && !c.inventario && avisoCeva() ? h('p', { class: 'alerta rojo' }, avisoCeva()) : null));
   }
 
   panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Datos de Apple (solo lectura)'), h('dl', { class: 'datos' },
