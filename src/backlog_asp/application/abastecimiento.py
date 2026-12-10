@@ -355,7 +355,7 @@ def detalle_parte(conn, ctx, part: str) -> dict:
         (f"SELECT * FROM kgb WHERE prod_norm IN ({marcas}) ORDER BY COALESCE(edd, '9999')", grupo),
         (f"""SELECT TOP 10 file_date, SUM(remaining_qty) unidades, COUNT(*) lineas FROM open_order_history
              WHERE part_norm IN ({marcas}) GROUP BY file_date ORDER BY file_date DESC""", grupo),
-        ("SELECT assembly FROM cases WHERE source_status='abierto' AND fecha_despacho IS NULL", ()),
+        ("SELECT assembly FROM cases WHERE source_status='abierto' AND finalizado IS NULL", ()),
     ])
     kgb = [{k: r[k] for k in ("tracking", "poso", "poso_item", "prod_id", "qty", "edd", "status", "current_event")}
            for r in kgb_rows]

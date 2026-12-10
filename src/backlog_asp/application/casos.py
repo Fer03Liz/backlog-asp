@@ -90,7 +90,7 @@ def guias(conn) -> dict:
 
 def llegada_guia(conn, user, tracking: str, fecha: str) -> dict:
     rows, previa = conn.select_many([
-        ("SELECT key_notif, tracking, estado, fecha_recepcion FROM cases WHERE source_status='abierto' AND fecha_despacho IS NULL", ()),
+        ("SELECT key_notif, tracking, estado, fecha_recepcion FROM cases WHERE source_status='abierto' AND finalizado IS NULL", ()),
         ("SELECT arrived_on FROM guide_arrivals WHERE tracking=?", (tracking,)),
     ])
     keys = [dict(r) for r in rows if tracking in json.loads(r["tracking"] or "[]")]
@@ -118,7 +118,7 @@ def llegada_guia(conn, user, tracking: str, fecha: str) -> dict:
 # ---------------------------------------------------------------- exportación
 EXPORT_COLS = ["key_notif", "list_name", "ship_to", "assembly", "description", "option_jenny", "eta_jenny", "eta_first",
                "eta_changes", "llegada", "llegada_fuente", "despacho_posible", "limite_fr", "edad", "estado", "responsable",
-               "fecha_recepcion", "fecha_despacho", "novedad_despacho", "fecha_comunicada", "aprobacion_kam", "warranty", "tipo_precio", "precio",
+               "fecha_recepcion", "fecha_despacho", "finalizado", "finalizado_por", "novedad_despacho", "fecha_comunicada", "aprobacion_kam", "warranty", "tipo_precio", "precio",
                "repair_strategy", "kgb_match", "kgb_edd", "nivel", "source_status", "closed_on", "close_reason", "propuesta", "sku_reemplazo", "motivo", "fecha_resolucion"]
 
 

@@ -58,3 +58,55 @@ def parse_parts(text, exclude=None) -> list:
         if p != exclude and p not in out:
             out.append(p)
     return out
+
+
+# ---------------------------------------------------------------- mismo equipo en otro color
+# Apple describe «Burgundy, 256GB, iPhone 18 Pro Max, ROW, CI/AR»; SAP, «SVC,IPHONE18PROMAX,ROW,256GB,BUR,CI/AR» y
+# además corta la descripción a 40 caracteres.
+LARGO_SAP = 39                       # desde aquí la descripción puede venir cortada (SAP quita el espacio final)
+CODIGOS_COLOR = {"blk": "black", "slv": "silver", "bur": "burgundy", "blu": "blue", "pnk": "pink", "mnt": "midnight",
+                 "stl": "starlight", "orn": "cosmicorange", "gla": "gla", "wht": "white", "grn": "green", "pur": "purple",
+                 "yel": "yellow"}
+COLORES = set(CODIGOS_COLOR.values()) | {
+    "gold", "lightgold", "graphite", "red", "(product)red", "coral", "teal", "ultramarine", "lavender", "sage", "orange",
+    "spacegray", "spaceblack", "skyblue", "mistblue", "deepblue", "sierrablue", "alpineblue", "alpinegreen", "deeppurple",
+    "jetblack", "cloudwhite", "rosegold", "blacktitanium", "whitetitanium", "naturaltitanium", "deserttitanium", "bluetitanium"}
+_MODELO = re.compile(r"^(iphone|ipad|applewatch|watch)")
+_TAMANO = re.compile(r"^\d+(gb|tb|mm)$")
+
+
+def leer_equipo(descripcion, cortable=True):
+    """{color, nombre, rasgos, parcial, cortada} si la descripción es de un equipo con color; si no, None.
+    `cortable`: viene de SAP y puede estar cortada (las de Apple vienen completas)."""
+    texto = (descripcion or "").strip()
+    trozos = [re.sub(r"\s+", "", t).lower() for t in texto.split(",")]
+    cortada = cortable and len(texto) >= LARGO_SAP
+    parcial = trozos.pop() if cortada and not texto.endswith(",") else None
+    trozos = [CODIGOS_COLOR.get(t, t) for t in trozos if t and t != "svc"]
+    colores = [t for t in trozos if t in COLORES]
+    if len(colores) != 1:
+        return None
+    rasgos = frozenset(t for t in trozos if t not in COLORES)
+    nombre = next(t.strip() for t in texto.split(",")
+                  if CODIGOS_COLOR.get(k := re.sub(r"\s+", "", t).lower(), k) == colores[0])
+    return {"color": colores[0], "nombre": nombre, "rasgos": rasgos, "parcial": parcial, "cortada": cortada}
+
+
+def mismo_equipo_otro_color(pedido, otro, precio_pedido=None, precio_otro=None) -> bool:
+    """`otro` (de `leer_equipo`) es el mismo equipo que `pedido` en otro color. Ante la duda, no.
+
+    Los colores de un mismo equipo cuestan lo mismo: un precio distinto descarta. Con la descripción cortada (un
+    «iPhone 16 Pr…» puede ser Pro o Pro Max) se exige además conocer los dos precios y que coincidan."""
+    if not pedido or not otro or pedido["color"] == otro["color"]:
+        return False
+    if precio_pedido and precio_otro and precio_pedido != precio_otro:
+        return False
+    if not any(_TAMANO.match(t) for t in otro["rasgos"]) or not otro["rasgos"] <= pedido["rasgos"]:
+        return False
+    if not any(_MODELO.match(t) for t in [*otro["rasgos"], otro["parcial"] or ""]):
+        return False
+    if not otro["cortada"]:
+        return otro["rasgos"] == pedido["rasgos"]
+    if not (precio_pedido and precio_otro):
+        return False
+    return not otro["parcial"] or any(t.startswith(otro["parcial"]) for t in pedido["rasgos"] - otro["rasgos"])

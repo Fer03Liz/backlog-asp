@@ -20,7 +20,7 @@ _COLUMNAS = ["key_notif", "notificacion", "ship_to", "tienda", "parte", "descrip
              "pendiente", "estado", "estado_tienda", "fecha_tienda", "fecha_tienda_tipo", "opcion", "eta_apple",
              "llegada_estimada", "llegada_fuente", "despacho_posible", "fecha_recepcion", "fecha_despacho",
              "novedad_despacho", "limite_fr", "dias_limite", "edad", "nivel", "alertas", "alertas_texto", "prioridad",
-             "super_asp", "propuesta", "aprobacion_kam", "tienda_email", "cerrado_el", "calculado_at"]
+             "super_asp", "propuesta", "aprobacion_kam", "tienda_email", "cerrado_el", "calculado_at", "finalizado"]
 _timer = None
 _lock = threading.Lock()
 
@@ -33,7 +33,7 @@ def _fila(c: dict, hoy: str, ahora: str) -> tuple:
             int(bool(c["pendiente"])), c["estado"], est, fecha, tipo, c["option_short"], c["eta_jenny"], c["llegada"],
             c["llegada_fuente"], c["despacho_posible"], c["fecha_recepcion"], c["fecha_despacho"], c["novedad_despacho"],
             c["limite_fr"], c["dias_limite"], c["edad"], c["nivel"], len(c["alerts"]), textos or None, c["prioridad"],
-            int(bool(c["super_asp"])), c["propuesta"], c["aprobacion_kam"], c["tienda_email"], c["closed_on"], ahora)
+            int(bool(c["super_asp"])), c["propuesta"], c["aprobacion_kam"], c["tienda_email"], c["closed_on"], ahora, c["finalizado"])
 
 
 def refrescar(conn) -> int:

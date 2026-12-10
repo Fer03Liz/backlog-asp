@@ -54,6 +54,30 @@ def update_case(key: str, body: CaseUpdate, user=Depends(EDITORS), conn=Depends(
     return {"ok": True, "cambios": n}
 
 
+class FinalizarIn(BaseModel):
+    keys: list[str]
+    fecha: str | None = None
+
+
+@router.post("/api/finalizar")
+def finish_cases(body: FinalizarIn, user=Depends(EDITORS), conn=Depends(get_db)):
+    """La pieza ya salió: cierra uno o varios casos."""
+    if user["role"] not in acceso.FINALIZAN:
+        raise HTTPException(403, "Solo atención al cliente, un supervisor o un administrador finaliza casos.")
+    r = gestion.finalizar(conn, user, body.keys, body.fecha)
+    conn.commit()
+    return r
+
+
+@router.post("/api/cases/{key}/reabrir")
+def reopen_case(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
+    if user["role"] not in acceso.APROBADORES:
+        raise HTTPException(403, "Solo un supervisor o un administrador reabre un caso.")
+    gestion.reabrir(conn, user, key)
+    conn.commit()
+    return {"ok": True}
+
+
 @router.get("/api/cases/{key}/sugerencias")
 def case_suggestions(key: str, sku: str | None = None, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return reemplazos.sugerencias(conn, contexto.Context(conn), key, sku)

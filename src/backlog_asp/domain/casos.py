@@ -7,7 +7,7 @@ import json
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
-from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion
+from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color
 
 
 def _alert(code, level, text):
@@ -97,7 +97,8 @@ def enrich(c: dict, ctx) -> dict:
     subs_norm = {norm_part(p) for p in comentadas} | oficiales_norm
     reemplazos_norm = {norm_part(p) for p in comentadas} - oficiales_norm
     closed = c.get("source_status") == "cerrado"
-    shipped = d(c.get("fecha_despacho"))
+    shipped = d(c.get("finalizado"))                # salió de verdad (botón «Finalizar caso»)
+    comprometida = d(c.get("fecha_despacho"))       # fecha de despacho que se compromete: no cierra el caso
     pending = not closed and not shipped
     compra = ctx.miami.get(c.get("key_notif"))     # compra activa (Miami o CEVA Colombia)
     inv = ctx.inv_asignado.get(c.get("key_notif"))  # unidad de inventario propio asignada
@@ -112,6 +113,26 @@ def enrich(c: dict, ctx) -> dict:
                 "open_orders": ctx.oo_llegada.get(n), "ceva": int(getattr(ctx, "ceva_por_parte", {}).get(n, 0) or 0)}
         if fila["inventario"] or fila["transito"] or fila["open_orders"] or fila["ceva"]:
             sust_disp.append(fila)
+
+    # CEVA tiene la parte o un sustituto, pero las unidades ya se repartieron entre casos más antiguos
+    ceva_repartido = []
+    if pending and not ceva_c and not inv and not compra and c.get("option_jenny") != "OH" and not c.get("fecha_recepcion"):
+        por_parte = getattr(ctx, "ceva_por_parte", {})
+        ceva_repartido = [{"parte": p, "qty": int(por_parte[n])}
+                          for p, n in [(c.get("assembly"), pnorm), *((x["parte"], x["norm"]) for x in oficiales)] if por_parte.get(n)]
+
+    # Mismo equipo en otro color, cuando no hay de la parte pedida. Solo se sugiere: no reserva ni cambia nada
+    cambio_color = []
+    equipo = leer_equipo(c.get("description"), cortable=False)
+    if (equipo and pending and not inv and not c.get("sku_reemplazo") and not c.get("reserva_sku")
+            and not ctx.inv_por_parte.get(pnorm)):
+        prefijo = (c.get("assembly") or "").upper().removesuffix(pnorm)
+        precio = lambda parte, n: (ctx.prices.get(parte) or ctx.prices_norm.get(n) or {}).get("stocking")
+        mio = precio((c.get("assembly") or "").upper(), pnorm)
+        cambio_color = sorted((x for x in ctx.equipos_libres
+                               if x["parte"].removesuffix(x["norm"]) == prefijo
+                               and mismo_equipo_otro_color(equipo, x["equipo"], mio, precio(x["parte"], x["norm"]))),
+                              key=lambda x: (-x["libres"], x["parte"]))
 
     # --- Cruce con KGB por guía (número de tracking que escribe la KAM)
     guide_rows = [r for tk in tokens for r in ctx.kgb_by_trk.get(tk, [])]
@@ -155,8 +176,11 @@ def enrich(c: dict, ctx) -> dict:
     else:
         llegada, fuente = None, "Sin fecha"
 
+    vigente = bool(pending and comprometida and comprometida >= t)
     if shipped:
         despacho = shipped
+    elif vigente:
+        despacho = comprometida
     elif llegada:
         despacho = max(cal.next_business_after(llegada), cal.first_business_from(t))
     else:
@@ -171,6 +195,9 @@ def enrich(c: dict, ctx) -> dict:
 
     # --- Alertas
     alerts = []
+    if pending and comprometida and comprometida < t:
+        alerts.append(_alert("DESPACHO_VENCIDO", "rojo", f"La fecha de despacho ({fmt(comprometida)}) ya pasó y el caso no se ha "
+                             "finalizado: finalícelo si ya salió o cambie la fecha."))
     if pending:
         if limite and t > limite:
             alerts.append(_alert("FUERA_FR", "rojo", f"Venció el plazo (ETA + {ctx.tol} días) el {fmt(limite)}; despachar cuanto antes."))
@@ -215,6 +242,12 @@ def enrich(c: dict, ctx) -> dict:
                 alerts.append(_alert("RESERVA_PENDIENTE", "ambar", f"No hay unidades libres de {c['sku_reemplazo']}: la reserva queda "
                                      "pendiente y se hace sola cuando llegue inventario."))
         alerts.extend(alertas_inventario(c, ctx, inv))
+        if cambio_color:
+            opciones = "; ".join(f"{x['parte']} ({x['equipo']['nombre']}, {x['libres']} libre{'s' if x['libres'] > 1 else ''})"
+                                 for x in cambio_color[:3])
+            alerts.append(_alert("CAMBIO_COLOR", "ambar",
+                                 f"Posible cambio de color: {opciones}. Confirme que es el mismo equipo; requiere aprobación "
+                                 "de Apple y que el cliente acepte."))
         if ceva_c and not received:
             extra = f" (sustituto oficial de {c.get('assembly')})" if ceva_c["via"] == "sustituto" else ""
             alerts.append(_alert("CEVA_DISPONIBLE", "ambar",
@@ -236,12 +269,27 @@ def enrich(c: dict, ctx) -> dict:
     if c.get("reopened") and not closed:
         alerts.append(_alert("REABIERTO", "ambar", "El caso había salido del reporte y volvió a aparecer."))
     nivel = nivel_de(alerts)
-    # Motivo sugerido (la persona lo confirma): tránsito demorado o en aduana = Supply chain
+    # Motivo sugerido (la persona lo confirma): primero TSL, ABCNO e inventario; si no, tránsito demorado o en aduana
     eventos = " ".join((r["current_event"] or "") + " " + (r["issue"] or "") for r in mine).lower()
-    motivo_sugerido = None
-    if pending and not c.get("motivo") and (any(a["code"] == "GUIA_RETRASADA" for a in alerts) or
-                                              any(x in eventos for x in ("customs", "aduana", "clearance"))):
-        motivo_sugerido = "Supply chain"
+    motivo_sugerido, motivo_razon = None, None
+    if pending:
+        parte = (c.get("assembly") or "").upper()
+        nivel_tsl = ctx.tsl.get(parte, ctx.tsl.get(pnorm, 0))
+        clase = ctx.abc.get(parte) or ctx.abc.get(pnorm)
+        en_mano = int(ctx.inv_por_parte.get(pnorm, 0) or 0)
+        datos = f"TSL {nivel_tsl:g}, clase {clase or 'sin dato'}"
+        if ctx.tsl and ctx.inv_fecha and en_mano:
+            motivo_razon = f"Hay {en_mano} unid. en inventario: no es un faltante ({datos})."
+        elif ctx.tsl and ctx.inv_fecha:
+            if nivel_tsl > 0:
+                motivo_sugerido = "Supply chain"
+                motivo_razon = f"Sin unidades y {datos}. Si la parte no se pidió, es Miss."
+            else:
+                motivo_sugerido = "Demanda de un obsoleto" if clase == "O" else "Sin TSL"
+                motivo_razon = f"Sin unidades y {datos}."
+        elif (any(a["code"] == "GUIA_RETRASADA" for a in alerts)
+              or any(x in eventos for x in ("customs", "aduana", "clearance"))):
+            motivo_sugerido, motivo_razon = "Supply chain", "Tránsito demorado o en aduana."
 
     # --- Precio: el caso siempre vale stocking. Fuera de garantía la tienda paga exchange y Apple la diferencia.
     pr = ctx.prices.get((c.get("assembly") or "").upper()) or ctx.prices_norm.get(pnorm)
@@ -280,6 +328,7 @@ def enrich(c: dict, ctx) -> dict:
         "subs_list": json.loads(c.get("subs") or "[]"),
         "super_asp": super_asp,
         "pendiente": pending,
+        "despacho_comprometido": vigente,
         "dias_eta": (eta - t).days if eta else None,
         "limite_fr": iso(limite),
         "dias_limite": dias_limite,
@@ -294,10 +343,13 @@ def enrich(c: dict, ctx) -> dict:
         "sustitutos_oficiales": [x["parte"] for x in oficiales],
         "sustitutos_disponibles": sust_disp,
         "sustituto_disponible": bool(sust_disp),
+        "cambio_color": [x["parte"] for x in cambio_color],
         "ceva": ceva_c,
+        "ceva_repartido": [] if opt == "In Transit" and match in ("guia_parte", "guia_sustituto") else ceva_repartido,
         "subs_clasif": subs_clasif,
         "kgb_trae": trae,
         "motivo_sugerido": motivo_sugerido,
+        "motivo_razon": motivo_razon,
         "descripcion_pd": master.get("description"),
         "kgb_match": match,
         "kgb_edd": iso(kgb_edd),
@@ -326,13 +378,15 @@ EN_GESTION = {"En gestión", "En cotización", "En autorización", "En tránsito
 def estado_tienda(c: dict, hoy: str):
     """(estado, fecha, qué es la fecha). Fecha tentativa = ETA de Apple, salvo lo que está en gestión."""
     if c.get("estado") == "Entregado":
-        return "Entregado", c.get("fecha_despacho"), "Despachado el"
-    if c.get("fecha_despacho"):
-        return "Despachado", c["fecha_despacho"], "Despachado el"
+        return "Entregado", c.get("finalizado"), "Despachado el"
+    if c.get("finalizado"):
+        return "Despachado", c["finalizado"], "Despachado el"
     if c.get("reemplazo_pendiente"):
         return "En gestión", None, None
     if c.get("llegada_fuente") in ("Recibido", "En inventario", "Inventario propio"):
         return "En bodega, por despachar", c.get("fecha_cliente"), "Despacho estimado"
+    if c.get("despacho_comprometido"):
+        return "En proceso", c["fecha_despacho"], "Despacho estimado"
     eta = c.get("eta_jenny")
     if c.get("estado") in EN_GESTION or not eta or c.get("option_jenny") == "To be Defined" or eta < hoy:
         return "En gestión", None, None

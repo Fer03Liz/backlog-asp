@@ -1,10 +1,10 @@
 """Foto de datos para enriquecer los casos, cargada una sola vez por petición (en un solo viaje a la base)."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import timedelta
 
 from ..domain.calendario import Calendar, iso, today
 from ..domain.casos import enrich
-from ..domain.partes import norm_part
+from ..domain.partes import norm_part, leer_equipo
 from . import ceva, inventario
 
 _CONSULTAS = [
@@ -21,9 +21,12 @@ _CONSULTAS = [
     ("miami", "SELECT * FROM miami_purchases WHERE estado='Comprada' ORDER BY id"),
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
-    ("inv", "SELECT part_norm, SUM(cantidad) q FROM inventario GROUP BY part_norm"),
+    ("inv", "SELECT part_norm, SUM(cantidad) q, MAX(part) part, MAX(descripcion) descripcion FROM inventario GROUP BY part_norm"),
+    ("reservas", "SELECT reserva_sku FROM cases WHERE reserva_sku IS NOT NULL AND source_status='abierto' AND finalizado IS NULL"),
     ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku, tracking
-                          FROM cases WHERE source_status='abierto' AND fecha_despacho IS NULL AND fecha_recepcion IS NULL"""),
+                          FROM cases WHERE source_status='abierto' AND finalizado IS NULL AND fecha_recepcion IS NULL"""),
+    ("tsl", "SELECT part, part_norm, nivel FROM tsl"),
+    ("abcno", "SELECT part, part_norm, clase FROM abcno"),
     ("ceva_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='ceva'"),
     ("ceva", "SELECT part_norm, SUM(disponible) q FROM ceva_onhand GROUP BY part_norm"),
 ]
@@ -98,6 +101,26 @@ class Context:
         if self.inv_fecha:
             self.inv_por_parte = {r["part_norm"]: r["q"] for r in f["inv"]}
             self.inv_asignado = inventario.asignar(self, pendientes)
+        # Equipos con color que siguen libres (sin reserva ni caso asignado): para sugerir el cambio de color
+        ocupadas = Counter(norm_part(r["reserva_sku"]) for r in f["reservas"])
+        ocupadas.update(x["parte"] for x in self.inv_asignado.values() if x["via"] != "reserva")
+        self.equipos_libres = []
+        if self.inv_fecha:
+            for r in f["inv"]:
+                libres = int((r["q"] or 0) - ocupadas[r["part_norm"]])
+                equipo = leer_equipo(r["descripcion"]) if libres > 0 else None
+                if equipo:
+                    self.equipos_libres.append({"parte": (r["part"] or "").strip().upper(), "norm": r["part_norm"],
+                                                "descripcion": r["descripcion"], "libres": libres, "equipo": equipo})
+
+        # TSL y ABCNO para sugerir el motivo del backlog: por parte exacta y, si no, sin el prefijo regional
+        self.tsl, self.abc = {}, {}
+        for r in f["tsl"]:
+            self.tsl[r["part"].upper()] = r["nivel"] or 0
+            self.tsl[r["part_norm"]] = max(self.tsl.get(r["part_norm"], 0), r["nivel"] or 0)
+        for r in f["abcno"]:
+            self.abc[r["part"].upper()] = r["clase"]
+            self.abc.setdefault(r["part_norm"], r["clase"])
 
         # ONHAND de CEVA Colombia (lo que nos puede vender), repartido entre los casos que no tienen otra salida
         self.ceva_fecha = f["ceva_fecha"][0]["m"] if f["ceva_fecha"] else None

@@ -230,7 +230,7 @@ def test_flujo_completo(app):
     assert cl.get("/api/users").status_code == 403
     perfil_a = cl.get("/api/me").json()
     assert perfil_a["puede_correos"] and perfil_a["puede_editar"] and not perfil_a["puede_motivo"] and not perfil_a["puede_comprar"]
-    assert "shipto" in perfil_a["cargas"] and len(perfil_a["cargas"]) == 8
+    assert "shipto" in perfil_a["cargas"] and len(perfil_a["cargas"]) == 10
     assert cl.get("/api/emails").status_code == 200 and cl.get("/api/tienda/casos").status_code == 404
     assert cl.post(f"/api/cases/{key}/comments", json={"text": "Nota de atención"}, headers=hl).status_code == 200
     ce, he = entrar(app, "comprador.test", "ClaveCompra2026")
@@ -250,6 +250,10 @@ def test_flujo_completo(app):
     assert c.get(f"/api/cases/{k2}").json()["caso"]["fecha_despacho"] == otra
     assert cs.get("/api/users").status_code == 403 and cs.get("/api/settings").status_code == 200
     assert cs.patch(f"/api/cases/{k2}", json={"fecha_despacho": me["hoy"]}, headers=hs).status_code == 200   # supervisor sí puede
+    # La fecha de despacho no cierra el caso; lo cierra «Finalizar caso» (el comprador no puede)
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["pendiente"]
+    assert ce.post("/api/finalizar", json={"keys": [k2]}, headers=he).status_code == 403
+    assert cs.post("/api/finalizar", json={"keys": [k2]}, headers=hs).json()["finalizados"] == 1
     assert c.get("/api/me").json()["roles"] == ["admin", "supervisor", "comprador", "atencion", "logistica"]
     assert c.post("/api/users", json={"username": "x.acm", "full_name": "x", "password": "ClaveXacm20261", "role": "acm"}, headers=H).status_code == 422
 
@@ -683,6 +687,52 @@ def test_sustituto_oficial_sin_aprobacion(app):
     assert c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "novedad_despacho": "ok"}, headers=H).status_code == 200
 
 
+def test_fecha_comprometida_y_finalizar(app):
+    """La fecha de despacho es un compromiso: el caso sigue pendiente, en el Daily Backlog y admite WUR, FG o Upgrade."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    x = next(x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta"))
+    k, manana = x["key_notif"], (HOY + timedelta(days=7)).isoformat()
+    assert c.patch(f"/api/cases/{k}", json={"fecha_despacho": manana, "estado": x["estado"]}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert caso["pendiente"] and caso["despacho_comprometido"] and caso["despacho_posible"] == manana and caso["estado"] == x["estado"]
+    filas = c.get("/api/reportes/backlog").json()["filas"]
+    fila = next(f for f in filas if f["Key_Notif"] == k)
+    assert fila["Resolution date"] == manana and fila["Resolution date type"] == "Committed dispatch date"
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "WUR"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["aprobacion_kam"] == "Pendiente"
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "In Transit"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["aprobacion_kam"] == "No requiere"
+    # finalizar: sin fechas futuras; sale del backlog y se puede reabrir
+    assert c.post("/api/finalizar", json={"keys": [k], "fecha": manana}, headers=H).status_code == 422
+    r = c.post("/api/finalizar", json={"keys": [k]}, headers=H).json()
+    assert r["finalizados"] == 1
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert not caso["pendiente"] and caso["finalizado"] == HOY.isoformat() and caso["estado"] == "Despachado"
+    assert caso["fecha_despacho"] == manana and caso["finalizado_por"]
+    assert k not in {f["Key_Notif"] for f in c.get("/api/reportes/backlog").json()["filas"]}
+    assert c.patch(f"/api/cases/{k}", json={"estado": "En gestión"}, headers=H).status_code == 403
+    assert c.post(f"/api/cases/{k}/reabrir", headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["pendiente"]
+    # deshacer la tanda del mismo día también lo reabre
+    lid = c.post("/api/finalizar", json={"keys": [k]}, headers=H).json()["id"]
+    assert c.post(f"/api/lote/{lid}/deshacer", headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["pendiente"]
+    # migración: lo que ya estaba «Despachado» con fecha cumplida queda finalizado; con fecha futura no había salido
+    otro = next(y for y in c.get("/api/cases").json()["casos"] if y["pendiente"] and y["key_notif"] != k and not y["fecha_despacho"])
+    k3 = otro["key_notif"]
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET estado='Despachado', fecha_despacho=? WHERE key_notif=?", (HOY.isoformat(), k3))
+        conn.execute("UPDATE cases SET estado='Despachado', fecha_despacho=? WHERE key_notif=?", (manana, k))
+        esquema.migrar_finalizados(conn.execute, HOY.isoformat())
+        conn.commit()
+    finally:
+        conn.close()
+    assert c.get(f"/api/cases/{k3}").json()["caso"]["finalizado"] == HOY.isoformat()
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert caso["pendiente"] and caso["estado"] != "Despachado"
+
+
 def test_correos_apple(app):
     """ACM: tabla del Template_Subs (cuerpo y Excel). Aprobado: un correo por caso a alac_upgrades con copia a Mariana."""
     import email
@@ -959,6 +1009,48 @@ def test_correo_tienda_editable_y_envio(app, monkeypatch):
     assert cc_.post(url, json={"cuerpo": cuerpo}, headers=HC).status_code == 403
 
 
+def test_motivo_sugerido_lote_y_participacion(app):
+    """TSL + ABCNO + inventario sugieren el motivo; se aplica en lote y el Daily Backlog dice la participación."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    csv_ = "Parte,Cantidad,Bodega\n661-40001,7,BOG\n"
+    manana = date(2099, 2, 1)
+    r = c.post("/api/upload/inventario", files={"file": (f"inv_{manana:%Y_%m_%d}.csv", csv_.encode())}, headers=H)
+    assert r.status_code == 200, r.text
+    tsl = "MPN,MARC-MABST\n661-40002,2\n661-40003,0\n661-40004,0\n"
+    r = c.post("/api/upload/tsl", files={"file": ("tsl.csv", tsl.encode())}, headers=H)
+    assert r.status_code == 200 and r.json()["resultado"] == {"partes": 3, "con_nivel": 1}, r.text
+    abc = "Part Number,ABCNO Class\n661-40003,O\n661-40004,B\n"
+    assert c.post("/api/upload/abcno", files={"file": ("abcno.csv", abc.encode())}, headers=H).status_code == 200
+    casos = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
+    esperado = {"661-40001": None, "661-40002": "Supply chain", "661-40003": "Demanda de un obsoleto", "661-40004": "Sin TSL"}
+    for x in casos:
+        if x["assembly"] in esperado:
+            assert x["motivo_sugerido"] == esperado[x["assembly"]], x["assembly"]
+    keys = [x["key_notif"] for x in casos]
+    cuerpo = {"keys": keys, "cambios": {"motivo": "__sugerido__"}}
+    previa = c.post("/api/lote/vista-previa", json=cuerpo, headers=H).json()
+    assert previa["con_cambios"] > 0 and any(o["motivo"] == "no tiene motivo sugerido" for o in previa["omitidos"])
+    assert c.post("/api/lote", json=cuerpo, headers=H).status_code == 200
+    for x in c.get("/api/cases").json()["casos"]:
+        if x["pendiente"] and x["motivo_sugerido"]:
+            assert x["motivo"] == x["motivo_sugerido"]
+    # servicio al cliente no clasifica, tampoco en lote
+    conn = database.connect()                 # usuario propio: la prueba de flujo deja bloqueado a atencion.test
+    try:
+        sesiones.create_user(conn, "atencion.motivo", "Atención 2", "ClaveAtencion2026", "atencion", must_change=False)
+        conn.commit()
+    finally:
+        conn.close()
+    a, Ha = entrar(app, "atencion.motivo", "ClaveAtencion2026")
+    r = a.post("/api/lote/vista-previa", json={"keys": keys[:3], "cambios": {"motivo": "Pico de demanda"}}, headers=Ha).json()
+    assert r["con_cambios"] == 0 and r["omitidos"]
+    rep = c.get("/api/reportes/backlog").json()
+    assert sum(f["Lines"] for f in rep["resumen"]) == rep["total"] and abs(sum(f["Share"] for f in rep["resumen"]) - 1) < 1e-9
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(c.get("/api/reportes/backlog/excel").content))
+    assert "Participación por motivo" in wb.sheetnames
+
+
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     """Va de último: archiva y vacía lo operativo, conserva maestros y usuarios, y no se repite."""
     import zipfile
@@ -979,3 +1071,19 @@ def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     assert len(c.get("/api/users").json()) == usuarios + 1
     assert {x["kind"] for x in c.get("/api/loads").json()}.isdisjoint({"backlog", "kgb", "openorders", "inventario", "ceva"})
     assert c.post("/api/golive", json={"confirmacion": "ARCHIVAR"}, headers=H).status_code == 409
+
+
+def test_mismo_equipo_otro_color():
+    from backlog_asp.domain.partes import leer_equipo, mismo_equipo_otro_color as igual
+    pedido = leer_equipo("Burgundy, 256GB, iPhone 18 Pro, ROW, CI/AR", cortable=False)
+    assert igual(pedido, leer_equipo("SVC,IPHONE 18 PRO,ROW,256GB,BLK,CI/AR"))
+    assert not igual(pedido, leer_equipo("SVC,IPHONE 18 PRO,ROW,512GB,BLK,CI/AR"))       # otra capacidad
+    assert not igual(pedido, leer_equipo("SVC,IPHONE18PROMAX,ROW,256GB,BLK,CI/AR"))      # otro modelo
+    assert not igual(pedido, leer_equipo("SVC,IPHONE 18 PRO,ROW,256GB,BUR,CI/AR"))       # mismo color
+    tablet = leer_equipo("iPad (A16) Wi-Fi, 256GB, Silver, CI/AR, CN", cortable=False)
+    assert igual(tablet, leer_equipo("iPad (A16) Wi-Fi, 256GB, Blue, CI/AR, CN"), 100, 100)
+    # descripción cortada («Pr…» puede ser Pro o Pro Max): solo con precios iguales
+    max_ = leer_equipo("256GB, Black Titanium, ROW, iPhone 16 Pro Max, CI/AR", cortable=False)
+    cortada = leer_equipo("256GB, White Titanium, ROW, iPhone 16 Pr")
+    assert igual(max_, cortada, 200, 200) and not igual(max_, cortada, 200, 150) and not igual(max_, cortada)
+    assert leer_equipo("Display, Midnight") and not igual(leer_equipo("Display, Sky Blue"), leer_equipo("Display, Midnight"))

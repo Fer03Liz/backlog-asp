@@ -40,6 +40,8 @@ def _candidatas(ctx, c, extra=None) -> list:
         add(s, "Sustituto oficial")
     for x in c.get("subs_clasif") or []:
         add(x["parte"], "Sustituto en comentarios" if x["tipo"] == "sustituto" else "Reemplazo en comentarios")
+    for x in c.get("cambio_color") or []:
+        add(x, "Otro color (requiere aprobación)")
     add(c.get("sku_reemplazo"), "SKU elegido")
     add(c.get("reserva_sku"), "SKU reservado")
     add(extra, "SKU consultado")
@@ -89,7 +91,7 @@ def reservar(conn, user, key: str, sku: str) -> None:
     ctx = contexto.Context(conn)
     c = _caso(conn, ctx, key)
     bloqueos.exigir(conn, user, key)
-    if c["fecha_despacho"]:
+    if c["finalizado"]:
         raise GestionError("El caso ya se despachó.", 409)
     if c.get("reserva_sku") and norm_part(c["reserva_sku"]) != norm_part(sku):
         raise GestionError(f"Ya hay una reserva de {c['reserva_sku']}. Libérela antes de reservar otra pieza.", 409)
@@ -124,7 +126,7 @@ LIBERADA = "Liberada"          # quien libera a mano una reserva evita que el si
 
 
 def _necesita_reserva(c) -> bool:
-    return bool(c["pendiente"] and not c["fecha_despacho"] and c.get("aprobacion_cliente")
+    return bool(c["pendiente"] and c.get("aprobacion_cliente")
                 and not rechazado(c) and c.get("sku_reemplazo"))
 
 

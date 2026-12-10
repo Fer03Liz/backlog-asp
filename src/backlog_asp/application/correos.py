@@ -43,6 +43,8 @@ def grupo_tienda(c, ctx, transit_days: int, horizon) -> str:
     if c["reemplazo_pendiente"]:       
         aprobado = c.get("aprobacion_kam") == "Aprobada" and c.get("confirmacion_cliente") == "Pendiente"
         return "confirmar" if aprobado else "gestion"
+    if c.get("despacho_comprometido"):
+        return "fecha"
     en_bodega = c["llegada_fuente"] in ("Recibido", "En inventario", "Inventario propio")
     transito = (transit_days > 0 and c["llegada_fuente"] == "KGB (guía)" and c["nivel"] != "rojo"
                 and d(c["llegada"]) <= horizon)
@@ -68,8 +70,8 @@ def email_groups(conn, ctx, firma: str) -> list:
 
     groups = defaultdict(lambda: {"confirmar": [], "fecha": [], "arribo": [], "gestion": [], "despachados": []})
     for c in contexto.load_cases(conn, ctx, include_closed=True, closed_days=10):
-        if c["fecha_despacho"]:
-            if c["fecha_despacho"] >= last_sent.get(c["ship_to"], default_since):
+        if c["finalizado"]:
+            if c["finalizado"] >= last_sent.get(c["ship_to"], default_since):
                 groups[c["ship_to"]]["despachados"].append(c)
         elif c["pendiente"]:
             groups[c["ship_to"]][grupo_tienda(c, ctx, transit_days, horizon)].append(c)
@@ -78,7 +80,8 @@ def email_groups(conn, ctx, firma: str) -> list:
         return f"Notificación {c['notifctn']}-{int(c['line_item'] or 0):02d} | Parte {c.get('assembly') or '—'}"
 
     def eta(c):
-        return f" | ETA estimada: {fmt(eta_estimada(c, ctx)[0])}"
+        fecha = d(c["fecha_despacho"]) if c.get("despacho_comprometido") else eta_estimada(c, ctx)[0]
+        return f" | ETA estimada: {fmt(fecha)}"
 
     out = []
     for ship_to, g in groups.items():
@@ -105,7 +108,7 @@ def email_groups(conn, ctx, firma: str) -> list:
                 f"- {ref(c)}{eta(c)}" for c in g["gestion"]))
         if g["despachados"]:
             parts.append("Despachados\n" + "\n".join(
-                f"- {ref(c)} | Despachado el {fmt(d(c['fecha_despacho']))}" for c in g["despachados"]))
+                f"- {ref(c)} | Despachado el {fmt(d(c['finalizado']))}" for c in g["despachados"]))
         parts.append("Saludos,\n" + firma)
         info = ctx.shipto.get(ship_to) or {}
         extra = contactos.get(ship_to, {"Para": [], "CC": []})

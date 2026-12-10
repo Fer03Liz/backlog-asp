@@ -34,7 +34,7 @@ ESTADOS = ["Nuevo", "En gesti처n", "En cotizaci처n", "En autorizaci처n", "En tr�
 # Nombres anteriores de los estados: la base los actualiza sola al arrancar (infrastructure/esquema.py).
 ESTADOS_RENOMBRADOS = {"Cotizaci처n enviada": "En cotizaci처n", "Pendiente aprobaci처n ACM": "En autorizaci처n"}
 APROBACION_KAM = ["No requiere", "Pendiente", "Aprobada", "Rechazada"]
-PROPUESTAS = ["", "Mantener", "FG", "Upgrade", "WUR", "Miami", "CEVA Colombia", "Sustituto", "Otra"]
+PROPUESTAS = ["", "Mantener", "FG", "Upgrade", "WUR", "Miami", "CEVA Colombia", "In Transit", "Sustituto", "Otra"]
 # Proveedores a los que el equipo compra la pieza (se registran como compras en el detalle del caso). CEVA Colombia vende
 # lo que tiene en su ONHAND y no requiere aprobaci처n de Apple.
 PROVEEDORES = ["Miami", "CEVA Colombia"]

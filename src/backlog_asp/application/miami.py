@@ -162,10 +162,10 @@ def listado(conn, ctx, incluir_cerradas: bool = False) -> dict:
         c["caso_abierto"] = caso.get("source_status") == "abierto"
         c["alertas"] = [a for a in caso.get("alerts", []) if a["code"].startswith(("MIAMI_", "CEVA_ATRASADA"))] if c["estado"] == "Comprada" else []
     sin_compra = sum(1 for r in conn.execute(
-        "SELECT key_notif FROM cases WHERE source_status='abierto' AND fecha_despacho IS NULL AND option_jenny='Miami'")
+        "SELECT key_notif FROM cases WHERE source_status='abierto' AND finalizado IS NULL AND option_jenny='Miami'")
         if r["key_notif"] not in ctx.miami)
     ceva_sin_compra = sum(1 for r in conn.execute(
-        "SELECT key_notif FROM cases WHERE source_status='abierto' AND fecha_despacho IS NULL AND propuesta=?", ("CEVA Colombia",))
+        "SELECT key_notif FROM cases WHERE source_status='abierto' AND finalizado IS NULL AND propuesta=?", ("CEVA Colombia",))
         if r["key_notif"] not in ctx.miami)
     return {"compras": compras, "lead_dias": ctx.miami_lead, "lead_ceva": ctx.ceva_lead, "ceva_fecha": ctx.ceva_fecha,
             "resumen": {"activas": sum(1 for c in compras if c["estado"] == "Comprada"),
