@@ -14,7 +14,7 @@ from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain.partes import norm_part
 from . import bloqueos, reemplazos
-from .acceso import APROBADORES, MOTIVO
+from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
 
@@ -74,6 +74,24 @@ def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
                            "(WUR, Upgrade o FG) y lo aprueba la ACM.", 422)
 
 
+def _problema_cierre(user, old: dict, changes: dict):
+    """Por qué este cambio de estado no se puede hacer, según el caso esté finalizado o no."""
+    estado = changes.get("estado")
+    if not estado or estado == old["estado"]:
+        return None
+    if old.get("finalizado"):
+        return None if estado in CON_DESPACHO else "El caso está finalizado: use «Reabrir caso»."
+    if estado in CON_DESPACHO and user["role"] not in FINALIZAN:
+        return "Solo atención al cliente, un supervisor o un administrador finaliza casos."
+    return None
+
+
+def _firmar(user, diff: dict) -> dict:
+    if "finalizado" in diff:
+        diff["finalizado_por"] = {"antes": None, "ahora": bloqueos.nombre_de(user)}
+    return diff
+
+
 def cambiar_caso(conn, user, key: str, body: dict) -> int:
     row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
     if not row:
@@ -88,17 +106,71 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
         nombres = " y ".join(NOMBRE[f] for f in bloq)
         raise GestionError(f"La {nombres} ya está registrada. Para cambiarla, use «Solicitar cambio» y justifique; "
                            "un supervisor o administrador la aprueba.", 403)
+    problema = _problema_cierre(user, old, changes)
+    if problema:
+        raise GestionError(problema, 403)
     diff = calcular(old, changes)
-    if diff and "responsable" not in changes and old["source_status"] == "abierto" and not old["fecha_despacho"]:
+    if diff and "responsable" not in changes and old["source_status"] == "abierto" and not old.get("finalizado"):
         changes["responsable"] = bloqueos.nombre_de(user)      # quien edita un caso pendiente queda como responsable
         diff = calcular(old, changes)
-    guardar(conn, user, key, diff)
+    guardar(conn, user, key, _firmar(user, diff))
     if any(k in diff for k in CAMPOS_RESERVA):
         if "sku_reemplazo" in diff or "propuesta" in diff:   # cambió el SKU o la solución: vale de nuevo la reserva automática
             conn.defer("UPDATE cases SET reserva_por=NULL WHERE key_notif=? AND reserva_por IN (?, ?)",
                        (key, reemplazos.LIBERADA, reemplazos.VENCIDA))
         reemplazos.sincronizar_reservas(conn, user)
     return len(diff)
+
+
+# ---------------------------------------------------------------- finalizar y reabrir
+def finalizar(conn, user, keys: list, dia: str = None) -> dict:
+    """La pieza salió de verdad: guarda ese día y quién lo registró. Queda como tanda, así que se puede deshacer hoy."""
+    hoy = today().isoformat()
+    dia = fecha(dia, "fecha de salida") or hoy
+    if dia > hoy:
+        raise GestionError("La fecha de salida no puede ser futura. La fecha comprometida va en «Fecha de despacho».", 422)
+    unicas = list(dict.fromkeys(keys))
+    if not unicas:
+        raise GestionError("No hay casos seleccionados.", 422)
+    if len(unicas) > 2000:
+        raise GestionError("Máximo 2.000 casos por tanda.", 422)
+    en_uso = bloqueos.de_otros(conn, user, unicas)
+    hechos, omitidos = [], []
+    for key in unicas:
+        row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
+        old = dict(row) if row else None
+        motivo = ("no existe" if not old else f"lo tiene abierto {en_uso[key]}" if key in en_uso
+                  else f"ya estaba finalizado ({old['finalizado']})" if old.get("finalizado") else None)
+        if motivo:
+            omitidos.append({"key": key, "motivo": motivo})
+            continue
+        cambios = {"finalizado": dia}
+        if old["estado"] not in CON_DESPACHO:
+            cambios["estado"] = "Despachado"
+        diff = _firmar(user, calcular(old, cambios))
+        hechos.append({"key": key, "diff": diff})
+    lid = None
+    if hechos:
+        cur = conn.execute("INSERT INTO lotes(at, user_id, username, cambios, casos) VALUES(?,?,?,?,?)",
+                           (now_iso(), user["id"], user["username"], json.dumps({"finalizado": dia}), json.dumps(hechos, ensure_ascii=False)))
+        lid = cur.lastrowid
+        for h in hechos:
+            guardar(conn, user, h["key"], h["diff"], f"finalizar #{lid}")
+        reemplazos.sincronizar_reservas(conn, user)
+    return {"id": lid, "finalizados": len(hechos), "omitidos": omitidos}
+
+
+def reabrir(conn, user, key: str) -> None:
+    row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
+    if not row:
+        raise GestionError("Caso no encontrado.", 404)
+    old = dict(row)
+    if not old.get("finalizado"):
+        raise GestionError("El caso no está finalizado.", 409)
+    bloqueos.exigir(conn, user, key)
+    ahora = {"finalizado": None, "finalizado_por": None, "estado": "Recibido" if old["fecha_recepcion"] else "En gestión"}
+    guardar(conn, user, key, {k: {"antes": old[k], "ahora": v} for k, v in ahora.items() if old[k] != v}, "reabrir caso")
+    reemplazos.sincronizar_reservas(conn, user)
 
 
 # ---------------------------------------------------------------- solicitudes de cambio de fecha
@@ -160,8 +232,6 @@ def resolver(conn, admin, sid: int, aprobar: bool, respuesta: str) -> None:
     if aprobar:
         old = dict(conn.execute("SELECT * FROM cases WHERE key_notif=?", (s["key_notif"],)).fetchone())
         diff = {s["campo"]: {"antes": old[s["campo"]], "ahora": s["valor_nuevo"]}} if old[s["campo"]] != s["valor_nuevo"] else {}
-        if s["campo"] == "fecha_despacho" and s["valor_nuevo"] is None and old["estado"] in CON_DESPACHO:
-            diff["estado"] = {"antes": old["estado"], "ahora": "Recibido" if old["fecha_recepcion"] else "En gestión"}
         guardar(conn, admin, s["key_notif"], diff, f"solicitud #{sid} de {s['solicitado_por']}: {s['motivo'][:120]}")
     conn.defer("UPDATE solicitudes_fecha SET estado=?, resuelto_por=?, resuelto_at=?, respuesta=? WHERE id=?",
                ("Aprobada" if aprobar else "Rechazada", admin["username"], now_iso(), respuesta, sid))
@@ -204,7 +274,11 @@ def _plan(conn, user, keys: list, cambios: dict):
         for f in bloq:
             propios.pop(f)
             omitidos.append({"key": key, "motivo": f"{NOMBRE[f]} ya registrada ({old[f]}); requiere solicitud"})
-        diff = calcular(old, propios)
+        problema = _problema_cierre(user, old, propios)
+        if problema:
+            propios.pop("estado")
+            omitidos.append({"key": key, "motivo": problema})
+        diff = _firmar(user, calcular(old, propios))
         plan.append({"key": key, "tienda": old["list_name"], "parte": old["assembly"], "diff": diff})
     return cambios, plan, omitidos
 

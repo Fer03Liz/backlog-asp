@@ -97,7 +97,8 @@ def enrich(c: dict, ctx) -> dict:
     subs_norm = {norm_part(p) for p in comentadas} | oficiales_norm
     reemplazos_norm = {norm_part(p) for p in comentadas} - oficiales_norm
     closed = c.get("source_status") == "cerrado"
-    shipped = d(c.get("fecha_despacho"))
+    shipped = d(c.get("finalizado"))                # salió de verdad (botón «Finalizar caso»)
+    comprometida = d(c.get("fecha_despacho"))       # fecha de despacho que se compromete: no cierra el caso
     pending = not closed and not shipped
     compra = ctx.miami.get(c.get("key_notif"))     # compra activa (Miami o CEVA Colombia)
     inv = ctx.inv_asignado.get(c.get("key_notif"))  # unidad de inventario propio asignada
@@ -155,8 +156,11 @@ def enrich(c: dict, ctx) -> dict:
     else:
         llegada, fuente = None, "Sin fecha"
 
+    vigente = bool(pending and comprometida and comprometida >= t)
     if shipped:
         despacho = shipped
+    elif vigente:
+        despacho = comprometida
     elif llegada:
         despacho = max(cal.next_business_after(llegada), cal.first_business_from(t))
     else:
@@ -171,6 +175,9 @@ def enrich(c: dict, ctx) -> dict:
 
     # --- Alertas
     alerts = []
+    if pending and comprometida and comprometida < t:
+        alerts.append(_alert("DESPACHO_VENCIDO", "rojo", f"La fecha de despacho ({fmt(comprometida)}) ya pasó y el caso no se ha "
+                             "finalizado: finalícelo si ya salió o cambie la fecha."))
     if pending:
         if limite and t > limite:
             alerts.append(_alert("FUERA_FR", "rojo", f"Venció el plazo (ETA + {ctx.tol} días) el {fmt(limite)}; despachar cuanto antes."))
@@ -280,6 +287,7 @@ def enrich(c: dict, ctx) -> dict:
         "subs_list": json.loads(c.get("subs") or "[]"),
         "super_asp": super_asp,
         "pendiente": pending,
+        "despacho_comprometido": vigente,
         "dias_eta": (eta - t).days if eta else None,
         "limite_fr": iso(limite),
         "dias_limite": dias_limite,
@@ -326,13 +334,15 @@ EN_GESTION = {"En gestión", "En cotización", "En autorización", "En tránsito
 def estado_tienda(c: dict, hoy: str):
     """(estado, fecha, qué es la fecha). Fecha tentativa = ETA de Apple, salvo lo que está en gestión."""
     if c.get("estado") == "Entregado":
-        return "Entregado", c.get("fecha_despacho"), "Despachado el"
-    if c.get("fecha_despacho"):
-        return "Despachado", c["fecha_despacho"], "Despachado el"
+        return "Entregado", c.get("finalizado"), "Despachado el"
+    if c.get("finalizado"):
+        return "Despachado", c["finalizado"], "Despachado el"
     if c.get("reemplazo_pendiente"):
         return "En gestión", None, None
     if c.get("llegada_fuente") in ("Recibido", "En inventario", "Inventario propio"):
         return "En bodega, por despachar", c.get("fecha_cliente"), "Despacho estimado"
+    if c.get("despacho_comprometido"):
+        return "En proceso", c["fecha_despacho"], "Despacho estimado"
     eta = c.get("eta_jenny")
     if c.get("estado") in EN_GESTION or not eta or c.get("option_jenny") == "To be Defined" or eta < hoy:
         return "En gestión", None, None

@@ -250,6 +250,10 @@ def test_flujo_completo(app):
     assert c.get(f"/api/cases/{k2}").json()["caso"]["fecha_despacho"] == otra
     assert cs.get("/api/users").status_code == 403 and cs.get("/api/settings").status_code == 200
     assert cs.patch(f"/api/cases/{k2}", json={"fecha_despacho": me["hoy"]}, headers=hs).status_code == 200   # supervisor sí puede
+    # La fecha de despacho no cierra el caso; lo cierra «Finalizar caso» (el comprador no puede)
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["pendiente"]
+    assert ce.post("/api/finalizar", json={"keys": [k2]}, headers=he).status_code == 403
+    assert cs.post("/api/finalizar", json={"keys": [k2]}, headers=hs).json()["finalizados"] == 1
     assert c.get("/api/me").json()["roles"] == ["admin", "supervisor", "comprador", "atencion", "logistica"]
     assert c.post("/api/users", json={"username": "x.acm", "full_name": "x", "password": "ClaveXacm20261", "role": "acm"}, headers=H).status_code == 422
 
@@ -681,6 +685,52 @@ def test_sustituto_oficial_sin_aprobacion(app):
     assert r.status_code == 422 and "sustituto oficial" in r.text
     # guardar otros campos no vuelve a validar el sustituto ya elegido
     assert c.patch(f"/api/cases/{k}", json={"propuesta": "Sustituto", "novedad_despacho": "ok"}, headers=H).status_code == 200
+
+
+def test_fecha_comprometida_y_finalizar(app):
+    """La fecha de despacho es un compromiso: el caso sigue pendiente, en el Daily Backlog y admite WUR, FG o Upgrade."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    x = next(x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta"))
+    k, manana = x["key_notif"], (HOY + timedelta(days=7)).isoformat()
+    assert c.patch(f"/api/cases/{k}", json={"fecha_despacho": manana, "estado": x["estado"]}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert caso["pendiente"] and caso["despacho_comprometido"] and caso["despacho_posible"] == manana and caso["estado"] == x["estado"]
+    filas = c.get("/api/reportes/backlog").json()["filas"]
+    fila = next(f for f in filas if f["Key_Notif"] == k)
+    assert fila["Resolution date"] == manana and fila["Resolution date type"] == "Committed dispatch date"
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "WUR"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["aprobacion_kam"] == "Pendiente"
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "In Transit"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["aprobacion_kam"] == "No requiere"
+    # finalizar: sin fechas futuras; sale del backlog y se puede reabrir
+    assert c.post("/api/finalizar", json={"keys": [k], "fecha": manana}, headers=H).status_code == 422
+    r = c.post("/api/finalizar", json={"keys": [k]}, headers=H).json()
+    assert r["finalizados"] == 1
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert not caso["pendiente"] and caso["finalizado"] == HOY.isoformat() and caso["estado"] == "Despachado"
+    assert caso["fecha_despacho"] == manana and caso["finalizado_por"]
+    assert k not in {f["Key_Notif"] for f in c.get("/api/reportes/backlog").json()["filas"]}
+    assert c.patch(f"/api/cases/{k}", json={"estado": "En gestión"}, headers=H).status_code == 403
+    assert c.post(f"/api/cases/{k}/reabrir", headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["pendiente"]
+    # deshacer la tanda del mismo día también lo reabre
+    lid = c.post("/api/finalizar", json={"keys": [k]}, headers=H).json()["id"]
+    assert c.post(f"/api/lote/{lid}/deshacer", headers=H).status_code == 200
+    assert c.get(f"/api/cases/{k}").json()["caso"]["pendiente"]
+    # migración: lo que ya estaba «Despachado» con fecha cumplida queda finalizado; con fecha futura no había salido
+    otro = next(y for y in c.get("/api/cases").json()["casos"] if y["pendiente"] and y["key_notif"] != k and not y["fecha_despacho"])
+    k3 = otro["key_notif"]
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET estado='Despachado', fecha_despacho=? WHERE key_notif=?", (HOY.isoformat(), k3))
+        conn.execute("UPDATE cases SET estado='Despachado', fecha_despacho=? WHERE key_notif=?", (manana, k))
+        esquema.migrar_finalizados(conn.execute, HOY.isoformat())
+        conn.commit()
+    finally:
+        conn.close()
+    assert c.get(f"/api/cases/{k3}").json()["caso"]["finalizado"] == HOY.isoformat()
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert caso["pendiente"] and caso["estado"] != "Despachado"
 
 
 def test_correos_apple(app):

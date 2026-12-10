@@ -5,6 +5,7 @@ para que las comparaciones y el JSON de la API no cambien. La bitácora y los co
 borrar (triggers INSTEAD OF).
 """
 from .. import config
+from ..domain.calendario import today
 from ..domain.catalogos import DEFAULT_SETTINGS, ESTADOS_RENOMBRADOS, ROLES, ROLES_DESACTIVADOS, ROLES_RENOMBRADOS
 
 K = "NVARCHAR(100)"      # llaves y columnas con índice
@@ -91,7 +92,7 @@ TABLAS = {
         fecha_tienda {D}, fecha_tienda_tipo {T}, opcion {T}, eta_apple {D}, llegada_estimada {D}, llegada_fuente {T},
         despacho_posible {D}, fecha_recepcion {D}, fecha_despacho {D}, novedad_despacho {TX}, limite_fr {D},
         dias_limite INT, edad INT, nivel NVARCHAR(10), alertas INT, alertas_texto {TX}, prioridad INT, super_asp INT,
-        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL""",
+        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL, finalizado {D}""",
     # Contactos de correo de cada tienda (Para o CC); se suman al correo del archivo de tiendas.
     "contactos": f"""id INT IDENTITY(1,1) PRIMARY KEY, ship_to {K} NOT NULL, nombre {T}, cargo {T},
         email NVARCHAR(254) NOT NULL, tipo NVARCHAR(10) NOT NULL DEFAULT 'Para' CHECK(tipo IN ('Para','CC')),
@@ -136,6 +137,9 @@ MIGRACIONES: list = [
     ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
     ("cases", "iwm_liberar", T),                          # SKU que logística debe liberar en IWM
+    ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
+    ("cases", "finalizado_por", "NVARCHAR(64)"),
+    ("caso_calculado", "finalizado", D),
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
 
@@ -185,6 +189,16 @@ def _migrar_roles(conn, s: str) -> None:
     conn.commit()
 
 
+def migrar_finalizados(ejecutar, hoy: str) -> None:
+    """Antes, tener fecha de despacho cerraba el caso. Ahora cierra «finalizado»: lo que ya figuraba como despachado o
+    entregado con una fecha cumplida queda finalizado; un «Despachado» con fecha futura no había salido y se reabre.
+    Idempotente: desde este cambio, todo caso Despachado o Entregado tiene «finalizado»."""
+    ejecutar("UPDATE cases SET finalizado=fecha_despacho WHERE finalizado IS NULL AND fecha_despacho<=? "
+             "AND estado IN ('Despachado','Entregado')", (hoy,))
+    ejecutar("UPDATE cases SET estado=CASE WHEN fecha_recepcion IS NULL THEN ? ELSE ? END "
+             "WHERE finalizado IS NULL AND estado IN ('Despachado','Entregado')", ("En gestión", "Recibido"))
+
+
 def init_db(conn) -> None:
     """Crea el esquema, las tablas, índices y triggers que falten, y los parámetros por defecto."""
     if config.DB_ENGINE == "sqlite":                 # modo pruebas: las mismas tablas, escritas para SQLite
@@ -197,6 +211,7 @@ def init_db(conn) -> None:
     _migrar_roles(conn, s)
     for antes, ahora in ESTADOS_RENOMBRADOS.items():      # estados con nombre nuevo: idempotente
         conn.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
+    migrar_finalizados(conn.execute, today().isoformat())
     conn.commit()
     for sql in _triggers(s):
         conn.execute(sql)

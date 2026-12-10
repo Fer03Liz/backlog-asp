@@ -29,12 +29,12 @@ def kpis(conn, ctx) -> dict:
     start = max(t - timedelta(days=30), d(first)) if first else t - timedelta(days=30)
     meta = lambda c: d(c.get("eta_first") or c.get("eta_jenny"))
     due = [c for c in all_rows if meta(c) and start <= meta(c) < t]
-    with_date = [c for c in due if c["fecha_despacho"]]
-    on_time = [c for c in with_date if d(c["fecha_despacho"]) <= meta(c)]
-    no_record = [c for c in due if not c["fecha_despacho"] and c["source_status"] == "cerrado"]
-    late_open = [c for c in due if not c["fecha_despacho"] and c["source_status"] == "abierto"]
+    with_date = [c for c in due if c["finalizado"]]
+    on_time = [c for c in with_date if d(c["finalizado"]) <= meta(c)]
+    no_record = [c for c in due if not c["finalizado"] and c["source_status"] == "cerrado"]
+    late_open = [c for c in due if not c["finalizado"] and c["source_status"] == "abierto"]
     fr_den = len(with_date) + len(late_open)
-    any_shipped = any(c["fecha_despacho"] for c in all_rows)
+    any_shipped = any(c["finalizado"] for c in all_rows)
     fill_rate = {
         "valor": round(100 * len(on_time) / fr_den, 1) if fr_den and any_shipped else None,
         "a_tiempo": len(on_time), "evaluadas": fr_den, "sin_registro": len(no_record), "desde": iso(start),
@@ -42,8 +42,8 @@ def kpis(conn, ctx) -> dict:
 
     # Aging: edad promedio del backlog pendiente y días promedio de la creación al despacho (últimos 30 días)
     edades = [c["edad"] for c in pend if c["edad"] is not None]
-    ciclos = [(d(c["fecha_despacho"]) - d(c["created_on"])).days for c in all_rows
-              if c["fecha_despacho"] and c["created_on"] and d(c["fecha_despacho"]) >= t - timedelta(days=30)]
+    ciclos = [(d(c["finalizado"]) - d(c["created_on"])).days for c in all_rows
+              if c["finalizado"] and c["created_on"] and d(c["finalizado"]) >= t - timedelta(days=30)]
     aging = {"backlog_prom": round(sum(edades) / len(edades), 1) if edades else None, "backlog_lineas": len(edades),
              "despacho_prom": round(sum(ciclos) / len(ciclos), 1) if ciclos else None, "despachadas_30d": len(ciclos)}
 
@@ -70,7 +70,7 @@ def kpis(conn, ctx) -> dict:
         buckets["0-7" if e <= 7 else "8-15" if e <= 15 else "16-30" if e <= 30 else "31+"] += 1
 
     proy = [c["edad_despacho"] for c in pend if c["edad_despacho"] is not None]
-    real = [c["edad_despacho"] for c in all_rows if c["fecha_despacho"] and c["edad_despacho"] is not None]
+    real = [c["edad_despacho"] for c in all_rows if c["finalizado"] and c["edad_despacho"] is not None]
     rangos = {"0-7": 0, "8-15": 0, "16-30": 0, "31+": 0}
     for e in proy:
         rangos["0-7" if e <= 7 else "8-15" if e <= 15 else "16-30" if e <= 30 else "31+"] += 1
@@ -88,9 +88,9 @@ def kpis(conn, ctx) -> dict:
             by_opt[k]["abiertas"] += 1
             if c["edad_despacho"] is not None:
                 by_opt[k]["proyectado"].append(c["edad_despacho"])
-        if c["fecha_despacho"] and c["created_on"]:
+        if c["finalizado"] and c["created_on"]:
             by_opt[k]["despachadas"] += 1
-            by_opt[k]["ciclo"].append((d(c["fecha_despacho"]) - d(c["created_on"])).days)
+            by_opt[k]["ciclo"].append((d(c["finalizado"]) - d(c["created_on"])).days)
     por_opcion = [{"opcion": k, "abiertas": v["abiertas"], "despachadas": v["despachadas"],
                    "ciclo_prom": round(sum(v["ciclo"]) / len(v["ciclo"]), 1) if v["ciclo"] else None,
                    "proyectado_prom": round(sum(v["proyectado"]) / len(v["proyectado"]), 1) if v["proyectado"] else None}

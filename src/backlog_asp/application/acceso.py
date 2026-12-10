@@ -16,7 +16,8 @@ NOMBRES = {"admin": "Administrador", "supervisor": "Supervisor", "comprador": "C
 EDITORES = ("admin", "supervisor", "comprador", "atencion")   # casos, recepción, despacho, guías, tandas
 COMPRAS = ("admin", "supervisor", "comprador")          # registrar compras en Miami y CEVA
 MOTIVO = ("admin", "supervisor", "comprador")           # clasificar el motivo del backlog
-APROBADORES = ("admin", "supervisor")                   # fechas protegidas y solicitudes de cambio
+APROBADORES = ("admin", "supervisor")                   # fechas protegidas, solicitudes de cambio y reabrir casos
+FINALIZAN = ("admin", "supervisor", "atencion")         # finalizar un caso (la pieza ya salió)
 CORREOS = ("admin", "supervisor", "atencion")           # registrar correos y actualizar datos de tiendas
 CARGAS = {                                              # quién carga cada archivo
     "backlog": ("admin", "supervisor"),
@@ -69,7 +70,7 @@ def perfil(role: str) -> dict:
             "ver_reportes": role in REPORTES, "ver_abastecimiento": role in ABASTECIMIENTO,
             "puede_editar": role in EDITORES, "puede_comprar": role in COMPRAS, "puede_motivo": role in MOTIVO,
             "puede_comentar": role in ROLES_INTERNOS,
-            "puede_aprobar": role in APROBADORES, "puede_correos": role in CORREOS,
+            "puede_aprobar": role in APROBADORES, "puede_finalizar": role in FINALIZAN, "puede_correos": role in CORREOS,
             "puede_administrar": role == "admin", "cargas": [k for k, r in CARGAS.items() if role in r]}
 
 

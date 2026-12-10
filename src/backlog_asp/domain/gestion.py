@@ -11,7 +11,7 @@ NOMBRE = {"fecha_recepcion": "fecha de recepción", "fecha_despacho": "fecha de 
 CAMPOS_LOTE = ("estado", "responsable", "fecha_recepcion", "fecha_despacho", "novedad_despacho", "propuesta", "aprobacion_kam")
 # Estados en los que el caso aún no llegó: al registrar la recepción pasan a "Recibido".
 PRE_RECEPCION = ("Nuevo", "En gestión", "En tránsito por Miami")
-# Estados que suponen que el repuesto ya salió: sin fecha de despacho, se registra la de hoy.
+# Estados que suponen que el repuesto ya salió: elegirlos finaliza el caso (igual que el botón «Finalizar caso»).
 CON_DESPACHO = ("Despachado", "Entregado")
 
 
@@ -69,14 +69,14 @@ def calcular(old: dict, changes: dict) -> dict:
     """Reglas automáticas entre campos. Devuelve el diff {campo: {antes, ahora}}."""
     changes = dict(changes)
     hoy = today().isoformat()
-    if changes.get("estado") in CON_DESPACHO and not (changes.get("fecha_despacho") or old["fecha_despacho"]):
-        changes["fecha_despacho"] = hoy
+    if changes.get("estado") in CON_DESPACHO and not (changes.get("finalizado") or old.get("finalizado")):
+        changes["finalizado"] = hoy
+    if changes.get("finalizado") and not (changes.get("fecha_despacho") or old["fecha_despacho"]):
+        changes["fecha_despacho"] = changes["finalizado"]
     if changes.get("estado") == "Recibido" and not (changes.get("fecha_recepcion") or old["fecha_recepcion"]):
         changes["fecha_recepcion"] = hoy
     sin_cambio_estado = changes.get("estado", old["estado"]) == old["estado"]   # el formulario siempre envía el estado
-    if changes.get("fecha_despacho") and not old["fecha_despacho"] and sin_cambio_estado:
-        changes["estado"] = "Despachado"
-    elif changes.get("fecha_recepcion") and not old["fecha_recepcion"] and sin_cambio_estado and old["estado"] in PRE_RECEPCION:
+    if changes.get("fecha_recepcion") and not old["fecha_recepcion"] and sin_cambio_estado and old["estado"] in PRE_RECEPCION:
         changes["estado"] = "Recibido"
     # El formulario envía todos los campos: una confirmación sin tocar no cuenta como decisión de quien edita
     if "confirmacion_cliente" in changes and changes["confirmacion_cliente"] == (old.get("confirmacion_cliente") or "No requiere"):

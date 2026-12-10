@@ -98,6 +98,8 @@ def periodo_defecto(ctx) -> tuple:
 def _fecha_tienda(c, ctx, transit_days, horizonte) -> tuple:
     """(fecha, tipo) que se promete por la línea: el despacho estimado si está por despachar; si no, la ETA estimada.
     Es la misma regla del correo diario a las tiendas, para que Apple y la tienda vean la misma fecha."""
+    if c.get("despacho_comprometido"):
+        return c["fecha_cliente"], "comprometida"
     if grupo_tienda(c, ctx, transit_days, horizonte) == "fecha":
         return c["fecha_cliente"], "despacho"
     f, tipo = eta_estimada(c, ctx)
@@ -134,6 +136,7 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
             continue
         fr, tipo = _fecha_tienda(c, ctx, td, horizonte)        # la misma fecha que recibe la tienda
         tipo = {"despacho": f"Estimated dispatch ({TIPO_FECHA.get(c['llegada_fuente'], 'in stock')})",
+                "comprometida": "Committed dispatch date",
                 "apple": f"Apple ETA + {tol} days",
                 "sin_eta": f"No current Apple ETA (+{ctx.settings.get('eta_sin_fecha_dias', '10')} business days)"}[tipo]
         sin_eta += tipo.startswith("No current")
@@ -174,7 +177,7 @@ def _eta_tiendas(conn, ctx, fuentes, desde, hasta):
             continue
         situacion = SITUACION[grupo_tienda(c, ctx, td, horizonte)]
         fecha, tipo = _fecha_tienda(c, ctx, td, horizonte)
-        tipo = {"despacho": "Despacho estimado", "apple": "ETA estimada (ETA de Apple + plazo)",
+        tipo = {"despacho": "Despacho estimado", "comprometida": "Despacho estimado", "apple": "ETA estimada (ETA de Apple + plazo)",
                 "sin_eta": "ETA estimada (sin ETA vigente de Apple)"}[tipo]
         info = ctx.shipto.get(c.get("ship_to")) or {}
         if not info.get("email"):
@@ -270,8 +273,8 @@ def _faltas(conn, ctx, fuentes, desde, hasta):
                       "Warranty_coverage": c.get("warranty"), "Miss reason": _categoria(c.get("motivo")),
                       "Reason detail": c.get("motivo"), "Apple option": c.get("option_jenny"),
                       "Apple ETA": c.get("eta_first") or c.get("eta_jenny"),
-                      "Status": "Shipped" if c.get("fecha_despacho") else ("Closed" if c["source_status"] == "cerrado" else "Open"),
-                      "Shipped on": c.get("fecha_despacho")})
+                      "Status": "Shipped" if c.get("finalizado") else ("Closed" if c["source_status"] == "cerrado" else "Open"),
+                      "Shipped on": c.get("finalizado")})
     filas.sort(key=lambda r: (r["Order date"], r["Key_Notif"]))
     avisos = []
     _aviso_fuente(ctx, fuentes, "backlog", "backlog", avisos)
@@ -287,7 +290,7 @@ def _despachos(conn, ctx, fuentes, desde, hasta):
             ("Substitution type", "texto"), ("ACM approval", "texto"), ("Customer confirmation", "texto"),
             ("Order date", "fecha"), ("Days to ship", "num"), ("Shipping note", "texto")]
     filas, con_sust = [], 0
-    for c in _casos_periodo(conn, ctx, desde, hasta, "fecha_despacho"):
+    for c in _casos_periodo(conn, ctx, desde, hasta, "finalizado"):
         prop, sku = c.get("propuesta"), c.get("sku_reemplazo")
         enviada = sku if sku else c.get("assembly")
         if prop in APRUEBA_CLIENTE:
@@ -300,12 +303,12 @@ def _despachos(conn, ctx, fuentes, desde, hasta):
             tipo = "Same part"
         con_sust += tipo != "Same part"
         creado = d(c.get("created_on"))
-        filas.append({"Ship date": c["fecha_despacho"][:10], "Key_Notif": c["key_notif"], "Notifctn": c.get("notifctn"),
+        filas.append({"Ship date": c["finalizado"][:10], "Key_Notif": c["key_notif"], "Notifctn": c.get("notifctn"),
                       "Line_item": c.get("line_item"), "Ship_to": c.get("ship_to"), "List_Name": c.get("list_name"),
                       "Ordered part": c.get("assembly"), "Shipped part": enviada, "Substitution type": tipo,
                       "ACM approval": c.get("aprobacion_kam") if prop in APRUEBA_CLIENTE else None,
                       "Customer confirmation": c.get("confirmacion_cliente") or None,
-                      "Order date": iso(creado), "Days to ship": (d(c["fecha_despacho"]) - creado).days if creado else None,
+                      "Order date": iso(creado), "Days to ship": (d(c["finalizado"]) - creado).days if creado else None,
                       "Shipping note": c.get("novedad_despacho")})
     filas.sort(key=lambda r: (r["Ship date"], r["Key_Notif"]))
     avisos = []

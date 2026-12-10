@@ -23,7 +23,7 @@ _CONSULTAS = [
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
     ("inv", "SELECT part_norm, SUM(cantidad) q FROM inventario GROUP BY part_norm"),
     ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku, tracking
-                          FROM cases WHERE source_status='abierto' AND fecha_despacho IS NULL AND fecha_recepcion IS NULL"""),
+                          FROM cases WHERE source_status='abierto' AND finalizado IS NULL AND fecha_recepcion IS NULL"""),
     ("ceva_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='ceva'"),
     ("ceva", "SELECT part_norm, SUM(disponible) q FROM ceva_onhand GROUP BY part_norm"),
 ]
