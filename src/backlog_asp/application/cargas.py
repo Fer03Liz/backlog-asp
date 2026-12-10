@@ -253,6 +253,55 @@ def load_sustitutos(conn, data: bytes, name: str, user) -> dict:
     return stats
 
 
+def _parte_y_valor(data: bytes, name: str, que: str, col_parte: tuple, col_valor: tuple):
+    """(parte, valor) de la primera hoja que tenga las dos columnas."""
+    for df in read_table(data, name).values():
+        titulos = {str(c).strip().lower(): c for c in df.columns}
+        p = next((titulos[x] for x in col_parte if x in titulos), None)
+        v = next((titulos[x] for x in col_valor if x in titulos), None)
+        if p is not None and v is not None:
+            for parte, valor in zip(df[p].tolist(), df[v].tolist()):
+                parte = to_str(parte)
+                if parte:
+                    yield parte.strip().upper(), valor
+            return
+    raise LoadError(f"Al {que} le faltan las columnas «{col_parte[0].upper()}» y «{col_valor[0].upper()}».")
+
+
+def _guardar_por_parte(conn, tabla: str, columna: str, filas: dict, data, name, user, stats) -> dict:
+    now = now_iso()
+    conn.execute(f"DELETE FROM {tabla}")
+    conn.executemany(f"INSERT INTO {tabla}(part, part_norm, {columna}, updated_at) VALUES(?,?,?,?)",
+                     [(p, norm_part(p), v, now) for p, v in filas.items()])
+    register_load(conn, tabla, name, hashlib.sha256(data).hexdigest() + now, date.today().isoformat(), user, len(filas), stats)
+    audit(conn, user, f"load_{tabla}", name, stats)
+    return stats
+
+
+def load_tsl(conn, data: bytes, name: str, user) -> dict:
+    """TSL en limpio (MPN y MARC-MABST). Nivel 0 = la parte no se estoquea. Reemplaza al anterior."""
+    niveles = {}
+    for parte, valor in _parte_y_valor(data, name, "TSL", ("mpn", "part number", "parte"), ("marc-mabst", "tsl", "nivel")):
+        niveles[parte] = max(niveles.get(parte, 0), to_num(valor) or 0)
+    if not niveles:
+        raise LoadError("El TSL no tiene partes.")
+    stats = {"partes": len(niveles), "con_nivel": sum(1 for v in niveles.values() if v > 0)}
+    return _guardar_por_parte(conn, "tsl", "nivel", niveles, data, name, user, stats)
+
+
+def load_abcno(conn, data: bytes, name: str, user) -> dict:
+    """Tabla ABCNO (Part Number y ABCNO Class). Reemplaza a la anterior."""
+    clases = {}
+    for parte, valor in _parte_y_valor(data, name, "archivo ABCNO", ("part number", "mpn", "parte"), ("abcno class", "clase", "abcno")):
+        clase = (to_str(valor) or "").strip().upper()
+        if clase in ("A", "B", "C", "N", "O"):
+            clases[parte] = clase
+    if not clases:
+        raise LoadError("La tabla ABCNO no tiene partes con clase A, B, C, N u O.")
+    stats = {"partes": len(clases), **{c: sum(1 for v in clases.values() if v == c) for c in "ABCNO"}}
+    return _guardar_por_parte(conn, "abcno", "clase", clases, data, name, user, stats)
+
+
 def load_shipto(conn, data: bytes, name: str, user) -> dict:
     """Tiendas (AASP): nombre, ciudad, correo principal (Service manager) y copia (Coordinador).
     La dirección no se guarda porque los correos solo llevan tiempos."""

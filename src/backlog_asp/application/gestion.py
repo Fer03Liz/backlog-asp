@@ -11,9 +11,9 @@ from datetime import timedelta
 
 from ..domain.calendario import today
 from ..domain.errores import GestionError
-from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, calcular, fecha, normalizar, protegidas_bloqueadas
+from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain.partes import norm_part
-from . import bloqueos, reemplazos
+from . import bloqueos, contexto, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
@@ -252,7 +252,10 @@ def avisos(conn, user) -> dict:
 
 # ---------------------------------------------------------------- selección múltiple
 def _plan(conn, user, keys: list, cambios: dict):
-    cambios = normalizar({k: v for k, v in cambios.items() if k in CAMPOS_LOTE})
+    sugerido = cambios.get("motivo") == SUGERIDO
+    cambios = normalizar({k: v for k, v in cambios.items() if k in CAMPOS_LOTE and not (sugerido and k == "motivo")})
+    sugeridos = ({c["key_notif"]: c["motivo_sugerido"] for c in contexto.load_cases(conn, contexto.Context(conn))}
+                 if sugerido else {})
     unicas = list(dict.fromkeys(keys))
     existentes = {}
     for i in range(0, len(unicas), 500):
@@ -278,8 +281,20 @@ def _plan(conn, user, keys: list, cambios: dict):
         if problema:
             propios.pop("estado")
             omitidos.append({"key": key, "motivo": problema})
+        if sugerido:
+            if sugeridos.get(key):
+                propios["motivo"] = sugeridos[key]
+            else:
+                omitidos.append({"key": key, "motivo": "no tiene motivo sugerido"})
+        try:
+            _exigir_miss(conn, user, old, propios)
+        except GestionError as exc:
+            propios.pop("motivo")
+            omitidos.append({"key": key, "motivo": str(exc)})
         diff = _firmar(user, calcular(old, propios))
         plan.append({"key": key, "tienda": old["list_name"], "parte": old["assembly"], "diff": diff})
+    if sugerido:
+        cambios["motivo"] = "el sugerido"
     return cambios, plan, omitidos
 
 

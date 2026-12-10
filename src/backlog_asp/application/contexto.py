@@ -25,6 +25,8 @@ _CONSULTAS = [
     ("reservas", "SELECT reserva_sku FROM cases WHERE reserva_sku IS NOT NULL AND source_status='abierto' AND finalizado IS NULL"),
     ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku, tracking
                           FROM cases WHERE source_status='abierto' AND finalizado IS NULL AND fecha_recepcion IS NULL"""),
+    ("tsl", "SELECT part, part_norm, nivel FROM tsl"),
+    ("abcno", "SELECT part, part_norm, clase FROM abcno"),
     ("ceva_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='ceva'"),
     ("ceva", "SELECT part_norm, SUM(disponible) q FROM ceva_onhand GROUP BY part_norm"),
 ]
@@ -110,6 +112,15 @@ class Context:
                 if equipo:
                     self.equipos_libres.append({"parte": (r["part"] or "").strip().upper(), "norm": r["part_norm"],
                                                 "descripcion": r["descripcion"], "libres": libres, "equipo": equipo})
+
+        # TSL y ABCNO para sugerir el motivo del backlog: por parte exacta y, si no, sin el prefijo regional
+        self.tsl, self.abc = {}, {}
+        for r in f["tsl"]:
+            self.tsl[r["part"].upper()] = r["nivel"] or 0
+            self.tsl[r["part_norm"]] = max(self.tsl.get(r["part_norm"], 0), r["nivel"] or 0)
+        for r in f["abcno"]:
+            self.abc[r["part"].upper()] = r["clase"]
+            self.abc.setdefault(r["part_norm"], r["clase"])
 
         # ONHAND de CEVA Colombia (lo que nos puede vender), repartido entre los casos que no tienen otra salida
         self.ceva_fecha = f["ceva_fecha"][0]["m"] if f["ceva_fecha"] else None

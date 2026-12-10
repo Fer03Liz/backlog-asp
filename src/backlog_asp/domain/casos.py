@@ -262,12 +262,27 @@ def enrich(c: dict, ctx) -> dict:
     if c.get("reopened") and not closed:
         alerts.append(_alert("REABIERTO", "ambar", "El caso había salido del reporte y volvió a aparecer."))
     nivel = nivel_de(alerts)
-    # Motivo sugerido (la persona lo confirma): tránsito demorado o en aduana = Supply chain
+    # Motivo sugerido (la persona lo confirma): primero TSL, ABCNO e inventario; si no, tránsito demorado o en aduana
     eventos = " ".join((r["current_event"] or "") + " " + (r["issue"] or "") for r in mine).lower()
-    motivo_sugerido = None
-    if pending and not c.get("motivo") and (any(a["code"] == "GUIA_RETRASADA" for a in alerts) or
-                                              any(x in eventos for x in ("customs", "aduana", "clearance"))):
-        motivo_sugerido = "Supply chain"
+    motivo_sugerido, motivo_razon = None, None
+    if pending:
+        parte = (c.get("assembly") or "").upper()
+        nivel_tsl = ctx.tsl.get(parte, ctx.tsl.get(pnorm, 0))
+        clase = ctx.abc.get(parte) or ctx.abc.get(pnorm)
+        en_mano = int(ctx.inv_por_parte.get(pnorm, 0) or 0)
+        datos = f"TSL {nivel_tsl:g}, clase {clase or 'sin dato'}"
+        if ctx.tsl and ctx.inv_fecha and en_mano:
+            motivo_razon = f"Hay {en_mano} unid. en inventario: no es un faltante ({datos})."
+        elif ctx.tsl and ctx.inv_fecha:
+            if nivel_tsl > 0:
+                motivo_sugerido = "Supply chain"
+                motivo_razon = f"Sin unidades y {datos}. Si la parte no se pidió, es Miss."
+            else:
+                motivo_sugerido = "Demanda de un obsoleto" if clase == "O" else "Sin TSL"
+                motivo_razon = f"Sin unidades y {datos}."
+        elif (any(a["code"] == "GUIA_RETRASADA" for a in alerts)
+              or any(x in eventos for x in ("customs", "aduana", "clearance"))):
+            motivo_sugerido, motivo_razon = "Supply chain", "Tránsito demorado o en aduana."
 
     # --- Precio: el caso siempre vale stocking. Fuera de garantía la tienda paga exchange y Apple la diferencia.
     pr = ctx.prices.get((c.get("assembly") or "").upper()) or ctx.prices_norm.get(pnorm)
@@ -326,6 +341,7 @@ def enrich(c: dict, ctx) -> dict:
         "subs_clasif": subs_clasif,
         "kgb_trae": trae,
         "motivo_sugerido": motivo_sugerido,
+        "motivo_razon": motivo_razon,
         "descripcion_pd": master.get("description"),
         "kgb_match": match,
         "kgb_edd": iso(kgb_edd),

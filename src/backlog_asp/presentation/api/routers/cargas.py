@@ -18,6 +18,8 @@ CARGADORES = {
     "precios": lambda conn, data, name, fecha, user: cargas.load_prices(conn, data, name, user),
     "sustitutos": lambda conn, data, name, fecha, user: cargas.load_sustitutos(conn, data, name, user),
     "shipto": lambda conn, data, name, fecha, user: cargas.load_shipto(conn, data, name, user),
+    "tsl": lambda conn, data, name, fecha, user: cargas.load_tsl(conn, data, name, user),
+    "abcno": lambda conn, data, name, fecha, user: cargas.load_abcno(conn, data, name, user),
 }
 
 

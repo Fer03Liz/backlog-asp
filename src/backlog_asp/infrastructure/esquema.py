@@ -52,6 +52,9 @@ TABLAS = {
         battery {N}, display {N}, display_backglass {N}, backglass {N}, addon {N}""",
     "parts": f"""part {K} PRIMARY KEY, part_norm {K}, description {T}, product {T}, component_group {T},
         substitute {T}, updated_at {D}""",
+    # Para sugerir el motivo del backlog: nivel del TSL por parte y clase ABCNO
+    "tsl": f"part {K} PRIMARY KEY, part_norm {K}, nivel {N}, updated_at {D}",
+    "abcno": f"part {K} PRIMARY KEY, part_norm {K}, clase NVARCHAR(4), updated_at {D}",
     "sustitutos": f"""part_norm {K} NOT NULL, sustituto {K} NOT NULL, sustituto_norm {K} NOT NULL, prioridad {T},
         programa {T}, descripcion {T}, origen {T}, updated_at {D}, PRIMARY KEY (part_norm, sustituto_norm)""",
     "shipto": f"""ship_to {K} PRIMARY KEY, name {T}, email NVARCHAR(1000), city {T}, updated_at {D},

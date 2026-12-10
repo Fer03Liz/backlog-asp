@@ -230,7 +230,7 @@ def test_flujo_completo(app):
     assert cl.get("/api/users").status_code == 403
     perfil_a = cl.get("/api/me").json()
     assert perfil_a["puede_correos"] and perfil_a["puede_editar"] and not perfil_a["puede_motivo"] and not perfil_a["puede_comprar"]
-    assert "shipto" in perfil_a["cargas"] and len(perfil_a["cargas"]) == 8
+    assert "shipto" in perfil_a["cargas"] and len(perfil_a["cargas"]) == 10
     assert cl.get("/api/emails").status_code == 200 and cl.get("/api/tienda/casos").status_code == 404
     assert cl.post(f"/api/cases/{key}/comments", json={"text": "Nota de atención"}, headers=hl).status_code == 200
     ce, he = entrar(app, "comprador.test", "ClaveCompra2026")
@@ -1007,6 +1007,48 @@ def test_correo_tienda_editable_y_envio(app, monkeypatch):
     # comprador no maneja correos
     cc_, HC = entrar(app, "comprador.test", "ClaveCompra2026")
     assert cc_.post(url, json={"cuerpo": cuerpo}, headers=HC).status_code == 403
+
+
+def test_motivo_sugerido_lote_y_participacion(app):
+    """TSL + ABCNO + inventario sugieren el motivo; se aplica en lote y el Daily Backlog dice la participación."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    csv_ = "Parte,Cantidad,Bodega\n661-40001,7,BOG\n"
+    manana = date(2099, 2, 1)
+    r = c.post("/api/upload/inventario", files={"file": (f"inv_{manana:%Y_%m_%d}.csv", csv_.encode())}, headers=H)
+    assert r.status_code == 200, r.text
+    tsl = "MPN,MARC-MABST\n661-40002,2\n661-40003,0\n661-40004,0\n"
+    r = c.post("/api/upload/tsl", files={"file": ("tsl.csv", tsl.encode())}, headers=H)
+    assert r.status_code == 200 and r.json()["resultado"] == {"partes": 3, "con_nivel": 1}, r.text
+    abc = "Part Number,ABCNO Class\n661-40003,O\n661-40004,B\n"
+    assert c.post("/api/upload/abcno", files={"file": ("abcno.csv", abc.encode())}, headers=H).status_code == 200
+    casos = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
+    esperado = {"661-40001": None, "661-40002": "Supply chain", "661-40003": "Demanda de un obsoleto", "661-40004": "Sin TSL"}
+    for x in casos:
+        if x["assembly"] in esperado:
+            assert x["motivo_sugerido"] == esperado[x["assembly"]], x["assembly"]
+    keys = [x["key_notif"] for x in casos]
+    cuerpo = {"keys": keys, "cambios": {"motivo": "__sugerido__"}}
+    previa = c.post("/api/lote/vista-previa", json=cuerpo, headers=H).json()
+    assert previa["con_cambios"] > 0 and any(o["motivo"] == "no tiene motivo sugerido" for o in previa["omitidos"])
+    assert c.post("/api/lote", json=cuerpo, headers=H).status_code == 200
+    for x in c.get("/api/cases").json()["casos"]:
+        if x["pendiente"] and x["motivo_sugerido"]:
+            assert x["motivo"] == x["motivo_sugerido"]
+    # servicio al cliente no clasifica, tampoco en lote
+    conn = database.connect()                 # usuario propio: la prueba de flujo deja bloqueado a atencion.test
+    try:
+        sesiones.create_user(conn, "atencion.motivo", "Atención 2", "ClaveAtencion2026", "atencion", must_change=False)
+        conn.commit()
+    finally:
+        conn.close()
+    a, Ha = entrar(app, "atencion.motivo", "ClaveAtencion2026")
+    r = a.post("/api/lote/vista-previa", json={"keys": keys[:3], "cambios": {"motivo": "Pico de demanda"}}, headers=Ha).json()
+    assert r["con_cambios"] == 0 and r["omitidos"]
+    rep = c.get("/api/reportes/backlog").json()
+    assert sum(f["Lines"] for f in rep["resumen"]) == rep["total"] and abs(sum(f["Share"] for f in rep["resumen"]) - 1) < 1e-9
+    import openpyxl
+    wb = openpyxl.load_workbook(io.BytesIO(c.get("/api/reportes/backlog/excel").content))
+    assert "Participación por motivo" in wb.sheetnames
 
 
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):

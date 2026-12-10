@@ -3,7 +3,7 @@
 
 const S = {
   me: null, casos: [], hoy: null, kgbFecha: null, cargado: {},
-  f: { q: '', opcion: '', tienda: '', estado: '', alerta: '', guia: '', superAsp: false, cerrados: false },
+  f: { q: '', opcion: '', tienda: '', estado: '', alerta: '', guia: '', motivo: '', superAsp: false, cerrados: false },
   grupo: '', orden: 'prioridad', colapsados: new Set(), sel: null, selec: new Set(),
 };
 const puedeEditar = () => !!(S.me && S.me.puede_editar);
@@ -149,6 +149,9 @@ function filtrados() {
     if (f.estado && c.estado !== f.estado) return false;
     // un caso finalizado sale de la lista (se ve con «Incluir cerrados» o filtrando por su estado)
     if (c.finalizado && !f.cerrados && f.estado !== c.estado) return false;
+    if (f.motivo === '__sin__' && c.motivo) return false;
+    if (f.motivo === '__distinto__' && !(c.motivo_sugerido && c.motivo_sugerido !== c.motivo)) return false;
+    if (f.motivo && !f.motivo.startsWith('__') && c.motivo !== f.motivo) return false;
     if (f.superAsp && !c.super_asp) return false;
     if (f.guia && !c.tracking_list.includes(f.guia)) return false;
     if (f.alerta === 'rojo' && c.nivel !== 'rojo') return false;
@@ -205,6 +208,9 @@ function pintarCasos() {
     h('label', { class: 'campo' }, 'Solución', h('select', { onchange: set('opcion') }, opciones(unicos(S.casos.map((c) => c.option_short)), f.opcion, 'Todas'))),
     h('label', { class: 'campo' }, 'Tienda', h('select', { onchange: set('tienda') }, opciones(unicos(S.casos.map((c) => c.list_name)), f.tienda, 'Todas'))),
     h('label', { class: 'campo' }, 'Estado', h('select', { onchange: set('estado') }, opciones(S.me.estados, f.estado, 'Todos'))),
+    h('label', { class: 'campo' }, 'Motivo', h('select', { onchange: set('motivo') },
+      [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__distinto__', 'Distinto al sugerido'], ...S.me.motivos.map((m) => [m, m])]
+        .map(([k, t]) => h('option', { value: k, selected: f.motivo === k }, t)))),
     h('label', { class: 'campo' }, 'Alertas', h('select', { onchange: set('alerta') },
       h('option', { value: '' }, 'Todas'),
       h('option', { value: 'rojo', selected: f.alerta === 'rojo' }, 'Solo rojas'),
@@ -555,7 +561,8 @@ async function abrirDetalle(key) {
     h('div', { class: 'form' },
       campo('Estado', g.estado), campo('Responsable (quien lo editó)', g.responsable),
       campo('Motivo del backlog', g.motivo),
-      c.motivo_sugerido && S.me.puede_motivo !== false ? h('p', { class: 'nota ancho' }, `El sistema sugiere «${c.motivo_sugerido}» (tránsito demorado o en aduana). Elíjalo y guarde para confirmarlo.`) : null,
+      c.motivo_razon && S.me.puede_motivo !== false && (!c.motivo_sugerido || c.motivo_sugerido !== c.motivo)
+        ? h('p', { class: 'nota ancho' }, c.motivo_sugerido ? `El sistema sugiere «${c.motivo_sugerido}». ${c.motivo_razon} Elíjalo y guarde para confirmarlo.` : c.motivo_razon) : null,
       campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
       campo('Confirmación del cliente (Upgrade; opcional en FG)', g.confirmacion_cliente),
@@ -1130,6 +1137,10 @@ function pintarVistaReporte(rep) {
     rep.advertencias.length ? h('div', {}, h('p', { class: 'resumen' }, h('b', {}, 'Revise antes de enviar')),
       rep.advertencias.map((a) => h('div', { class: 'alerta ambar' }, a))) : h('div', { class: 'alerta info' }, 'Sin advertencias.'),
     h('div', { class: 'acciones' }, boton, h('button', { class: 'btn sec', type: 'button', onclick: () => { R.vista = null; vaciar(caja); } }, 'Cerrar vista previa')),
+    rep.resumen && rep.resumen.length ? h('div', {}, h('p', { class: 'resumen' }, h('b', {}, 'Participación por motivo')),
+      h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Motivo', 'Categoría Apple', 'Líneas', '%'].map((x) => h('th', {}, x)))),
+        h('tbody', {}, rep.resumen.map((f) => h('tr', {}, h('td', {}, f['Reason detail']), h('td', {}, f.Reason),
+          h('td', { class: 'num' }, f.Lines), h('td', { class: 'num' }, pct1(f.Share * 100))))))) : null,
     rep.total ? h('div', { class: 'marco' }, h('table', {},
       h('thead', {}, h('tr', {}, rep.columnas.map((c) => h('th', {}, c.titulo)))),
       h('tbody', {}, rep.filas.map((f) => h('tr', {}, rep.columnas.map((c) => celdaReporte(f[c.titulo], c.tipo))))))) : h('p', { class: 'vacio' }, 'El reporte no tiene líneas para este periodo.'),
@@ -1574,6 +1585,10 @@ function pintarLote() {
     propuesta: h('select', {}, h('option', { value: '__' }, '— Sin cambio —'), S.me.propuestas.map((p) => h('option', { value: p }, p || 'Quitar propuesta'))),
     aprobacion_kam: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.aprobacion.map((p) => h('option', { value: p }, p))),
   };
+  if (S.me.puede_motivo !== false) {
+    f.motivo = h('select', {}, h('option', { value: '' }, '— Sin cambio —'), h('option', { value: '__sugerido__' }, 'Usar el sugerido de cada caso'),
+      S.me.motivos.map((m) => h('option', { value: m }, m)));
+  }
   const coment = h('textarea', { maxlength: 2000, placeholder: 'Comentario para todos los casos (opcional)' });
   const vis = h('select', { class: 'solo' }, h('option', { value: 'interno' }, 'Interno'), h('option', { value: 'compartido' }, 'Compartido con Apple'));
   const res = h('div', { class: 'lote-res' });
@@ -1615,7 +1630,7 @@ function pintarLote() {
   h('p', { class: 'nota' }, 'Solo se aplica lo que llene. Las fechas de recepción y despacho que ya estén registradas no se cambian aquí (requieren solicitud).'),
   h('div', { class: 'form lote-form' }, campo('Estado', f.estado), campo('Responsable', f.responsable), campo('Fecha de recepción', f.fecha_recepcion),
     campo('Fecha de despacho', f.fecha_despacho), campo('Novedad en despacho', f.novedad_despacho), campo('Cambio de solución', f.propuesta),
-    campo('Aprobación ACM', f.aprobacion_kam)),
+    campo('Aprobación ACM', f.aprobacion_kam), f.motivo ? campo('Motivo del backlog', f.motivo) : null),
   cierre,
   coment, h('div', { class: 'acciones' }, vis, h('button', { class: 'btn', type: 'button', onclick: previa }, 'Vista previa')), res,
   h('div', { id: 'tandas' }));
@@ -1795,6 +1810,8 @@ async function pintarCargas() {
     tarjeta('inventario', 'Inventario propio', 'Nuestro inventario en bodega (on hand). Acepta columnas como Parte o Material, y Cantidad, Libre utilización u On hand; la bodega es opcional. Reemplaza al anterior y guarda la foto del día.', true, true),
     tarjeta('precios', 'Precios', 'Archivo de precios en COP (tabla dinámica "Average of Precio" o columnas Precio de inventario e intercambio). Cada caso se valora a stocking.', false, true),
     tarjeta('sustitutos', 'Sustitutos oficiales', 'Listado oficial de sustitutos de Apple (.xlsx). Toma R1 y R2 de cada parte; ignora las filas marcadas para borrar y las R0. Reemplaza al listado anterior.', false),
+    tarjeta('tsl', 'TSL', 'TSL en limpio (.xlsx o .csv): columnas MPN y MARC-MABST. Con el inventario propio, sugiere el motivo del backlog. Reemplaza al anterior.', false),
+    tarjeta('abcno', 'Clasificación ABCNO', 'Tabla ABCNO: columnas Part Number y ABCNO Class. La clase O sin TSL se sugiere como demanda de un obsoleto. Reemplaza a la anterior.', false),
     tarjeta('shipto', 'Tiendas', 'Archivo ASPs-Ingram-SHIPTO: shipto, nombre, ciudad, Service manager (para) y Coordinador (copia). No se guardan direcciones.', false, true)));
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Historial de cargas'), h('div', { id: 'historial' })));
   pintarHistorial();
@@ -1807,6 +1824,8 @@ function resumenCarga(kind, r) {
   if (kind === 'inventario') return `Inventario del ${fecha(r.fecha)}: ${r.unidades} unidades de ${r.partes} partes (${r.filas} filas). Columnas usadas: ${Object.values(r.columnas).join(', ')}.`;
   if (kind === 'openorders') return `Open Orders del ${fecha(r.fecha)}: ${r.lineas} líneas de ${r.ordenes} órdenes (${r.unidades} unid.), ${r.nuevas} nuevas, ${r.salieron} salieron, ${r.sin_fecha} sin fecha de salida.${r.columnas_nuevas.length ? ` ATENCIÓN, columnas nuevas en el archivo: ${r.columnas_nuevas.join(', ')}.` : ''}`;
   if (kind === 'precios') return `${r.partes} partes con precio, ${r.con_exchange} con precio exchange.`;
+  if (kind === 'tsl') return `TSL: ${r.partes} partes, ${r.con_nivel} con nivel mayor que cero.`;
+  if (kind === 'abcno') return `ABCNO: ${r.partes} partes (A ${r.A}, B ${r.B}, C ${r.C}, N ${r.N}, O ${r.O}).`;
   if (kind === 'sustitutos') return `${r.sustitutos} sustitutos vigentes de ${r.partes} partes (${r.ignoradas} filas ignoradas: R0 o marcadas para borrar).`;
   return `${r.tiendas} tiendas cargadas${r.inactivas_omitidas ? ` (${r.inactivas_omitidas} inactivas omitidas)` : ''}${r.con_copia ? ', con correo y copia' : ''}.`;
 }
