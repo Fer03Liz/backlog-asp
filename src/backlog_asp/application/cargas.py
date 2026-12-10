@@ -11,6 +11,7 @@ from datetime import date
 from ..domain.abastecimiento import date_from_name
 from ..domain.errores import LoadError
 from ..domain.partes import norm_part, parse_parts, parse_tracking, solucion_con_aprobacion
+from . import deshacer_carga
 from .archivos import _empty, columns, pick, read_raw, read_table, require, to_date, to_num, to_str
 from .auditoria import audit, get_settings, now_iso
 
@@ -63,6 +64,8 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
         allocated = {to_str(v) for v in sheets["allocated"]["Key_Notif"] if not _empty(v)}
 
     existing = {r["key_notif"]: dict(r) for r in conn.execute("SELECT * FROM cases")}
+    fotos_antes = [dict(r) for r in conn.execute(
+        "SELECT key_notif, option_jenny, eta_jenny FROM snapshots WHERE file_date=?", (file_date,))]
     stats = {"nuevas": 0, "actualizadas": 0, "cambios_eta": 0, "cambios_opcion": 0, "cerradas": 0,
              "asignadas": 0, "reabiertas": 0, "filas": int(len(df))}
     load_id = register_load(conn, "backlog", name, file_hash, file_date, user, int(len(df)), {})
@@ -140,7 +143,8 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
             stats["asignadas"] += reason == "Asignado"
 
     stats["abiertas"] = conn.execute("SELECT COUNT(*) n FROM cases WHERE source_status='abierto'").fetchone()["n"]
-    conn.defer("UPDATE loads SET summary=? WHERE id=?", (json.dumps(stats), load_id))
+    conn.defer("UPDATE loads SET summary=?, antes=? WHERE id=?",
+               (json.dumps(stats), deshacer_carga.foto(conn, existing, file_date, fotos_antes), load_id))
     audit(conn, user, "load_backlog", name, {"fecha": file_date, **stats})
     return {"fecha": file_date, **stats}
 

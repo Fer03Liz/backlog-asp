@@ -127,6 +127,7 @@ INDICES = [
 
 # Columnas agregadas después de crear la base: (tabla, columna, tipo). Se agregan solas al arrancar.
 MIGRACIONES: list = [
+    ("loads", "antes", TX),                               # backlog: lo que cambió la carga, para poder deshacerla
     ("cases", "novedad_despacho", TX), ("cases", "sku_reemplazo", T), ("users", "firma", TX),
     ("cases", "reemplazo_tipo", T),                       # motivo del Upgrade: color, almacenamiento o modelo superior
     ("cases", "confirmacion_cliente", "NVARCHAR(30)"),    # el cliente de la tienda confirma el Upgrade (vacío = no requiere)

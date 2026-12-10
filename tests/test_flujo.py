@@ -711,6 +711,43 @@ def test_lote_segun_letrero(app):
     assert r.status_code == 200 and all("sin otro color" in o["motivo"] or "cambio de solución" in o["motivo"] for o in r.json()["omitidos"])
 
 
+def test_deshacer_carga_backlog(app):
+    """Se sube un backlog que no era: deshacerlo deja los casos como estaban, con o sin la copia de la carga."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+
+    def estado():
+        conn = database.connect()
+        try:
+            return {r["key_notif"]: (r["source_status"], r["option_jenny"], r["eta_jenny"], r["eta_changes"], r["aprobacion_kam"],
+                                     r["estado"], r["comments_jenny"]) for r in conn.execute("SELECT * FROM cases")}
+        finally:
+            conn.close()
+
+    ajeno = _backlog().head(3).copy()
+    ajeno["Key_Notif"] = ["99000001|01", "99000002|01", "99000003|01"]
+    ajeno = pd.concat([ajeno, _backlog().iloc[3:5].assign(Option="OH", Comments="otro archivo")])
+    for dia, sin_copia in (("2099_05_01", False), ("2099_05_02", True)):
+        antes = estado()
+        data = _xlsx(Backlog=ajeno.assign(Notes=dia))
+        subir = lambda: c.post("/api/upload/backlog", files={"file": (f"backlog_{dia}.xlsx", data)}, headers=H)
+        assert subir().status_code == 200
+        assert "99000001|01" in estado() and estado() != antes
+        if sin_copia:                       # como las cargas hechas antes de esta función
+            conn = database.connect()
+            conn.execute("UPDATE loads SET antes=NULL WHERE kind='backlog'")
+            conn.commit()
+            conn.close()
+        p = c.get("/api/loads/backlog/deshacer").json()
+        assert p["se_quitan"] == 3 and p["vuelven_a_abrir"] > 0 and p["exacto"] is not sin_copia
+        assert c.post(f"/api/loads/backlog/deshacer/{p['id'] - 1}", headers=H).status_code == 409
+        assert c.post(f"/api/loads/backlog/deshacer/{p['id']}", headers=H).status_code == 200
+        assert estado() == antes
+        assert subir().status_code == 200                  # el registro se quitó: se puede volver a cargar
+        assert c.post(f"/api/loads/backlog/deshacer/{c.get('/api/loads/backlog/deshacer').json()['id']}", headers=H).status_code == 200
+    ca, HA = entrar(app, _usuario("atencion", "Atención Deshacer", "ClaveAtencion2031"), "ClaveAtencion2031")
+    assert ca.get("/api/loads/backlog/deshacer").status_code == 403
+
+
 def test_fecha_comprometida_y_finalizar(app):
     """La fecha de despacho es un compromiso: el caso sigue pendiente, en el Daily Backlog y admite WUR, FG o Upgrade."""
     c, H = entrar(app, "admin.test", "ClaveSegura2026")

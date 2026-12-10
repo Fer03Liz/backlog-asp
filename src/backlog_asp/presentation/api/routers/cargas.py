@@ -4,7 +4,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from .... import config
-from ....application import abastecimiento, acceso, administracion, calculado, cargas, ceva, inventario, reemplazos, tiendas
+from ....application import abastecimiento, acceso, administracion, calculado, cargas, ceva, deshacer_carga, inventario, reemplazos, tiendas
 from ..dependencias import ABASTECIMIENTO, INTERNOS, date_or_none, get_db
 
 router = APIRouter()
@@ -55,6 +55,31 @@ async def upload(kind: str, file: UploadFile = File(...), fecha: str | None = Fo
     except Exception:
         conn.rollback()
         raise
+    return {"ok": True, "resultado": result}
+
+
+def _exigir_aprobador(user):
+    if user["role"] not in acceso.APROBADORES:
+        raise HTTPException(403, "Solo un supervisor o un administrador deshace una carga.")
+
+
+@router.get("/api/loads/backlog/deshacer")
+def deshacer_previa(user=Depends(INTERNOS), conn=Depends(get_db)):
+    _exigir_aprobador(user)
+    return deshacer_carga.vista_previa(conn)
+
+
+@router.post("/api/loads/backlog/deshacer/{carga_id}")
+def deshacer(carga_id: int, user=Depends(INTERNOS), conn=Depends(get_db)):
+    _exigir_aprobador(user)
+    try:
+        result = deshacer_carga.deshacer(conn, user, carga_id)
+        reemplazos.sincronizar_reservas(conn, user)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    calculado.programar()
     return {"ok": True, "resultado": result}
 
 
