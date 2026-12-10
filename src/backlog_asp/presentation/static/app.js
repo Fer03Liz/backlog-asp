@@ -1877,7 +1877,21 @@ async function pintarCargas() {
     tarjeta('tsl', 'TSL', 'TSL en limpio (.xlsx o .csv): columnas MPN y MARC-MABST. Con el inventario propio, sugiere el motivo del backlog. Reemplaza al anterior.', false),
     tarjeta('abcno', 'Clasificación ABCNO', 'Tabla ABCNO: columnas Part Number y ABCNO Class. La clase O sin TSL se sugiere como demanda de un obsoleto. Reemplaza a la anterior.', false),
     tarjeta('shipto', 'Tiendas', 'Archivo ASPs-Ingram-SHIPTO: shipto, nombre, ciudad, Service manager (para) y Coordinador (copia). No se guardan direcciones.', false, true)));
-  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Historial de cargas'), h('div', { id: 'historial' })));
+  const deshacer = !S.me.puede_aprobar ? null : h('div', { class: 'acciones' },
+    h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+      const p = await api('GET', '/api/loads/backlog/deshacer');
+      const pregunta = [`¿Deshacer la última carga de backlog?`, ``,
+        `Archivo: ${p.archivo}`, `Fecha del archivo: ${fecha(p.fecha)}. Subido: ${p.cargado.replace('T', ' ')}`, ``,
+        `Se quitan ${p.se_quitan} casos que creó esa carga.`, `Vuelven a abrirse ${p.vuelven_a_abrir} casos.`,
+        p.con_gestion ? `OJO: ${p.con_gestion} de los casos que se quitan ya tienen comentarios o compras.` : null,
+        p.exacto ? null : `Esa carga es anterior a esta función: se recuperan solución, ETA, comentarios y estado. Suba enseguida el archivo correcto.`]
+        .filter((x) => x !== null).join('\n');
+      if (!confirm(pregunta)) return;
+      const r = await api('POST', `/api/loads/backlog/deshacer/${p.id}`);
+      aviso(`Carga deshecha: ${r.resultado.se_quitan} casos quitados y ${r.resultado.vuelven_a_abrir} reabiertos.`);
+      S.me = await api('GET', '/api/me'); pintarFuentes(); await cargarCasos(); pintarHistorial();
+    }) }, 'Deshacer la última carga de backlog'));
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Historial de cargas'), deshacer, h('div', { id: 'historial' })));
   pintarHistorial();
 }
 
