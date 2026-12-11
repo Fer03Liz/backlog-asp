@@ -140,6 +140,8 @@ MIGRACIONES: list = [
     ("miami_purchases", "proveedor", "NVARCHAR(30)"),     # Miami (vacío, compras anteriores) o CEVA Colombia
     ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
+    ("cases", "css_linea", D),                            # día en que CSS agregó la parte nueva en la orden de GSX
+    ("cases", "pns", D),                                  # día en que la parte original se marcó PNS (Part Not Shipped)
     ("cases", "iwm_liberar", T),                          # SKU que logística debe liberar en IWM
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),

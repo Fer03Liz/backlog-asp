@@ -57,6 +57,9 @@ def normalizar(changes: dict) -> dict:
         raise GestionError("Valor de confirmación no válido.", 422)
     if "sku_reemplazo" in out:
         out["sku_reemplazo"] = (out["sku_reemplazo"] or "").strip().upper()[:60] or None
+    for f in ("css_linea", "pns"):
+        if f in out:
+            out[f] = fecha(out[f], f)
     if "dispatch_id" in out:
         out["dispatch_id"] = (out["dispatch_id"] or "").strip().upper()[:40] or None
     return out
@@ -114,6 +117,11 @@ def calcular(old: dict, changes: dict) -> dict:
     if ("sku_reemplazo" in changes and changes["sku_reemplazo"] != old.get("sku_reemplazo")
             and changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente"):
         changes["kam_enviado"] = None
+    # Otro SKU u otra solución: lo hecho en GSX era para el reemplazo anterior
+    if any(k in changes and changes[k] != old.get(k) for k in ("sku_reemplazo", "propuesta")):
+        for f in ("css_linea", "pns"):
+            if old.get(f):
+                changes[f] = None
     return {k: {"antes": old.get(k), "ahora": v} for k, v in changes.items() if old.get(k) != v}
 
 

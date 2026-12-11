@@ -10,6 +10,14 @@ from ..dependencias import CORREOS, get_db
 router = APIRouter()
 
 
+def _descarga(tipo: str, data: bytes, nombre: str) -> Response:
+    """Los correos con tabla (ACM y Apple) bajan como página .html; el de logística, que es solo texto, como borrador .eml."""
+    if tipo == "logistica":
+        return Response(data, media_type="message/rfc822", headers={"Content-Disposition": f'attachment; filename="{nombre}.eml"'})
+    return Response(correos_apple.pagina(data), media_type="text/html; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{nombre}.html"'})
+
+
 @router.get("/api/emails")
 def emails(user=Depends(CORREOS), conn=Depends(get_db)):
     ctx = contexto.Context(conn)
@@ -21,7 +29,7 @@ def internal_emails(user=Depends(CORREOS), conn=Depends(get_db)):
     """Correos pendientes para la ACM (aprobar reemplazos) y para el jefe de logística (reservar en IWM)."""
     ctx = contexto.Context(conn)
     grupos = reemplazos.correos_internos(conn, ctx, correos.signature(conn, user))
-    return {k: g if k == "sin_sku" else {c: v for c, v in g.items() if not c.startswith("_") and c != "html"}
+    return {k: g if k in ("sin_sku", "no_listos") else {c: v for c, v in g.items() if not c.startswith("_") and c != "html"}
             for k, g in grupos.items()}
 
 
@@ -33,8 +41,7 @@ def saved_emails(user=Depends(CORREOS), conn=Depends(get_db)):
 @router.get("/api/emails-guardados/{cid}/descargar")
 def saved_email_download(cid: int, user=Depends(CORREOS), conn=Depends(get_db)):
     tipo, data = correos_guardados.archivo(conn, cid)
-    return Response(data, media_type="message/rfc822",
-                    headers={"Content-Disposition": f'attachment; filename="correo_{tipo}_{cid}.eml"'})
+    return _descarga(tipo, data, f"correo_{tipo}_{cid}")
 
 
 @router.delete("/api/emails-guardados/{cid}")
@@ -58,8 +65,7 @@ def internal_email_register(tipo: str, user=Depends(CORREOS), conn=Depends(get_d
     if tipo == "acm":
         correos_guardados.guardar(conn, user, tipo, grupo, data)
     conn.commit()
-    return Response(data, media_type="message/rfc822",
-                    headers={"Content-Disposition": f'attachment; filename="correo_{tipo}.eml"'})
+    return _descarga(tipo, data, f"correo_{tipo}")
 
 
 @router.get("/api/emails-apple")
@@ -77,8 +83,7 @@ def apple_email_register(key: str, user=Depends(CORREOS), conn=Depends(get_db)):
     grupo = correos_apple.preparar_envio(conn, ctx, user, key, correos.signature(conn, user))
     conn.commit()
     nombre = "".join(ch for ch in grupo["notificacion"] if ch.isalnum() or ch in "-_")
-    return Response(correos_apple.eml(grupo), media_type="message/rfc822",
-                    headers={"Content-Disposition": f'attachment; filename="apple_{nombre}.eml"'})
+    return _descarga("apple", correos_apple.eml(grupo), f"apple_{nombre}")
 
 
 class EdicionIn(BaseModel):
