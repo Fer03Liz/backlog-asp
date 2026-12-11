@@ -26,6 +26,7 @@ CARGAS = {                                              # quién carga cada arch
     "inventario": ("admin", "supervisor"),
     "ceva": ("admin", "supervisor", "comprador"),
     "precios": ("admin", "comprador"),
+    "preciosfg": ("admin", "comprador"),
     "sustitutos": ("admin", "comprador"),
     "shipto": ("admin", "supervisor", "atencion"),
     "tsl": ("admin", "supervisor", "comprador"),

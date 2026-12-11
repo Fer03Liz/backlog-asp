@@ -1156,6 +1156,34 @@ def test_reglas_acm_logic_board(app):
     assert "256GB, Logic Board, ROW, MJRP4" in tabla and "IPHONE 18 PRO,ROW,256GB,GLA</td>" not in tabla.split("661-90002")[0]
 
 
+def test_vpn_de_finished_good(app):
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    k = next(x["key_notif"] for x in c.get("/api/cases").json()["casos"] if x["pendiente"])
+    assert c.get(f"/api/cases/{k}/finishgoods").json() == {"cargada": False}
+    lista = pd.DataFrame([{"LoB": "iPhone", "Part Number": p, "Descripción": d, "DAC Ex VAT": "4116807.00"} for p, d in (
+        ("MJRP4LZ/A", "iPhone 18 Pro 256GB Black"), ("MJRT4LZ/A", "iPhone 18 Pro 256GB Glacier"),
+        ("3P961LZ/A", "iPhone 18 Pro 256GB Glacier (Demo)"), ("MJXR4LZ/A", "iPhone 18 Pro Max 256GB Glacier"),
+        ("MFYM4LZ/A", "iPhone 17 Pro Max 256GB Silver"))])
+    r = c.post("/api/upload/preciosfg", files={"file": ("PriceList_20261203_0513.xlsx", _xlsx(PriceList=lista))}, headers=H)
+    assert r.status_code == 200 and r.json()["resultado"]["fecha"] == "2026-12-03", r.text
+
+    def sugerir(equipo):
+        conn = database.connect()
+        try:
+            conn.execute("UPDATE cases SET product_description=? WHERE key_notif=?", (equipo, k))
+            conn.commit()
+        finally:
+            conn.close()
+        return c.get(f"/api/cases/{k}/finishgoods").json()
+
+    r = sugerir("IPHONE 18 PRO,ROW,256GB,GLA")                      # mismo modelo, capacidad y color: una sola
+    assert [(o["vpn"], o["precio"], o["difiere"]) for o in r["opciones"]] == [("MJRT4LZ/A", 4116807, [])] and not r["upgrade"]
+    r = sugerir("IPHONE 14 PRO MAX,NAMM,256GB,SILVER")               # ya no se vende: siguiente de la gama, como Upgrade
+    assert r["upgrade"] and r["opciones"][0]["vpn"] == "MFYM4LZ/A" and "NAMM" in r["avisos"][0]
+    r = sugerir("IPHONE 13 MINI,ROW,128GB,PINK")
+    assert not r["opciones"] and "no está en la lista" in r["motivo"]
+
+
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     """Va de último: archiva y vacía lo operativo, conserva maestros y usuarios, y no se repite."""
     import zipfile
