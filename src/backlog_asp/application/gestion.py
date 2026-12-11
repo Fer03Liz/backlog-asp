@@ -90,7 +90,7 @@ def _exigir_reemplazo_valido(conn, old: dict, changes: dict) -> None:
         raise GestionError(f"{sku} es una parte de servicio, no un FG: propóngalo como WUR.", 422)
     if solucion == "FG":
         return
-    cliente = next((e for e in (leer_equipo(old.get(k), cortable=k != "description")
+    cliente = next((e for e in (leer_equipo(old.get(k), cortable=k == "material_desc")
                                 for k in ("product_description", "material_desc", "description")) if e), None)
     mal = color_distinto(cliente, leer_equipo(ctx.descripcion(sku)))
     if mal:

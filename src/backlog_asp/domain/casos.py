@@ -126,7 +126,7 @@ def enrich(c: dict, ctx) -> dict:
     equipo = leer_equipo(c.get("description"), cortable=False)
     # Logic Board: el reemplazo por una unidad (WUR) tiene que ser del color del equipo del cliente
     logic = es_logic_board(ctx.descripcion(c.get("assembly")), c.get("description"))
-    equipo_cliente = next((e for e in (leer_equipo(c.get(k), cortable=k != "description")
+    equipo_cliente = next((e for e in (leer_equipo(c.get(k), cortable=k == "material_desc")
                                        for k in ("product_description", "material_desc", "description")) if e), None)
     color_mal = None
     if pending and logic and c.get("sku_reemplazo") and solucion_con_aprobacion(opt, c.get("propuesta")) in ("WUR", "Upgrade"):

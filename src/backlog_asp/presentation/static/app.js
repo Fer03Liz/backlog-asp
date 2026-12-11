@@ -141,8 +141,13 @@ function opciones(valores, actual, todos) {
 }
 const unicos = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
 
+// Varias búsquedas separadas por comas (basta con que una coincida). Entre comillas, el texto va tal cual, con sus comas.
+function terminosBusqueda(q) {
+  return (q.toLowerCase().match(/"[^"]*"|[^,;"]+/g) || []).map((x) => x.replace(/"/g, '').trim()).filter(Boolean);
+}
+
 function filtrados() {
-  const f = S.f; const q = f.q.trim().toLowerCase();
+  const f = S.f; const terminos = terminosBusqueda(f.q);
   return S.casos.filter((c) => {
     if (f.opcion && c.option_short !== f.opcion) return false;
     if (f.tienda && c.list_name !== f.tienda) return false;
@@ -160,10 +165,10 @@ function filtrados() {
     if (f.alerta === 'sin' && ['rojo', 'ambar'].includes(c.nivel)) return false;
     if (f.alerta.startsWith('code:') && !c.alerts.some((a) => a.code === f.alerta.slice(5))) return false;
     if (f.alerta === 'sustituto' && !c.sustituto_disponible) return false;
-    if (q) {
-      const txt = [c.key_notif, c.list_name, c.assembly, c.description, c.po_number, c.serial_no, c.comments_jenny,
-        c.responsable, ...c.tracking_list].join(' ').toLowerCase();
-      if (!txt.includes(q)) return false;
+    if (terminos.length) {
+      const txt = [c.key_notif, c.list_name, c.assembly, c.description, c.material_desc, c.product_description, c.po_number,
+        c.serial_no, c.comments_jenny, c.responsable, c.sku_reemplazo, ...c.tracking_list].join(' ').toLowerCase();
+      if (!terminos.some((q) => txt.includes(q))) return false;
     }
     return true;
   });
@@ -206,7 +211,7 @@ function pintarCasos() {
   const codigos = unicos(S.casos.flatMap((c) => c.alerts.map((a) => a.code)));
   v.append(h('div', { class: 'barra' },
     h('label', { class: 'campo' }, 'Buscar',
-      h('input', { type: 'search', value: f.q, placeholder: 'Caso, parte, PO, guía, serial', oninput: set('q') })),
+      h('input', { type: 'search', value: f.q, placeholder: 'Parte, equipo, caso, guía… varios con comas', oninput: set('q') })),
     h('label', { class: 'campo' }, 'Solución', h('select', { onchange: set('opcion') }, opciones(unicos(S.casos.map((c) => c.option_short)), f.opcion, 'Todas'))),
     h('label', { class: 'campo' }, 'Tienda', h('select', { onchange: set('tienda') }, opciones(unicos(S.casos.map((c) => c.list_name)), f.tienda, 'Todas'))),
     h('label', { class: 'campo' }, 'Estado', h('select', { onchange: set('estado') }, opciones(S.me.estados, f.estado, 'Todos'))),

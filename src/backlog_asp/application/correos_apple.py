@@ -70,8 +70,8 @@ def _descripcion(conn, ctx, parte, cache=None):
 
 
 def _descripcion_original(ctx, c) -> str:
-    """La del número de parte que pide GSX. La del backlog puede traer la del equipo completo; solo se usa si no hay otra."""
-    return ctx.descripcion(c.get("assembly")) or c.get("description") or ""
+    """La que pide GSX: viene en la línea del backlog (Description_Assembly). Si falta, la de los maestros."""
+    return c.get("description") or ctx.descripcion(c.get("assembly")) or ""
 
 
 def eta_reemplazo(ctx, sku):

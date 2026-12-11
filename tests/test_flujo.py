@@ -1130,8 +1130,8 @@ def test_reglas_acm_logic_board(app):
     k = next(x["key_notif"] for x in c.get("/api/cases").json()["casos"] if x["pendiente"])
     conn = database.connect()
     try:
-        conn.execute("UPDATE cases SET assembly='Z661-65029', description='IPHONE 18 PRO, ROW, 256GB, GLA', "
-                     "product_description=NULL, material_desc=NULL, option_jenny='In Transit', propuesta=NULL, sku_reemplazo=NULL, "
+        conn.execute("UPDATE cases SET assembly='Z661-65029', description='256GB, Logic Board, ROW, MJRP4', "
+                     "product_description='IPHONE 18 PRO,ROW,256GB,GLA', material_desc=NULL, option_jenny='In Transit', propuesta=NULL, sku_reemplazo=NULL, "
                      "reserva_sku=NULL, reserva_por=NULL, reserva_iwm=NULL, aprobacion_kam='No requiere', kam_enviado=NULL, "
                      "confirmacion_cliente='No requiere', fecha_recepcion=NULL WHERE key_notif=?", (k,))
         conn.execute("DELETE FROM inventario")
@@ -1153,7 +1153,7 @@ def test_reglas_acm_logic_board(app):
     cuerpo = c.get("/api/emails-internos").json()["acm"]["body"]
     assert "661-90002" in cuerpo and "reservada en nuestro inventario" in cuerpo
     tabla = c.post("/api/emails-internos/acm", headers=H).text
-    assert "256GB, Logic Board, ROW, MJRP4" in tabla and "IPHONE 18 PRO, ROW, 256GB, GLA" not in tabla
+    assert "256GB, Logic Board, ROW, MJRP4" in tabla and "IPHONE 18 PRO,ROW,256GB,GLA</td>" not in tabla.split("661-90002")[0]
 
 
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
@@ -1200,3 +1200,11 @@ def test_mismo_equipo_otro_color():
     cortada = leer_equipo("256GB, White Titanium, ROW, iPhone 16 Pr")
     assert igual(max_, cortada, 200, 200) and not igual(max_, cortada, 200, 150) and not igual(max_, cortada)
     assert leer_equipo("Display, Midnight") and not igual(leer_equipo("Display, Sky Blue"), leer_equipo("Display, Midnight"))
+
+
+def test_colores_como_vienen_en_el_backlog():
+    from backlog_asp.domain.partes import leer_equipo
+    for texto, color in (("IPHONE DUO,ROW,256GB,SWHT", "starwhite"), ("IPHONE 16,ROW,128GB,UMRN", "ultramarine"),
+                         ("IPHONE 17,ROW,256GB,LVNDR", "lavender"), ("IPHONE 17 PRO MAX,ROW,256GB,ORG", "cosmicorange"),
+                         ("IPHONE 15 PRO MAX,CHINA,256GB,BLACK TTNM", "blacktitanium"), ("IPHONE 18 PRO,ROW,256GB,GLA", "glacier")):
+        assert leer_equipo(texto, cortable=False)["color"] == color, texto

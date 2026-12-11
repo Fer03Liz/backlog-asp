@@ -66,7 +66,10 @@ def parse_parts(text, exclude=None) -> list:
 LARGO_SAP = 39                       # desde aquí la descripción puede venir cortada (SAP quita el espacio final)
 CODIGOS_COLOR = {"blk": "black", "slv": "silver", "bur": "burgundy", "blu": "blue", "pnk": "pink", "mnt": "midnight",
                  "stl": "starlight", "orn": "cosmicorange", "wht": "white", "grn": "green", "pur": "purple",
-                 "yel": "yellow", "gla": "glacier"}
+                 "yel": "yellow", "gla": "glacier",
+                 "swht": "starwhite", "umrn": "ultramarine", "lvndr": "lavender", "org": "cosmicorange",
+                 "blackttnm": "blacktitanium", "whitettnm": "whitetitanium", "naturalttnm": "naturaltitanium",
+                 "desertttnm": "deserttitanium", "bluettnm": "bluetitanium"}
 COLORES = set(CODIGOS_COLOR.values()) | {
     "gold", "lightgold", "graphite", "red", "(product)red", "coral", "teal", "ultramarine", "lavender", "sage", "orange",
     "spacegray", "spaceblack", "skyblue", "mistblue", "deepblue", "sierrablue", "alpineblue", "alpinegreen", "deeppurple",
