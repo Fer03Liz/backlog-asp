@@ -7,7 +7,7 @@ import json
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
-from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color
+from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color, es_logic_board, color_distinto
 
 
 def _alert(code, level, text):
@@ -124,7 +124,14 @@ def enrich(c: dict, ctx) -> dict:
     # Mismo equipo en otro color, cuando no hay de la parte pedida. Solo se sugiere: no reserva ni cambia nada
     cambio_color = []
     equipo = leer_equipo(c.get("description"), cortable=False)
-    if (equipo and pending and not inv and not c.get("sku_reemplazo") and not c.get("reserva_sku")
+    # Logic Board: el reemplazo por una unidad (WUR) tiene que ser del color del equipo del cliente
+    logic = es_logic_board(ctx.descripcion(c.get("assembly")), c.get("description"))
+    equipo_cliente = next((e for e in (leer_equipo(c.get(k), cortable=k != "description")
+                                       for k in ("product_description", "material_desc", "description")) if e), None)
+    color_mal = None
+    if pending and logic and c.get("sku_reemplazo") and solucion_con_aprobacion(opt, c.get("propuesta")) in ("WUR", "Upgrade"):
+        color_mal = color_distinto(equipo_cliente, leer_equipo(ctx.descripcion(c["sku_reemplazo"])))
+    if (equipo and not logic and pending and not inv and not c.get("sku_reemplazo") and not c.get("reserva_sku")
             and not ctx.inv_por_parte.get(pnorm)):
         prefijo = (c.get("assembly") or "").upper().removesuffix(pnorm)
         precio = lambda parte, n: (ctx.prices.get(parte) or ctx.prices_norm.get(n) or {}).get("stocking")
@@ -242,6 +249,12 @@ def enrich(c: dict, ctx) -> dict:
                 alerts.append(_alert("RESERVA_PENDIENTE", "ambar", f"No hay unidades libres de {c['sku_reemplazo']}: la reserva queda "
                                      "pendiente y se hace sola cuando llegue inventario."))
         alerts.extend(alertas_inventario(c, ctx, inv))
+        if color_mal:
+            alerts.append(_alert("COLOR_NO_COINCIDE", "rojo", f"Reemplazo no válido: el equipo del cliente es {color_mal[0]} y "
+                                 f"{c['sku_reemplazo']} es {color_mal[1]}. En Logic Board el WUR debe ser del mismo color."))
+        if (c.get("reserva_sku") and not c.get("reserva_iwm") and ctx.inv_fecha
+                and not ctx.inv_por_parte.get(norm_part(c["reserva_sku"]))):
+            alerts.append(_alert("RESERVA_SIN_STOCK", "rojo", f"{c['reserva_sku']} ya no está en el inventario y no se reservó en IWM."))
         if cambio_color:
             opciones = "; ".join(f"{x['parte']} ({x['equipo']['nombre']}, {x['libres']} libre{'s' if x['libres'] > 1 else ''})"
                                  for x in cambio_color[:3])
@@ -344,6 +357,8 @@ def enrich(c: dict, ctx) -> dict:
         "sustitutos_disponibles": sust_disp,
         "sustituto_disponible": bool(sust_disp),
         "cambio_color": [x["parte"] for x in cambio_color],
+        "logic_board": logic,
+        "color_no_coincide": bool(color_mal),
         "ceva": ceva_c,
         "ceva_repartido": [] if opt == "In Transit" and match in ("guia_parte", "guia_sustituto") else ceva_repartido,
         "subs_clasif": subs_clasif,

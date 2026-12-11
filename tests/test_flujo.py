@@ -6,8 +6,10 @@ Uso: poetry run pytest
 - Con BACKLOG_TEST_BACKLOG y BACKLOG_TEST_KGB (rutas a archivos reales) usa esos archivos.
 Requiere SQL_SERVER_STRING_CONNECTION en el .env.
 """
+import base64
 import io
 import os
+import re
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -351,6 +353,11 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     # la ACM aún no aprueba: en la tienda sale como «en gestión» (sin fecha) y la ACM recibe su correo
     grupo = next(g for g in ca.get("/api/emails").json()["grupos"] if g["ship_to"] == ship)
     assert k1 in grupo["casos"] and k1 not in grupo["fechas"] and "Confirme con su cliente" not in grupo["body"]
+    # sin la reserva en IWM todavía no se le pide a la ACM
+    internos = ca.get("/api/emails-internos").json()
+    assert {"key": k1, "sku": "661-40001", "falta": "falta reservarla en IWM"} in internos["no_listos"]
+    assert k1 not in internos.get("acm", {}).get("casos", [])
+    assert c.post(f"/api/cases/{k1}/reserva-iwm", headers=H).status_code == 200
     internos = ca.get("/api/emails-internos").json()
     assert k1 in internos["acm"]["casos"] and "661-40001" in internos["acm"]["body"] and "Modelo superior" in internos["acm"]["body"]
     assert ca.post("/api/emails-internos/acm", headers=ha).status_code == 200
@@ -796,8 +803,6 @@ def test_fecha_comprometida_y_finalizar(app):
 
 def test_correos_apple(app):
     """ACM: tabla del Template_Subs (cuerpo y Excel). Aprobado: un correo por caso a alac_upgrades con copia a Mariana."""
-    import email
-    from email import policy
     import openpyxl
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
     libres = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta")
@@ -813,12 +818,12 @@ def test_correos_apple(app):
     assert {wur, fg, upg} <= set(acm["casos"]) and "html" not in acm and "_filas" not in acm
     r = c.post("/api/emails-internos/acm", headers=H)
     assert r.status_code == 200, r.text
-    msg = email.message_from_bytes(r.content, policy=policy.default)
-    cuerpo = msg.get_body(("html",)).get_content()
-    assert "Repair information" in cuerpo and "Substitute information" in cuerpo and "Aging SRO with this EDD" in cuerpo
-    adjuntos = list(msg.iter_attachments())
-    assert len(adjuntos) == 1 and adjuntos[0].get_filename().endswith(".xlsx")
-    ws = openpyxl.load_workbook(io.BytesIO(adjuntos[0].get_content())).active
+    assert r.headers["content-type"].startswith("text/html") and '.html"' in r.headers["content-disposition"]
+    cuerpo = r.text
+    assert "Copiar correo" in cuerpo and "Repair information" in cuerpo and "Substitute information" in cuerpo and "Aging SRO with this EDD" in cuerpo
+    adjuntos = re.findall(r'download="([^"]+)" href="data:[^,]+,([^"]+)"', cuerpo)
+    assert len(adjuntos) == 1 and adjuntos[0][0].endswith(".xlsx")
+    ws = openpyxl.load_workbook(io.BytesIO(base64.b64decode(adjuntos[0][1]))).active
     assert ws["A1"].value == "Repair information" and ws["K1"].value == "Substitute information"
     assert [x.value for x in ws[2]][:4] == ["Notification", "Part", "Description", "WC"] and ws.max_row == len(acm["casos"]) + 2
     fila = next(f for f in ws.iter_rows(min_row=3, values_only=True) if f[10] == "661-40011")
@@ -835,22 +840,21 @@ def test_correos_apple(app):
     assert c.patch(f"/api/cases/{wur}", json={"dispatch_id": " g695280826 "}, headers=H).status_code == 200
     r = c.post(f"/api/emails-apple/{wur}", headers=H)
     assert r.status_code == 200, r.text
-    m = email.message_from_bytes(r.content, policy=policy.default)
-    assert m["To"] == "alac_upgrades@apple.com" and m["Cc"] == "mzomperomonte@apple.com"
-    assert m["Subject"] == f"COL - Substitution - {HOY:%d/%m/%Y} - G695280826"
-    texto = m.get_body(("plain",)).get_content()
+    assert "<b>Para:</b> alac_upgrades@apple.com" in r.text and "<b>CC:</b> mzomperomonte@apple.com" in r.text
+    assert f"<b>Asunto:</b> COL - Substitution - {HOY:%d/%m/%Y} - G695280826" in r.text
     caso = c.get(f"/api/cases/{wur}").json()["caso"]
-    assert "Pieza Original (cancelar)" in texto and "opción (WUR)" in texto and "Reparación: G695280826" in texto
+    texto = r.text
+    assert "Pieza Original (cancelar)" in texto and "opción (WUR)" in texto and "G695280826</td>" in texto
     assert f"El KBB que se va a retornar es el 661-40011. Por favor cancelar el RMA de la parte {caso['assembly']}." in texto
     assert caso["apple_enviado"] == HOY.isoformat()
     assert wur not in {x["key"] for x in c.get("/api/emails-apple").json()["correos"]}
     # FG: plantilla del CRU (mismo SKU = like for like) y aviso de adjuntar la aprobación de Field Services
     assert ap[fg]["plantilla"] == "fg" and "Like for Like NO CUSTOMER CONTACT IS NEDDED" in ap[fg]["body"] and ap[fg]["aviso"]
     assert c.patch(f"/api/cases/{fg}", json={"dispatch_id": "G111"}, headers=H).status_code == 200
-    m = email.message_from_bytes(c.post(f"/api/emails-apple/{fg}", headers=H).content, policy=policy.default)
-    assert m["Subject"] == "Colombia: Finish Good Product Replacement: G111"
-    assert "NUMERO DE REPARACIÓN: G111" in m.get_body(("plain",)).get_content()
-    assert "Nombre del Modelo: Parte de prueba" in m.get_body(("plain",)).get_content()   # descripción tomada del backlog
+    pag = c.post(f"/api/emails-apple/{fg}", headers=H).text
+    assert "<b>Asunto:</b> Colombia: Finish Good Product Replacement: G111" in pag
+    assert "NUMERO DE REPARACIÓN: <b>G111</b>" in pag
+    assert "Nombre del Modelo: <b>Parte de prueba" in pag   # descripción tomada del backlog
     # Upgrade de color: con la confirmación del cliente sale como «Cambio de Color»
     assert c.patch(f"/api/cases/{upg}", json={"confirmacion_cliente": "Aprobada", "dispatch_id": "G222"}, headers=H).status_code == 200
     g = next(x for x in c.get("/api/emails-apple").json()["correos"] if x["key"] == upg)
@@ -977,6 +981,14 @@ def test_aprobacion_siempre_y_reservas_iwm(app):
     assert primero in {f["key"] for f in cl.get("/api/reservas").json()["esperando"]}
     # la ACM aprueba: sale para despachar
     assert c.patch(f"/api/cases/{primero}", json={"aprobacion_kam": "Aprobada"}, headers=H).status_code == 200
+    # un WUR no sale a despacho ni se finaliza sin la línea de CSS en GSX y la original en PNS
+    assert primero not in {f["key"] for f in cl.get("/api/reservas").json()["despachar"]}
+    r = c.post("/api/finalizar", json={"keys": [primero]}, headers=H).json()
+    assert r["finalizados"] == 0 and "CSS" in r["omitidos"][0]["motivo"]
+    assert c.patch(f"/api/cases/{primero}", json={"estado": "Despachado"}, headers=H).status_code == 409
+    assert c.patch(f"/api/cases/{primero}", json={"css_linea": HOY.isoformat()}, headers=H).status_code == 200
+    assert "PNS" in c.post("/api/finalizar", json={"keys": [primero]}, headers=H).json()["omitidos"][0]["motivo"]
+    assert c.patch(f"/api/cases/{primero}", json={"pns": HOY.isoformat()}, headers=H).status_code == 200
     assert primero in {f["key"] for f in cl.get("/api/reservas").json()["despachar"]}
     # si se rechaza: hay que liberarla en IWM y la unidad pasa al otro caso
     assert c.patch(f"/api/cases/{primero}", json={"aprobacion_kam": "Rechazada"}, headers=H).status_code == 200
@@ -1110,6 +1122,38 @@ def test_motivo_sugerido_lote_y_participacion(app):
     import openpyxl
     wb = openpyxl.load_workbook(io.BytesIO(c.get("/api/reportes/backlog/excel").content))
     assert "Participación por motivo" in wb.sheetnames
+
+
+def test_reglas_acm_logic_board(app):
+    """Observaciones de la ACM (11-dic): descripción del número de parte, WUR del mismo color y FG distinto de WUR."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    k = next(x["key_notif"] for x in c.get("/api/cases").json()["casos"] if x["pendiente"])
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET assembly='Z661-65029', description='IPHONE 18 PRO, ROW, 256GB, GLA', "
+                     "product_description=NULL, material_desc=NULL, option_jenny='In Transit', propuesta=NULL, sku_reemplazo=NULL, "
+                     "reserva_sku=NULL, reserva_por=NULL, reserva_iwm=NULL, aprobacion_kam='No requiere', kam_enviado=NULL, "
+                     "confirmacion_cliente='No requiere', fecha_recepcion=NULL WHERE key_notif=?", (k,))
+        conn.execute("DELETE FROM inventario")
+        for parte, desc in (("Z661-65029", "256GB, Logic Board, ROW, MJRP4"), ("661-90001", "SVC,IPHONE 18 PRO,ROW,256GB,BLK"),
+                            ("661-90002", "SVC,IPHONE 18 PRO,ROW,256GB,GLA")):
+            conn.execute("INSERT INTO inventario(part, part_norm, cantidad, descripcion, file_date) VALUES(?,?,?,?,?)",
+                         (parte, parte.lstrip("Z"), 0 if parte.startswith("Z") else 1, desc, HOY.isoformat()))
+        conn.commit()
+    finally:
+        conn.close()
+    caso = c.get(f"/api/cases/{k}").json()["caso"]
+    assert caso["logic_board"] and not caso["cambio_color"]          # no se sugiere cambiar de color
+    r = c.patch(f"/api/cases/{k}", json={"propuesta": "WUR", "sku_reemplazo": "661-90001"}, headers=H)
+    assert r.status_code == 422 and "mismo color" in r.json()["detail"], r.text
+    r = c.patch(f"/api/cases/{k}", json={"propuesta": "FG", "sku_reemplazo": "661-90002"}, headers=H)
+    assert r.status_code == 422 and "como WUR" in r.json()["detail"], r.text
+    assert c.patch(f"/api/cases/{k}", json={"propuesta": "WUR", "sku_reemplazo": "661-90002"}, headers=H).status_code == 200
+    assert c.post(f"/api/cases/{k}/reserva-iwm", headers=H).status_code == 200
+    cuerpo = c.get("/api/emails-internos").json()["acm"]["body"]
+    assert "661-90002" in cuerpo and "reservada en nuestro inventario" in cuerpo
+    tabla = c.post("/api/emails-internos/acm", headers=H).text
+    assert "256GB, Logic Board, ROW, MJRP4" in tabla and "IPHONE 18 PRO, ROW, 256GB, GLA" not in tabla
 
 
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):

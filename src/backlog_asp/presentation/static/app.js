@@ -192,6 +192,7 @@ const ALERTAS_NOMBRE = {
   GUIA_SIN_PARTE: 'Guía sin la parte', ETA_ANTES_KGB: 'ETA antes de la llegada KGB', GUIA_RETRASADA: 'Guía retrasada', FUERA_SLA_APPLE: 'Fuera de SLA Apple',
   SIN_RECEPCION: 'Llegada sin recepción', POSIBLE_DOBLE_COMPRA: 'Miami con parte en KGB', KAM_PENDIENTE: 'Esperando a la ACM',
   DESPACHADO_SIGUE: 'Despachado y sigue en reporte', REABIERTO: 'Reabierto', DESPACHO_VENCIDO: 'Despacho vencido sin finalizar', SIN_GUIA: 'In Transit sin guía',
+  COLOR_NO_COINCIDE: 'Reemplazo de otro color', RESERVA_SIN_STOCK: 'Reserva sin stock ni IWM',
   INV_DISPONIBLE: 'Se puede despachar con inventario propio', INV_OH_SIN_STOCK: 'OH sin inventario',
   MIAMI_EVALUAR: 'Miami: Apple lo trae antes', MIAMI_ATRASADA: 'Miami atrasada', MIAMI_SIN_COMPRA: 'Miami sin compra registrada',
   CEVA_DISPONIBLE: 'CEVA Colombia lo tiene', CEVA_ATRASADA: 'Compra a CEVA atrasada', CEVA_SIN_COMPRA: 'CEVA sin compra registrada',
@@ -428,7 +429,7 @@ const CAMPOS = {
   kam_solicitado: 'ACM solicitado', kam_respuesta: 'ACM respondió', sku_reemplazo: 'SKU de reemplazo',
   reemplazo_tipo: 'Motivo del Upgrade', motivo: 'Motivo del backlog', confirmacion_cliente: 'Confirmación del cliente', kam_enviado: 'Correo a la ACM',
   reserva_sku: 'Pieza reservada', reserva_at: 'Reservada el', reserva_por: 'Reservó', reserva_correo: 'Correo a logística',
-  dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple',
+  dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', css_linea: 'Línea nueva en GSX (CSS)', pns: 'Original marcada PNS',
 };
 
 // Bloqueo: mientras un caso está abierto en pantalla, nadie más lo cambia; el servidor lo vence a los 2 minutos sin señal.
@@ -574,6 +575,8 @@ async function abrirDetalle(key) {
   g.aprobacion_kam = h('select', {}, S.me.aprobacion.map((p) => h('option', { value: p, selected: p === c.aprobacion_kam }, p)));
   g.confirmacion_cliente = h('select', {}, S.me.aprobacion.map((p) => h('option', { value: p, selected: p === (c.confirmacion_cliente || 'No requiere') }, p)));
   g.dispatch_id = h('input', { value: c.dispatch_id || '', maxlength: 40, placeholder: 'Ej. G695280826' });
+  g.css_linea = h('input', { type: 'date', value: c.css_linea || '', max: S.hoy });
+  g.pns = h('input', { type: 'date', value: c.pns || '', max: S.hoy });
   const editable = puedeEditar() && !ocupado;
   Object.values(g).forEach((el) => { el.disabled = !editable; });
   g.responsable.disabled = true; g.responsable.title = 'Queda a nombre de quien edita el caso.';
@@ -628,6 +631,8 @@ async function abrirDetalle(key) {
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
       campo('Confirmación del cliente (Upgrade; opcional en FG)', g.confirmacion_cliente),
       campo('Dispatch ID (reparación en GSX; va en el correo a Apple)', g.dispatch_id),
+      campo('CSS agregó la parte nueva en GSX (WUR y Upgrade)', g.css_linea),
+      campo('Parte original marcada PNS en GSX', g.pns),
       campo('Novedad en despacho', g.novedad_despacho, true),
       c.kam_solicitado ? h('p', { class: 'nota ancho' }, `Solicitada ${fechaLarga(c.kam_solicitado)}${c.kam_respuesta ? `, respondida ${fechaLarga(c.kam_respuesta)}` : ''}.`) : null),
     bloqueSolicitud(c, det, key),
@@ -847,20 +852,23 @@ async function panelCorreosInternos() {
   const r = await api('GET', '/api/emails-internos');
   const tipos = [['acm', 'Aprobación de reemplazos (ACM)', 'acm_email'], ['logistica', 'Reserva en IWM (jefe de logística)', 'logistica_email']].filter(([t]) => r[t]);
   const sinSku = (r.sin_sku || []).length;
-  if (!tipos.length && !sinSku) return null;
+  const noListos = r.no_listos || [];
+  if (!tipos.length && !sinSku && !noListos.length) return null;
   return h('div', { class: 'panel' }, h('h2', {}, 'Correos por enviar a la ACM y a logística'),
     sinSku ? h('div', { class: 'alerta ambar' }, `${sinSku} caso${sinSku > 1 ? 's' : ''} en WUR, Upgrade o FG sin SKU de reemplazo: no entran al correo de la ACM hasta que se elija (en el caso, cuadro Soluciones). ${r.sin_sku.slice(0, 15).join(', ')}${sinSku > 15 ? '…' : ''}`) : null,
+    noListos.length ? h('div', { class: 'alerta ambar' }, `${noListos.length} reemplazo${noListos.length > 1 ? 's' : ''} todavía no va${noListos.length > 1 ? 'n' : ''} a la ACM: ${noListos.slice(0, 15).map((x) => `${x.key} (${x.sku}: ${x.falta})`).join('; ')}${noListos.length > 15 ? '…' : ''}.`) : null,
     tipos.map(([t, titulo]) => {
       const g = r[t];
       return h('article', { class: 'correo' },
         h('header', {}, h('h3', {}, titulo), h('span', { class: 'sub' }, `${g.casos.length} caso${g.casos.length > 1 ? 's' : ''}`), h('span', { class: 'separa' }),
           g.para ? null : h('span', { class: 'sin-correo' }, 'Falta el correo en Administración')),
-        t === 'acm' ? h('p', { class: 'nota' }, 'El borrador lleva la tabla en el formato de Apple (Template_Subs: reparación y reemplazo, precios, EDD y aging) y el mismo detalle en un Excel adjunto. Aquí se ve en texto.') : null,
+        t === 'acm' ? h('p', { class: 'nota' }, 'Se descarga como .html con la tabla en el formato de Apple (Template_Subs) y el Excel para descargar. Ábralo, pulse «Copiar correo», péguelo en Outlook y adjunte el Excel. Aquí se ve en texto.') : null,
         h('pre', {}, `Para: ${g.para || '—'}\nAsunto: ${g.subject}\n\n${g.body}`),
         S.me.puede_correos ? h('div', { class: 'acciones' }, h('button', {
           class: 'btn', type: 'button', onclick: intentar(async () => {
             const resp = await api('POST', `/api/emails-internos/${t}`, undefined, true);
-            descargar(await resp.blob(), `correo_${t}.eml`); aviso('Borrador descargado. Ábralo con Outlook para enviarlo.'); pintarCorreos();
+            descargar(await resp.blob(), `correo_${t}.${t === 'acm' ? 'html' : 'eml'}`);
+            aviso(t === 'acm' ? 'Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.' : 'Borrador descargado. Ábralo con Outlook para enviarlo.'); pintarCorreos();
           }),
         }, 'Descargar borrador')) : null);
     }));
@@ -879,7 +887,7 @@ async function panelCorreosGuardados() {
       h('div', { class: 'acciones' },
         h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
           const resp = await api('GET', `/api/emails-guardados/${g.id}/descargar`, undefined, true);
-          descargar(await resp.blob(), `correo_acm_${g.id}.eml`);
+          descargar(await resp.blob(), `correo_acm_${g.id}.html`);
         }) }, 'Descargar de nuevo'),
         h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
           if (!confirm('¿Borrar este correo guardado? No se puede recuperar; sus casos siguen como pedidos a la ACM.')) return;
@@ -929,7 +937,7 @@ async function panelCorreosApple() {
   const r = await api('GET', '/api/emails-apple');
   if (!r.correos.length) return null;
   return h('div', { class: 'panel' }, h('h2', {}, 'Correos a Apple: reemplazos aprobados'),
-    h('p', {}, `Un correo por caso a ${r.para || '(falta el correo en Administración)'}${r.cc ? `, con copia a ${r.cc}` : ''}. WUR, Upgrade y cambio de color van con la plantilla «COL - Substitution»; FG, con la plantilla del CRU «Finish Good Product Replacement». Al descargar el borrador, el caso queda como enviado a Apple.`),
+    h('p', {}, `Un correo por caso a ${r.para || '(falta el correo en Administración)'}${r.cc ? `, con copia a ${r.cc}` : ''}. WUR, Upgrade y cambio de color van con la plantilla «COL - Substitution»; FG, con la plantilla del CRU «Finish Good Product Replacement». Se descarga como .html: ábralo, pulse «Copiar correo» y péguelo en Outlook. Al descargarlo, el caso queda como enviado a Apple.`),
     r.correos.map((g) => {
       const disp = h('input', { class: 'solo', value: g.dispatch_id || '', maxlength: 40, placeholder: 'Dispatch ID (ej. G695280826)', size: 26 });
       return h('article', { class: 'correo' },
@@ -944,8 +952,8 @@ async function panelCorreosApple() {
           }) }, 'Guardar Dispatch ID')] : null,
           h('button', { class: 'btn', type: 'button', disabled: g.falta.length ? true : null, onclick: intentar(async () => {
             const resp = await api('POST', `/api/emails-apple/${encodeURIComponent(g.key)}`, undefined, true);
-            const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo_apple.eml';
-            descargar(await resp.blob(), nombre); aviso('Borrador descargado. Ábralo con Outlook, revíselo y envíelo.'); insigniaCorreos(); pintarCorreos();
+            const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo_apple.html';
+            descargar(await resp.blob(), nombre); aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.'); insigniaCorreos(); pintarCorreos();
           }) }, 'Descargar borrador')));
     }));
 }
@@ -1343,6 +1351,10 @@ function bloqueSoluciones(c, key, editable) {
       const aprobado = acm === 'Aprobada' && (sinCliente || c.confirmacion_cliente === 'Aprobada');
       pasos.push(paso(c.apple_enviado ? 'hecho' : aprobado ? 'actual' : 'espera', 'Apple',
         c.apple_enviado ? `Correo a alac_upgrades el ${fecha(c.apple_enviado)}` : aprobado ? `Falta el correo a alac_upgrades${c.dispatch_id ? '' : ' (y el Dispatch ID)'}` : 'Después de las aprobaciones'));
+    }
+    if (['WUR', 'Upgrade'].includes(solucion)) {
+      pasos.push(paso(c.css_linea ? 'hecho' : c.apple_enviado ? 'actual' : 'espera', 'CSS en GSX', c.css_linea ? `Línea nueva el ${fecha(c.css_linea)}` : 'CSS debe agregar la parte nueva'));
+      pasos.push(paso(c.pns ? 'hecho' : c.css_linea ? 'actual' : 'espera', 'PNS', c.pns ? `Original en PNS el ${fecha(c.pns)}` : 'Marcar la original antes de despachar'));
     }
     pasos.push(paso(enBodega ? 'hecho' : 'espera', 'En bodega', enBodega ? (c.reemplazo_pendiente ? 'Apartada; falta aprobación' : 'Lista para despachar') : (c.kgb_match === 'guia_parte' || c.kgb_match === 'guia_sustituto' ? 'En tránsito' : 'Pendiente')));
     caja.append(h('ol', { class: 'pasos' }, pasos));

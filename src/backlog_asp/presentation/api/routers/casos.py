@@ -45,6 +45,8 @@ class CaseUpdate(BaseModel):
     confirmacion_cliente: str | None = None
     motivo: str | None = Field(None, max_length=60)
     dispatch_id: str | None = Field(None, max_length=40)
+    css_linea: str | None = None
+    pns: str | None = None
 
 
 @router.patch("/api/cases/{key}")

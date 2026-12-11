@@ -12,7 +12,7 @@ from datetime import timedelta
 from ..domain.calendario import today
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
-from ..domain.partes import norm_part
+from ..domain.partes import PART_RE, color_distinto, es_logic_board, leer_equipo, norm_part, solucion_con_aprobacion
 from . import bloqueos, contexto, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
@@ -74,6 +74,39 @@ def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
                            "(WUR, Upgrade o FG) y lo aprueba la ACM.", 422)
 
 
+def _exigir_reemplazo_valido(conn, old: dict, changes: dict) -> None:
+    """Reglas de la ACM sobre el SKU elegido: FG no es una parte de servicio y, en Logic Board, el WUR es del mismo color."""
+    if not any(k in changes and changes[k] != old.get(k) for k in ("sku_reemplazo", "propuesta")):
+        return
+    nuevo = {**old, **changes}
+    sku = nuevo.get("sku_reemplazo")
+    solucion = solucion_con_aprobacion(nuevo.get("option_jenny"), nuevo.get("propuesta"))
+    if not sku or not solucion:
+        return
+    ctx = contexto.Context(conn)
+    if not es_logic_board(ctx.descripcion(old.get("assembly")), old.get("description")):
+        return
+    if solucion == "FG" and PART_RE.fullmatch(sku):
+        raise GestionError(f"{sku} es una parte de servicio, no un FG: propóngalo como WUR.", 422)
+    if solucion == "FG":
+        return
+    cliente = next((e for e in (leer_equipo(old.get(k), cortable=k != "description")
+                                for k in ("product_description", "material_desc", "description")) if e), None)
+    mal = color_distinto(cliente, leer_equipo(ctx.descripcion(sku)))
+    if mal:
+        raise GestionError(f"El equipo del cliente es {mal[0]} y {sku} es {mal[1]}. En Logic Board el WUR debe ser "
+                           "del mismo color.", 422)
+
+
+def _problema_gsx(old: dict, changes: dict):
+    """No se finaliza un WUR o Upgrade sin la línea de CSS en GSX y la original en PNS."""
+    sale = changes.get("finalizado") or changes.get("estado") in CON_DESPACHO
+    if not sale or old.get("finalizado"):
+        return None
+    falta = reemplazos.falta_gsx({**old, **changes})
+    return f"No se puede despachar el reemplazo: {falta}." if falta else None
+
+
 def _problema_cierre(user, old: dict, changes: dict):
     """Por qué este cambio de estado no se puede hacer, según el caso esté finalizado o no."""
     estado = changes.get("estado")
@@ -101,6 +134,7 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
     changes = normalizar(body)
     _exigir_miss(conn, user, old, changes)
     _exigir_sustituto_oficial(conn, old, changes)
+    _exigir_reemplazo_valido(conn, old, changes)
     bloq = protegidas_bloqueadas(user, old, changes)
     if bloq:
         nombres = " y ".join(NOMBRE[f] for f in bloq)
@@ -109,6 +143,9 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
     problema = _problema_cierre(user, old, changes)
     if problema:
         raise GestionError(problema, 403)
+    problema = _problema_gsx(old, changes)
+    if problema:
+        raise GestionError(problema, 409)
     diff = calcular(old, changes)
     if diff and "responsable" not in changes and old["source_status"] == "abierto" and not old.get("finalizado"):
         changes["responsable"] = bloqueos.nombre_de(user)      # quien edita un caso pendiente queda como responsable
@@ -140,7 +177,8 @@ def finalizar(conn, user, keys: list, dia: str = None) -> dict:
         row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
         old = dict(row) if row else None
         motivo = ("no existe" if not old else f"lo tiene abierto {en_uso[key]}" if key in en_uso
-                  else f"ya estaba finalizado ({old['finalizado']})" if old.get("finalizado") else None)
+                  else f"ya estaba finalizado ({old['finalizado']})" if old.get("finalizado")
+                  else _problema_gsx(old, {"finalizado": dia}))
         if motivo:
             omitidos.append({"key": key, "motivo": motivo})
             continue
@@ -325,7 +363,7 @@ def _plan(conn, user, keys: list, cambios: dict):
         for f in bloq:
             propios.pop(f)
             omitidos.append({"key": key, "motivo": f"{NOMBRE[f]} ya registrada ({old[f]}); requiere solicitud"})
-        problema = _problema_cierre(user, old, propios)
+        problema = _problema_cierre(user, old, propios) or _problema_gsx(old, propios)
         if problema:
             propios.pop("estado")
             omitidos.append({"key": key, "motivo": problema})
@@ -340,6 +378,12 @@ def _plan(conn, user, keys: list, cambios: dict):
                 propios.update(normalizar(solucion))
             else:
                 omitidos.append({"key": key, "motivo": por_que})
+        try:
+            _exigir_reemplazo_valido(conn, old, propios)
+        except GestionError as exc:
+            propios.pop("propuesta", None)
+            propios.pop("sku_reemplazo", None)
+            omitidos.append({"key": key, "motivo": str(exc)})
         try:
             _exigir_miss(conn, user, old, propios)
         except GestionError as exc:

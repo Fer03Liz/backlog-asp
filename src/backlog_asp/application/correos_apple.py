@@ -15,9 +15,11 @@ función, otro número): esos no los aprueba Apple y no pasan por aquí.
      Antes de enviarlo se adjunta a mano el correo con la aprobación de Field Services.
 Los correos salen como borradores .eml (X-Unsent) para abrir y enviar desde Outlook: el tablero no envía correos.
 """
+import base64
 import html
 import io
 from datetime import date
+from email import message_from_bytes, policy
 from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt
@@ -67,6 +69,11 @@ def _descripcion(conn, ctx, parte, cache=None):
     return desc
 
 
+def _descripcion_original(ctx, c) -> str:
+    """La del número de parte que pide GSX. La del backlog puede traer la del equipo completo; solo se usa si no hay otra."""
+    return ctx.descripcion(c.get("assembly")) or c.get("description") or ""
+
+
 def eta_reemplazo(ctx, sku):
     """Cuándo tendríamos el SKU de reemplazo: (fecha, de dónde sale)."""
     n = norm_part(sku)
@@ -82,7 +89,7 @@ def eta_reemplazo(ctx, sku):
         return ctx.cal.add_business_days(ctx.today, ctx.ceva_lead), "Disponible en CEVA Colombia"
     if ctx.oo_llegada.get(n):
         return d(ctx.oo_llegada[n]), "Pedido en Open Orders de Apple"
-    return None, "Sin disponibilidad confirmada"
+    return None, "Sin unidades ni fecha de llegada"
 
 
 def opcion_texto(c) -> str:
@@ -100,14 +107,16 @@ def fila_template(conn, ctx, c, cache=None) -> dict:
     eta_sub, origen = eta_reemplazo(ctx, sku)
     p_orig, p_sub = _precio(ctx, c.get("assembly")), _precio(ctx, sku)
     tipo = (c.get("aprobacion_cliente") or "Reemplazo") + (f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else "")
+    if c.get("reserva_sku") and c.get("reserva_iwm"):
+        origen = "Unidad reservada en nuestro inventario"
     return {
         "key": c["key_notif"],
         "notification": f"{c.get('notifctn') or ''}-{int(c.get('line_item') or 0)}",
-        "part": c.get("assembly"), "description": c.get("description"), "wc": c.get("warranty"),
+        "part": c.get("assembly"), "description": _descripcion_original(ctx, c), "wc": c.get("warranty"),
         "stocking": p_orig, "ship_to_name": c.get("list_name") or c.get("ship_to"), "part_request": creado,
         "awb": ", ".join(c.get("tracking_list") or []) or None, "edd": edd,
         "aging_edd": (edd - creado).days if edd and creado else None,
-        "sub_part": sku, "sub_description": _descripcion(conn, ctx, sku, cache), "sub_stocking": p_sub,
+        "sub_part": sku, "sub_description": ctx.descripcion(sku) or _descripcion(conn, ctx, sku, cache), "sub_stocking": p_sub,
         "price_diff": p_sub - p_orig if p_sub is not None and p_orig is not None else None,
         "eta_subs": eta_sub, "aging_subs": (eta_sub - creado).days if eta_sub and creado else None,
         "observations": f"{tipo}: {origen}",
@@ -225,7 +234,7 @@ def listo_para_apple(c) -> bool:
     """Reemplazo aprobado por la ACM (y por el cliente: siempre en Upgrade, en FG solo si se le pidió) que aún no se le envió a Apple."""
     return bool(c["pendiente"] and c.get("aprobacion_cliente") and c.get("aprobacion_kam") == "Aprobada"
                 and cliente_conforme(c.get("aprobacion_cliente"), c.get("confirmacion_cliente"))
-                and not c.get("apple_enviado"))
+                and not c.get("apple_enviado") and not c.get("color_no_coincide"))
 
 
 def _tabla_pieza(titulo: str, columnas: list, valores: list) -> str:
@@ -242,14 +251,14 @@ def _plantilla_sustitucion(conn, ctx, c, firma) -> tuple:
     sku, original = c.get("sku_reemplazo") or "", c.get("assembly") or ""
     tienda = c.get("list_name") or c.get("ship_to") or ""
     wc, rep, notif = c.get("warranty") or "", c.get("dispatch_id") or "", c.get("notifctn") or ""
-    desc_sub = _descripcion(conn, ctx, sku) or ""
+    desc_sub = ctx.descripcion(sku) or _descripcion(conn, ctx, sku) or ""
     intro = (f"Buen día, equipo:\n\nDebido a la no disponibilidad de pieza solicitada en la reparación, se ofrece opción ({op}) "
              "para dar solución al siguiente caso:")
     kbb = f"El KBB que se va a retornar es el {sku}. Por favor cancelar el RMA de la parte {original}."
     cierre = f"Saludos,\n{firma}"
     cols_o = ["Notificación", "Reparación", "Pieza (cancelar)", "Descripción parte original", "WC", "Tienda"]
     cols_s = ["Notificación", "Reparación", "Pieza sustituta (Apple)", "Descripción sustituto", "WC", "Tienda"]
-    val_o = [notif, rep, original, c.get("description") or "", wc, tienda]
+    val_o = [notif, rep, original, _descripcion_original(ctx, c), wc, tienda]
     val_s = [notif, rep, sku, desc_sub, wc, tienda]
     texto = (f"{intro}\n\nPieza Original (cancelar)\n" + " | ".join(f"{k}: {v}" for k, v in zip(cols_o, val_o))
              + f"\n\nPieza Sustituta ({op})\n" + " | ".join(f"{k}: {v}" for k, v in zip(cols_s, val_s)) + f"\n\n{kbb}\n\n{cierre}")
@@ -346,6 +355,56 @@ def eml(grupo: dict, adjuntos=()) -> bytes:
         principal, sub = mime.split("/", 1)
         msg.add_attachment(datos, maintype=principal, subtype=sub, filename=nombre)
     return bytes(msg)
+
+
+# ---------------------------------------------------------------- descarga en HTML
+_COPIAR = ("var r=document.createRange();r.selectNodeContents(document.getElementById('correo'));var s=getSelection();"
+           "s.removeAllRanges();s.addRange(r);document.execCommand('copy');this.textContent='Correo copiado: péguelo en Outlook'")
+
+
+def pagina(data: bytes) -> bytes:
+    """El borrador como página web, para que la tabla no se deforme: destinatarios y asunto, botón para copiar el cuerpo
+    con su formato y los adjuntos para descargar. Se arma a partir del .eml (así sirve para los correos ya guardados)."""
+    msg = message_from_bytes(data, policy=policy.default)
+    e = html.escape
+    cuerpo = msg.get_body(("html",)).get_content()
+    cuerpo = cuerpo[cuerpo.find(">", cuerpo.find("<body")) + 1:cuerpo.rfind("</body>")]
+    datos = "".join(f"<div><b>{rotulo}:</b> {e(str(msg[campo]))}</div>"
+                    for rotulo, campo in (("Para", "To"), ("CC", "Cc"), ("Asunto", "Subject")) if msg[campo])
+    adjuntos = "".join(
+        f'<div><a download="{e(a.get_filename())}" href="data:{a.get_content_type()};base64,'
+        f'{base64.b64encode(a.get_payload(decode=True)).decode("ascii")}">Descargar adjunto: {e(a.get_filename())}</a></div>'
+        for a in msg.iter_attachments())
+    return (f'<!doctype html><html lang="es"><head><meta charset="utf-8"><title>{e(str(msg["Subject"]))}</title></head>'
+            '<body style="font-family:Calibri,Arial,sans-serif;font-size:11pt;margin:16px">'
+            f'<div style="border-bottom:1px solid #999;padding-bottom:10px;margin-bottom:14px">{datos}{adjuntos}'
+            f'<button type="button" style="margin-top:8px;padding:6px 14px" onclick="{_COPIAR}">Copiar correo</button></div>'
+            f'<div id="correo">{cuerpo}</div></body></html>').encode("utf-8")
+
+
+# ---------------------------------------------------------------- descarga en HTML
+_COPIAR = ("var r=document.createRange();r.selectNodeContents(document.getElementById('correo'));var s=getSelection();"
+           "s.removeAllRanges();s.addRange(r);document.execCommand('copy');this.textContent='Correo copiado: péguelo en Outlook'")
+
+
+def pagina(data: bytes) -> bytes:
+    """El borrador como página web, para que la tabla no se deforme: destinatarios y asunto, botón para copiar el cuerpo
+    con su formato y los adjuntos para descargar. Se arma a partir del .eml (así sirve para los correos ya guardados)."""
+    msg = message_from_bytes(data, policy=policy.default)
+    e = html.escape
+    cuerpo = msg.get_body(("html",)).get_content()
+    cuerpo = cuerpo[cuerpo.find(">", cuerpo.find("<body")) + 1:cuerpo.rfind("</body>")]
+    datos = "".join(f"<div><b>{rotulo}:</b> {e(str(msg[campo]))}</div>"
+                    for rotulo, campo in (("Para", "To"), ("CC", "Cc"), ("Asunto", "Subject")) if msg[campo])
+    adjuntos = "".join(
+        f'<div><a download="{e(a.get_filename())}" href="data:{a.get_content_type()};base64,'
+        f'{base64.b64encode(a.get_payload(decode=True)).decode("ascii")}">Descargar adjunto: {e(a.get_filename())}</a></div>'
+        for a in msg.iter_attachments())
+    return (f'<!doctype html><html lang="es"><head><meta charset="utf-8"><title>{e(str(msg["Subject"]))}</title></head>'
+            '<body style="font-family:Calibri,Arial,sans-serif;font-size:11pt;margin:16px">'
+            f'<div style="border-bottom:1px solid #999;padding-bottom:10px;margin-bottom:14px">{datos}{adjuntos}'
+            f'<button type="button" style="margin-top:8px;padding:6px 14px" onclick="{_COPIAR}">Copiar correo</button></div>'
+            f'<div id="correo">{cuerpo}</div></body></html>').encode("utf-8")
 
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

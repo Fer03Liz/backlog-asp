@@ -65,8 +65,8 @@ def parse_parts(text, exclude=None) -> list:
 # además corta la descripción a 40 caracteres.
 LARGO_SAP = 39                       # desde aquí la descripción puede venir cortada (SAP quita el espacio final)
 CODIGOS_COLOR = {"blk": "black", "slv": "silver", "bur": "burgundy", "blu": "blue", "pnk": "pink", "mnt": "midnight",
-                 "stl": "starlight", "orn": "cosmicorange", "gla": "gla", "wht": "white", "grn": "green", "pur": "purple",
-                 "yel": "yellow"}
+                 "stl": "starlight", "orn": "cosmicorange", "wht": "white", "grn": "green", "pur": "purple",
+                 "yel": "yellow", "gla": "glacier"}
 COLORES = set(CODIGOS_COLOR.values()) | {
     "gold", "lightgold", "graphite", "red", "(product)red", "coral", "teal", "ultramarine", "lavender", "sage", "orange",
     "spacegray", "spaceblack", "skyblue", "mistblue", "deepblue", "sierrablue", "alpineblue", "alpinegreen", "deeppurple",
@@ -110,3 +110,18 @@ def mismo_equipo_otro_color(pedido, otro, precio_pedido=None, precio_otro=None) 
     if not (precio_pedido and precio_otro):
         return False
     return not otro["parcial"] or any(t.startswith(otro["parcial"]) for t in pedido["rasgos"] - otro["rasgos"])
+
+
+# ---------------------------------------------------------------- reglas de la ACM para los reemplazos (11-dic-2026)
+REQUIERE_CSS = ("WUR", "Upgrade")      # CSS agrega la línea nueva en GSX y la original se marca PNS antes de despachar
+
+
+def es_logic_board(*descripciones) -> bool:
+    return any("logicboard" in re.sub(r"[\s_-]+", "", d or "").lower() for d in descripciones)
+
+
+def color_distinto(equipo_cliente, equipo_sku):
+    """(color del cliente, color del SKU) si ambos se conocen y no coinciden; None si coinciden o no se puede saber."""
+    if equipo_cliente and equipo_sku and equipo_cliente["color"] != equipo_sku["color"]:
+        return equipo_cliente["nombre"], equipo_sku["nombre"]
+    return None
