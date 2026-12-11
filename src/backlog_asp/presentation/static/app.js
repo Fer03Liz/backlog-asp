@@ -116,7 +116,7 @@ function pintarFuentes() {
   };
   vaciar($('#fuentes')).append(
     h('span', {}, 'Hoy: ', h('strong', {}, fecha(hoyISO()))),
-    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('CEVA', u.ceva), item('Precios', u.precios), item('Sustitutos', u.sustitutos), item('Tiendas', u.shipto),
+    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('CEVA', u.ceva), item('Precios', u.precios), item('Precios FG', u.preciosfg), item('Sustitutos', u.sustitutos), item('Tiendas', u.shipto),
     h('span', {}, `Cumplimiento de 1ª ETA: despachado en la primera ETA o antes · Plazo de alertas: ETA + ${S.me.tolerancia} días`),
   );
 }
@@ -701,6 +701,7 @@ async function abrirDetalle(key) {
       h('tbody', {}, det.kgb_guia.map((r) => h('tr', {}, h('td', {}, r.tracking), h('td', {}, r.prod_id), h('td', {}, r.qty),
         h('td', {}, fecha(r.edd)), h('td', {}, r.current_event || r.status), h('td', {}, r.sla_ind))))) : null,
     det.kgb_parte ? h('p', { class: 'nota' }, `Esta parte en todo el KGB: ${det.kgb_parte.qty} unidades, primera llegada ${fechaLarga(det.kgb_parte.edd)}${det.kgb_parte.guides.length ? `, guías ${det.kgb_parte.guides.join(', ')}` : ''}.`) : null), false));
+  if (c.pendiente && S.me.ver_precios) panel.append(bloqueFinishGoods(key));
   if (S.me.ver_abastecimiento) panel.append(plegar(bloqueAbastecimiento(c), false));      // logística no ve Open Orders
   // Compra de la pieza: solo si la solución es Miami o CEVA Colombia, si CEVA la tiene o si ya hay una compra
   if (S.me.ver_miami && (c.option_jenny === 'Miami' || ['Miami', 'CEVA Colombia'].includes(c.propuesta) || c.ceva || c.compra_miami)) panel.append(bloqueMiami(c));
@@ -1450,6 +1451,25 @@ function bloqueSustitutos(c, key, editable) {
       h('tbody', {}, filas)));
 }
 
+// VPN de Finished Good parecidos al equipo del cliente: los que se deben preguntar para cotizar.
+function bloqueFinishGoods(key) {
+  const caja = h('div', { class: 'bloque' }, h('h3', {}, 'Finished Good para cotizar'), h('p', { class: 'nota' }, 'Buscando…'));
+  intentar(async () => {
+    const r = await api('GET', `/api/cases/${encodeURIComponent(key)}/finishgoods`);
+    caja.lastChild.remove();
+    if (!r.cargada) { caja.append(h('p', { class: 'nota' }, 'Falta cargar la lista de precios de Finished Good (pestaña Cargas).')); return; }
+    caja.append(h('p', { class: 'nota' }, `Equipo del cliente: ${r.equipo || '—'}. Precios DAC sin IVA del ${fecha(r.fecha)}.`));
+    if (r.upgrade && r.opciones.length) caja.append(h('div', { class: 'alerta ambar' }, 'El mismo modelo no está en la lista: estas opciones son de un modelo superior (Upgrade; requiere ACM y cliente).'));
+    r.avisos.forEach((a) => caja.append(h('div', { class: 'alerta ambar' }, a)));
+    if (r.motivo) { caja.append(h('p', { class: 'nota' }, r.motivo)); return; }
+    caja.append(h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['VPN', 'Descripción', `Precio (${r.moneda})`, 'Cambia', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, r.opciones.map((o) => h('tr', {}, h('td', {}, h('b', {}, o.vpn)), h('td', {}, o.descripcion),
+        h('td', { class: 'num' }, o.precio === null ? '—' : o.precio.toLocaleString('es-CO')), h('td', {}, o.difiere.join(', ') || 'Nada'),
+        h('td', {}, h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => { await navigator.clipboard.writeText(o.vpn); aviso(`${o.vpn} copiado.`); }) }, 'Copiar')))))));
+  })();
+  return caja;
+}
+
 function bloqueAbastecimiento(c) {
   const caja = h('div', { class: 'bloque' }, h('h3', {}, 'Abastecimiento (Open Orders de Apple)'), h('p', { class: 'nota' }, 'Cargando…'));
   intentar(async () => {
@@ -1890,6 +1910,7 @@ async function pintarCargas() {
     tarjeta('ceva', 'ONHAND de CEVA Colombia', 'Lo que CEVA Colombia nos puede vender (archivo ONHANDCEVA: SKU y ONHAND-REAL, o Qty On Hand y Qty Allocated). No es inventario propio: el tablero avisa qué casos, o sus sustitutos oficiales, puede surtir CEVA. Reemplaza al anterior.', true),
     tarjeta('inventario', 'Inventario propio', 'Nuestro inventario en bodega (on hand). Acepta columnas como Parte o Material, y Cantidad, Libre utilización u On hand; la bodega es opcional. Reemplaza al anterior y guarda la foto del día.', true, true),
     tarjeta('precios', 'Precios', 'Archivo de precios en COP (tabla dinámica "Average of Precio" o columnas Precio de inventario e intercambio). Cada caso se valora a stocking.', false, true),
+    tarjeta('preciosfg', 'Precios de Finished Good', 'Lista de precios de Apple (PriceList .xlsx: Part Number, Descripción, DAC Ex VAT y LoB). En cada caso sugiere los VPN del equipo del cliente para cotizar. Reemplaza a la anterior.', false),
     tarjeta('sustitutos', 'Sustitutos oficiales', 'Listado oficial de sustitutos de Apple (.xlsx). Toma R1 y R2 de cada parte; ignora las filas marcadas para borrar y las R0. Reemplaza al listado anterior.', false),
     tarjeta('tsl', 'TSL', 'TSL en limpio (.xlsx o .csv): columnas MPN y MARC-MABST. Con el inventario propio, sugiere el motivo del backlog. Reemplaza al anterior.', false),
     tarjeta('abcno', 'Clasificación ABCNO', 'Tabla ABCNO: columnas Part Number y ABCNO Class. La clase O sin TSL se sugiere como demanda de un obsoleto. Reemplaza a la anterior.', false),
@@ -1919,6 +1940,7 @@ function resumenCarga(kind, r) {
   if (kind === 'inventario') return `Inventario del ${fecha(r.fecha)}: ${r.unidades} unidades de ${r.partes} partes (${r.filas} filas). Columnas usadas: ${Object.values(r.columnas).join(', ')}.`;
   if (kind === 'openorders') return `Open Orders del ${fecha(r.fecha)}: ${r.lineas} líneas de ${r.ordenes} órdenes (${r.unidades} unid.), ${r.nuevas} nuevas, ${r.salieron} salieron, ${r.sin_fecha} sin fecha de salida.${r.columnas_nuevas.length ? ` ATENCIÓN, columnas nuevas en el archivo: ${r.columnas_nuevas.join(', ')}.` : ''}`;
   if (kind === 'precios') return `${r.partes} partes con precio, ${r.con_exchange} con precio exchange.`;
+  if (kind === 'preciosfg') return `Precios FG del ${fecha(r.fecha)}: ${r.referencias} referencias, ${r.equipos} son equipos.`;
   if (kind === 'tsl') return `TSL: ${r.partes} partes, ${r.con_nivel} con nivel mayor que cero.`;
   if (kind === 'abcno') return `ABCNO: ${r.partes} partes (A ${r.A}, B ${r.B}, C ${r.C}, N ${r.N}, O ${r.O}).`;
   if (kind === 'sustitutos') return `${r.sustitutos} sustitutos vigentes de ${r.partes} partes (${r.ignoradas} filas ignoradas: R0 o marcadas para borrar).`;

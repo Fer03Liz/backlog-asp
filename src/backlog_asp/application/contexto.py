@@ -14,6 +14,7 @@ _CONSULTAS = [
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
+    ("fg", "SELECT part, descripcion, precio FROM fg_precios"),
     ("sustitutos", "SELECT part_norm, sustituto, sustituto_norm, prioridad FROM sustitutos ORDER BY prioridad"),
     ("arrivals", "SELECT tracking, arrived_on FROM guide_arrivals"),
     ("shipto", "SELECT * FROM shipto"),
@@ -44,7 +45,8 @@ class Context:
         """Descripción del número de parte según los maestros: primero el número exacto (con su prefijo) y luego sin él."""
         exacta, n = str(parte or "").strip().upper(), norm_part(parte)
         for fuente, llave in ((self.prices, exacta), (self.parts, exacta), (self.kgb_desc, exacta), (self.inv_desc, exacta),
-                              (self.prices_norm, n), (self.parts_norm, n), (self.kgb_desc, n), (self.inv_desc, n)):
+                              (self.prices_norm, n), (self.parts_norm, n), (self.kgb_desc, n), (self.inv_desc, n),
+                              (self.fg_desc, exacta)):
             fila = fuente.get(llave)
             texto = fila.get("description") if isinstance(fila, dict) else fila
             if texto:
@@ -87,6 +89,8 @@ class Context:
         for r in f["prices"]:
             self.prices[r["part"]] = dict(r)
             self.prices_norm.setdefault(r["part_norm"], dict(r))
+        self.fg = {r["part"]: dict(r) for r in f["fg"]}
+        self.fg_desc = {k: v["descripcion"] for k, v in self.fg.items()}
         self.parts = {r["part"]: dict(r) for r in f["parts"]}
         self.parts_norm = {}
         for p in self.parts.values():

@@ -47,7 +47,9 @@ def _precio(ctx, parte):
     if not parte:
         return None
     pr = ctx.prices.get(str(parte).upper()) or ctx.prices_norm.get(norm_part(parte))
-    return pr.get("stocking") if pr else None
+    if pr:
+        return pr.get("stocking")
+    return (ctx.fg.get(str(parte).strip().upper()) or {}).get("precio")
 
 
 def _descripcion(conn, ctx, parte, cache=None):
