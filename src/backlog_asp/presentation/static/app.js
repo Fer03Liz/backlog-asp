@@ -817,7 +817,8 @@ async function pintarCorreos() {
   const v = vaciar($('#v-correos'));
   const r = await api('GET', '/api/emails');
   const conCorreo = r.grupos.filter((g) => g.email).length;
-  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por tienda'),
+  const porTienda = h('details', {}, h('summary', {}, 'Correos por tienda'));
+  porTienda.append(h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por tienda'),
     h('p', {}, 'Un correo por tienda con cinco bloques: confirme con su cliente (reemplazo aprobado por la ACM que la tienda debe validar), por despachar (con fecha, solo repuestos ya en bodega), en espera de arribo de la pieza a Colombia (ya viene en tránsito), en gestión (sin fecha; incluye los reemplazos que aún espera la ACM) y despachados desde el último correo. Al copiar o descargar, la app guarda la fecha comunicada. Los destinatarios son el correo de la tienda más sus contactos (pestaña Contactos); la firma es la suya (pestaña Mi usuario). Para asociar tiendas del backlog con el archivo de tiendas use la pestaña Contactos.'),
     r.grupos.length > conCorreo ? h('p', { class: 'nota' }, `${r.grupos.length - conCorreo} tiendas no tienen correo: asócielas con el archivo de tiendas en el panel «Correos de las tiendas», más abajo.`) : null,
     h('div', { class: 'barra' },
@@ -830,12 +831,14 @@ async function pintarCorreos() {
           aviso(`Se descargaron ${conCorreo} borradores. Descomprima y ábralos con Outlook para enviarlos.`);
         }),
       }, 'Descargar todos (.zip)') : null)));
+  if (S.me.puede_correos) v.append(await panelReporteCuentas());
   const internos = await panelCorreosInternos();
   if (internos) v.append(internos);
   const guardados = await panelCorreosGuardados();
   if (guardados) v.append(guardados);
   if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
-  if (!r.grupos.length) { v.append(h('div', { class: 'vacio' }, 'No hay casos pendientes ni despachos recientes.')); return; }
+  v.append(porTienda);
+  if (!r.grupos.length) { porTienda.append(h('div', { class: 'vacio' }, 'No hay casos pendientes ni despachos recientes.')); return; }
   const lista = h('div', {});
   const conteo = h('p', { class: 'resumen' });
   const pintarLista = () => {
@@ -849,8 +852,55 @@ async function pintarCorreos() {
   };
   const buscar = h('input', { type: 'search', placeholder: 'Buscar por tienda, ship-to, correo, caso o parte', value: S.correoQ || '', 'aria-label': 'Buscar tienda, correo, caso o parte' });
   buscar.addEventListener('input', () => { S.correoQ = buscar.value; pintarLista(); });
-  v.append(h('div', { class: 'barra correos-buscar' }, h('label', { class: 'campo' }, 'Buscar', buscar), conteo), lista);
+  porTienda.append(h('div', { class: 'barra correos-buscar' }, h('label', { class: 'campo' }, 'Buscar', buscar), conteo), lista);
   pintarLista();
+}
+
+// Reporte diario por cuenta: un correo por cliente con las reparaciones de todas sus tiendas y la EDD asignada.
+async function panelReporteCuentas() {
+  const r = await api('GET', '/api/reporte-cuentas');
+  const nombreDe = (resp, porDefecto) => (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || porDefecto;
+  const bajarHtml = async (datos) => {
+    const resp = await api('POST', '/api/reporte-cuentas/html', datos, true);
+    const nombre = nombreDe(resp, 'reporte.html');
+    descargar(await resp.blob(), nombre);
+  };
+  const tarjeta = (c) => {
+    const para = h('input', { type: 'text', value: c.para || '', placeholder: 'correo@cuenta.com; otro@cuenta.com' });
+    const cc = h('input', { type: 'text', value: c.cc || '', placeholder: 'Opcional' });
+    const datos = () => ({ cuenta: c.cuenta, para: para.value, cc: cc.value });
+    return h('details', {},
+      h('summary', {}, h('b', {}, c.cuenta), ` | ${c.tiendas} tiendas | ${c.pendientes} líneas pendientes | ${c.despachadas} despachadas${c.para ? '' : ' | sin correo'}`),
+      h('label', { class: 'campo' }, 'Para', para),
+      h('label', { class: 'campo' }, 'CC', cc),
+      h('div', { class: 'acciones' },
+        h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+          const resp = await api('GET', `/api/reporte-cuentas/excel?cuenta=${encodeURIComponent(c.cuenta)}`, undefined, true);
+          const nombre = nombreDe(resp, 'reporte.xlsx');
+          descargar(await resp.blob(), nombre);
+        }) }, 'Descargar Excel'),
+        h('button', { class: `btn${S.me.envio_correo ? ' sec' : ''}`, type: 'button', onclick: intentar(async () => {
+          await bajarHtml(datos()); aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.');
+        }) }, 'Descargar HTML'),
+        S.me.envio_correo ? h('button', { class: 'btn', type: 'button', onclick: intentar(async (ev) => {
+          if (!para.value.trim()) { aviso('Escriba al menos un destinatario en «Para».', true); return; }
+          if (!confirm(`¿Enviar el reporte de ${c.cuenta} a ${para.value}${cc.value.trim() ? ` con copia a ${cc.value}` : ''}?`)) return;
+          const boton = ev.currentTarget; boton.disabled = true;
+          try {
+            const res = await api('POST', '/api/reporte-cuentas/enviar', datos());
+            aviso(res.modo === 'pruebas' ? 'Modo pruebas: no se envió; el correo quedó guardado como archivo .eml.' : `Correo enviado a ${res.para}.`);
+          } finally { boton.disabled = false; }
+        }) }, 'Enviar correo') : null));
+  };
+  return h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por cuenta'),
+    h('p', {}, 'Un correo por cuenta con las reparaciones de todas sus tiendas y la EDD que asignamos, con el Excel adjunto. Sin precios ni PO. La cuenta se toma del dominio del correo de la tienda: revise la lista y los destinatarios antes de enviar.'),
+    r.cuentas.length ? h('div', {},
+      h('div', { class: 'barra' },
+        h('p', { class: 'resumen' }, h('b', {}, r.cuentas.length), ' cuentas'),
+        h('span', { class: 'separa' }),
+        h('button', { class: 'btn', type: 'button', onclick: intentar(() => bajarHtml({})) }, 'Descargar todas en HTML (.zip)')),
+      r.cuentas.map(tarjeta))
+      : h('div', { class: 'vacio' }, 'No hay reparaciones para reportar.'));
 }
 
 // Correos que no van a las tiendas: la ACM aprueba los reemplazos y el jefe de logística los reserva en IWM.

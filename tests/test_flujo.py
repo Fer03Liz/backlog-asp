@@ -186,6 +186,22 @@ def test_flujo_completo(app):
     r = c.post(f"/api/emails/{ship}", json={"formato": "eml"}, headers=H)
     assert r.status_code == 200 and r.headers["content-type"].startswith("message/rfc822")
     assert c.post("/api/emails-lote", headers=H).status_code == 200
+    rc = c.get("/api/reporte-cuentas").json()["cuentas"]
+    assert rc and all(x["cuenta"] for x in rc)
+    x = c.get("/api/reporte-cuentas/excel", params={"cuenta": rc[0]["cuenta"]})
+    assert x.status_code == 200, x.text
+    hojas = pd.read_excel(io.BytesIO(x.content), sheet_name=None)
+    assert len(hojas["Reparaciones"]) == rc[0]["pendientes"] and hojas["Reparaciones"]["EDD"].notna().all()
+    assert c.get("/api/reporte-cuentas/excel").headers["content-type"] == "application/zip"
+    assert c.get("/api/reporte-cuentas/excel", params={"cuenta": "no existe"}).status_code == 404
+    cta = {"cuenta": rc[0]["cuenta"]}
+    x = c.post("/api/reporte-cuentas/html", json=cta, headers=H)
+    assert x.status_code == 200 and "Copiar correo" in x.text and "Reparaciones pendientes" in x.text, x.text[:300]
+    assert c.post("/api/reporte-cuentas/html", json={}, headers=H).headers["content-type"] == "application/zip"
+    assert c.post("/api/reporte-cuentas/enviar", json={**cta, "para": "ajeno@gmail.com"}, headers=H).status_code == 422
+    x = c.post("/api/reporte-cuentas/enviar", json={**cta, "para": "planeacion@ingrammicro.com", "cc": ""}, headers=H)
+    if config.DB_ENGINE == "sqlite":          # en modo pruebas no se envía: queda el .eml
+        assert x.status_code == 200 and x.json()["modo"] == "pruebas", x.text
     for url in ("/api/kpis", "/api/supply", "/api/kgb-colombia", "/api/miami", "/api/inventario/resumen", "/api/loads",
                 "/api/settings", "/api/audit?limit=50", "/api/avisos", "/api/solicitudes", "/api/tiendas-alias",
                 "/api/users", "/api/lotes", "/api/templates/precios"):
