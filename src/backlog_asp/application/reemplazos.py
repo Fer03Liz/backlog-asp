@@ -13,7 +13,7 @@ from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt, today as ctx_hoy
 from ..domain.errores import GestionError
-from ..domain.partes import APRUEBA_CLIENTE, cliente_conforme, norm_part
+from ..domain.partes import APRUEBA_CLIENTE, REQUIERE_CSS, cliente_conforme, norm_part, solucion_con_aprobacion
 from . import bloqueos, contexto, correos_apple
 from .auditoria import audit, now_iso
 from .correos import _lista
@@ -114,6 +114,17 @@ def aprobado(c) -> bool:
     """La ACM aprobó y el cliente está conforme (si había que preguntarle): la pieza reservada ya se puede despachar."""
     return bool(c.get("aprobacion_cliente") and c.get("aprobacion_kam") == "Aprobada"
                 and cliente_conforme(c["aprobacion_cliente"], c.get("confirmacion_cliente")))
+
+
+def falta_gsx(c):
+    """Pasos en GSX que faltan antes de despachar un WUR o Upgrade (None si no falta ninguno)."""
+    if solucion_con_aprobacion(c.get("option_jenny"), c.get("propuesta")) not in REQUIERE_CSS:
+        return None
+    if not c.get("css_linea"):
+        return "falta que CSS agregue la parte nueva en la orden de GSX"
+    if not c.get("pns"):
+        return "falta marcar la parte original como PNS"
+    return None
 
 
 def rechazado(c) -> bool:
@@ -246,7 +257,8 @@ def panel_reservas(conn, ctx) -> dict:
         if c.get("iwm_liberar"):
             out["liberar"].append(fila(c, c["iwm_liberar"]))
         if c.get("reserva_sku"):
-            grupo = "despachar" if aprobado(c) else "reservar" if not c.get("reserva_iwm") else "esperando"
+            grupo = ("despachar" if aprobado(c) and not falta_gsx(c)
+                     else "reservar" if not c.get("reserva_iwm") else "esperando")
             out[grupo].append(fila(c, c["reserva_sku"]))
         elif _necesita_reserva(c):
             out["sin_unidades"].append(fila(c, c["sku_reemplazo"]))
@@ -272,15 +284,34 @@ def _ref(c):
     return f"Notificación {c['notifctn']}-{int(c['line_item'] or 0):02d}"
 
 
+def falta_para_acm(ctx, c):
+    """Por qué un reemplazo todavía no se le puede pedir a la ACM (None si ya se puede). La pieza que está en inventario
+    debe estar reservada en IWM, para que otra orden no la consuma mientras aprueban."""
+    if c.get("color_no_coincide"):
+        return "el color no coincide con el del cliente"
+    if c.get("reserva_sku"):
+        return None if c.get("reserva_iwm") else "falta reservarla en IWM"
+    if ctx.inv_por_parte.get(norm_part(c["sku_reemplazo"]), 0) > 0:
+        return "no quedan unidades libres para reservar"
+    if c.get("aprobacion_cliente") != "FG" and correos_apple.eta_reemplazo(ctx, c["sku_reemplazo"])[0] is None:
+        return "no hay unidades ni fecha de llegada"
+    return None
+
+
 def correos_internos(conn, ctx, firma: str) -> dict:
     """Borradores para la ACM (aprobar reemplazos) y para el jefe de logística (reservar en IWM)."""
     t = ctx.today
-    acm, logi, sin_sku = [], [], []
+    acm, logi, sin_sku, esperan = [], [], [], []
     for c in contexto.load_cases(conn, ctx):
         if not c["pendiente"]:
             continue
         if c.get("aprobacion_cliente") and c.get("aprobacion_kam") == "Pendiente" and not c.get("kam_enviado"):
-            (acm if c.get("sku_reemplazo") else sin_sku).append(c)
+            if not c.get("sku_reemplazo"):
+                sin_sku.append(c)
+            elif falta := falta_para_acm(ctx, c):
+                esperan.append({"key": c["key_notif"], "sku": c["sku_reemplazo"], "falta": falta})
+            else:
+                acm.append(c)
         if c.get("reserva_sku") and not c.get("reserva_correo"):
             logi.append(c)
     out = {}
@@ -297,6 +328,8 @@ def correos_internos(conn, ctx, firma: str) -> dict:
                                     + "\n\nGracias.\n\nSaludos,\n" + firma}
     if sin_sku:                  # sin SKU no se puede pedir la aprobación: se avisan aparte
         out["sin_sku"] = [c["key_notif"] for c in sin_sku]
+    if esperan:
+        out["no_listos"] = esperan
     return out
 
 

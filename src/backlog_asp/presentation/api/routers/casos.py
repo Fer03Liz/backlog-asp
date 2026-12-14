@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import acceso, bloqueos, casos, contexto, gestion, reemplazos
+from ....application import acceso, bloqueos, casos, contexto, finishgoods, gestion, reemplazos
 from ..dependencias import ABASTECIMIENTO, EDITORS, INTERNOS, LOGISTICA, PRECIOS, current_user, date_or_none, get_db
 
 router = APIRouter()
@@ -45,6 +45,8 @@ class CaseUpdate(BaseModel):
     confirmacion_cliente: str | None = None
     motivo: str | None = Field(None, max_length=60)
     dispatch_id: str | None = Field(None, max_length=40)
+    css_linea: str | None = None
+    pns: str | None = None
 
 
 @router.patch("/api/cases/{key}")
@@ -81,6 +83,12 @@ def reopen_case(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
 @router.get("/api/cases/{key}/sugerencias")
 def case_suggestions(key: str, sku: str | None = None, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return reemplazos.sugerencias(conn, contexto.Context(conn), key, sku)
+
+
+@router.get("/api/cases/{key}/finishgoods")
+def case_finished_goods(key: str, user=Depends(PRECIOS), conn=Depends(get_db)):
+    """VPN de Finished Good que se parecen al equipo del cliente, para cotizar."""
+    return finishgoods.sugerir_para_caso(conn, contexto.Context(conn), key)
 
 
 class ReservaIn(BaseModel):

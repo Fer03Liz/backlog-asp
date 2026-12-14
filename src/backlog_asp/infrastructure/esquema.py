@@ -72,6 +72,8 @@ TABLAS = {
         PRIMARY KEY(file_date, sales_ord, item)""",
     "inventario": f"part {T}, part_norm {K}, cantidad {N}, bodega {T}, descripcion {T}, file_date {D}",
     "inventario_history": f"file_date {D} NOT NULL, part_norm {K} NOT NULL, cantidad {N}, PRIMARY KEY(file_date, part_norm)",
+    # Lista de precios de Finished Good (VPN comerciales), para cotizar.
+    "fg_precios": f"part {K} PRIMARY KEY, descripcion {T}, precio {N}, lob {T}, file_date {D}",
     # ONHAND de CEVA Colombia: lo que CEVA tiene disponible para vendernos (no es inventario propio).
     "ceva_onhand": f"part {T}, part_norm {K}, disponible {N}, en_mano {N}, asignado {N}, descripcion {T}, file_date {D}",
     "miami_purchases": f"""id INT IDENTITY(1,1) PRIMARY KEY, key_notif {K} NOT NULL, part {T}, part_norm {K},
@@ -140,6 +142,8 @@ MIGRACIONES: list = [
     ("miami_purchases", "proveedor", "NVARCHAR(30)"),     # Miami (vacío, compras anteriores) o CEVA Colombia
     ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
+    ("cases", "css_linea", D),                            # día en que CSS agregó la parte nueva en la orden de GSX
+    ("cases", "pns", D),                                  # día en que la parte original se marcó PNS (Part Not Shipped)
     ("cases", "iwm_liberar", T),                          # SKU que logística debe liberar en IWM
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),

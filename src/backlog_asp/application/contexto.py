@@ -14,6 +14,7 @@ _CONSULTAS = [
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
+    ("fg", "SELECT part, descripcion, precio FROM fg_precios"),
     ("sustitutos", "SELECT part_norm, sustituto, sustituto_norm, prioridad FROM sustitutos ORDER BY prioridad"),
     ("arrivals", "SELECT tracking, arrived_on FROM guide_arrivals"),
     ("shipto", "SELECT * FROM shipto"),
@@ -40,6 +41,18 @@ class Context:
         del Parts Data no se usa nunca."""
         return self.sust_por_parte.get(pnorm, [])
 
+    def descripcion(self, parte):
+        """Descripción del número de parte según los maestros: primero el número exacto (con su prefijo) y luego sin él."""
+        exacta, n = str(parte or "").strip().upper(), norm_part(parte)
+        for fuente, llave in ((self.prices, exacta), (self.parts, exacta), (self.kgb_desc, exacta), (self.inv_desc, exacta),
+                              (self.prices_norm, n), (self.parts_norm, n), (self.kgb_desc, n), (self.inv_desc, n),
+                              (self.fg_desc, exacta)):
+            fila = fuente.get(llave)
+            texto = fila.get("description") if isinstance(fila, dict) else fila
+            if texto:
+                return texto
+        return None
+
     def __init__(self, conn):
         f = dict(zip((k for k, _ in _CONSULTAS), conn.select_many([(sql, ()) for _, sql in _CONSULTAS])))
         self.settings = {r["key"]: r["value"] for r in f["settings"]}
@@ -65,12 +78,19 @@ class Context:
                 p["edd"] = r["edd"]
             if r["tracking"]:
                 p["guides"].add(r["tracking"])
+        self.kgb_desc = {}
+        for r in f["kgb"]:
+            if r["prod_desc"]:
+                self.kgb_desc.setdefault((r["prod_id"] or "").strip().upper(), r["prod_desc"])
+                self.kgb_desc.setdefault(r["prod_norm"], r["prod_desc"])
         self.kgb_date = f["kgb_fecha"][0]["file_date"] if f["kgb_fecha"] else None
 
         self.prices, self.prices_norm = {}, {}
         for r in f["prices"]:
             self.prices[r["part"]] = dict(r)
             self.prices_norm.setdefault(r["part_norm"], dict(r))
+        self.fg = {r["part"]: dict(r) for r in f["fg"]}
+        self.fg_desc = {k: v["descripcion"] for k, v in self.fg.items()}
         self.parts = {r["part"]: dict(r) for r in f["parts"]}
         self.parts_norm = {}
         for p in self.parts.values():
@@ -88,6 +108,11 @@ class Context:
             if r["ship_to"] not in self.shipto and r["ship_to_archivo"] in self.shipto:
                 self.shipto[r["ship_to"]] = {**self.shipto[r["ship_to_archivo"]], "ship_to": r["ship_to"],
                                              "asociada_a": r["ship_to_archivo"]}
+
+        self.inv_desc = {}
+        for r in f["inv"]:
+            if r["descripcion"]:
+                self.inv_desc[r["part_norm"]] = self.inv_desc[(r["part"] or "").strip().upper()] = r["descripcion"]
 
         # Compras en Miami activas por caso y llegada estimada de Open Orders por parte
         self.miami_lead = int(self.settings.get("miami_lead_days", "7"))
