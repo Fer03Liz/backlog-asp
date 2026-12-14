@@ -2,7 +2,7 @@
 from collections import Counter, defaultdict
 from datetime import timedelta
 
-from ..domain.calendario import Calendar, iso, today
+from ..domain.calendario import Calendar, d, iso, today
 from ..domain.casos import enrich
 from ..domain.partes import norm_part, leer_equipo
 from . import ceva, inventario
@@ -65,6 +65,8 @@ class Context:
         self.grace = int(self.settings.get("despachado_grace_days", "3"))
         self.kam_days = int(self.settings.get("kam_alert_days", "2"))
         self.oh_max = int(self.settings.get("oh_max_days", "1"))
+        self.dias_cambio = int(self.settings.get("cambio_solucion_dias", "10"))
+        self.recepcion_hasta = d((self.settings.get("recepcion_hasta") or "").strip() or None)
         self.exchange_codes = {c.strip().upper() for c in self.settings.get("exchange_codes", "OO").split(",") if c.strip()}
         self.currency = self.settings.get("currency", "USD")
 

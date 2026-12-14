@@ -203,6 +203,7 @@ const ALERTAS_NOMBRE = {
   MIAMI_EVALUAR: 'Miami: Apple lo trae antes', MIAMI_ATRASADA: 'Miami atrasada', MIAMI_SIN_COMPRA: 'Miami sin compra registrada',
   CEVA_DISPONIBLE: 'CEVA Colombia lo tiene', CEVA_ATRASADA: 'Compra a CEVA atrasada', CEVA_SIN_COMPRA: 'CEVA sin compra registrada',
   SUSTITUTO_EN_TRANSITO: 'Sustituto oficial en tránsito', CAMBIO_COLOR: 'Posible cambio de color',
+  CAMBIAR_SOLUCION: 'En tránsito: cambiar de solución', LLEGA_TRAS_CIERRE: 'Llega después del cierre de recepción',
 };
 
 function pintarCasos() {
@@ -1997,6 +1998,8 @@ async function pintarAdmin() {
     fr_tolerance_business: 'Tolerancia en días hábiles (1) o calendario (0)', exchange_codes: 'Garantías con precio exchange (separadas por coma)',
     despachado_grace_days: 'Días hábiles tras la ETA para avisar si un despachado sigue en el reporte', kam_alert_days: 'Días de espera del Apple Care Manager antes de alertar',
     oh_max_days: 'Días hábiles máximos de un OH sin despachar',
+    cambio_solucion_dias: 'En tránsito: edad máxima en días hábiles antes de pedir otra solución (0 = no avisar)',
+    recepcion_hasta: 'Último día de recepción en bodega (AAAA-MM-DD; vacío = sin cierre)',
     oo_transit_days: 'Open Orders: días de Apple a Colombia después de la salida (Recovery ETA)',
     miami_lead_days: 'Miami: días desde la compra hasta la llegada (por defecto)',
     ceva_lead_days: 'CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)',

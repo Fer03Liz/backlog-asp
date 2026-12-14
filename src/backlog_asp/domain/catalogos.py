@@ -17,6 +17,8 @@ DEFAULT_SETTINGS = {
     "eta_sin_fecha_dias": "10",        # cuando Apple no da ETA, la fecha estimada son N días hábiles desde hoy
     "miss_usuarios": "",               # usuarios (además del admin) que pueden clasificar el motivo «Miss», separados por ;
     "acm_envio_automatico": "0",       # 1 = el sistema envía solo el correo a la ACM (requiere que TI habilite el envío)
+    "cambio_solucion_dias": "10",      # en tránsito: con más de estos días hábiles de edad hay que cambiar de solución (0 = no avisa)
+    "recepcion_hasta": "2026-12-28",   # último día que se recibe en bodega; avisa lo que llega después (hasta el 31/12 de ese año)
     "currency": "COP",
     "email_signature": "Equipo de Planeación ASP\nIngram Micro",
     "acm_email": "",                   # correo de la ACM para pedir aprobación de reemplazos (varios separados por ;)
@@ -27,7 +29,7 @@ DEFAULT_SETTINGS = {
 }
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
                     "email_transit_days", "oo_transit_days", "miami_lead_days", "ceva_lead_days", "precios_caida_max_pct",
-                    "reserva_vence_dias", "eta_sin_fecha_dias"}
+                    "reserva_vence_dias", "eta_sin_fecha_dias", "cambio_solucion_dias"}
 
 ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "En tránsito por Miami",
            "Recibido", "Despachado", "Entregado", "Sin solución"]
