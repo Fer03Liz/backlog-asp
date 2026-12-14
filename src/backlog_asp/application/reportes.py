@@ -127,7 +127,7 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
             ("Apple ETA", "fecha"), ("Reason", "texto"), ("Reason detail", "texto"), ("Resolution date", "fecha"),
             ("Resolution date type", "texto"), ("Solution", "texto"), ("Substitute / replacement part", "texto"),
             ("ACM approval", "texto"), ("Status", "texto")]
-    filas, sin_motivo, sugeridos, sin_eta = [], 0, 0, 0
+    filas, sin_motivo, sugeridos, sin_eta, miss = [], 0, 0, 0, 0
     hoy = ctx.today.isoformat()
     td, horizonte = parametros_tienda(ctx)
     tol = ctx.settings.get("fr_tolerance_days", "2")
@@ -144,6 +144,7 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
         if not motivo:
             sin_motivo += 1
             sugeridos += bool(c.get("motivo_sugerido"))
+            miss += c["posible_miss"]
         filas.append({
             "Report_date": hoy, "Key_Notif": c["key_notif"], "Notifctn": c.get("notifctn"), "Line_item": c.get("line_item"),
             "Ship_to": c.get("ship_to"), "List_Name": c.get("list_name"), "Assembly": c.get("assembly"),
@@ -160,6 +161,8 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
     if sin_motivo:
         avisos.append(f"{sin_motivo} líneas sin motivo (salen como «Unclassified»)"
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
+    if miss:
+        avisos.append(f"{miss} posibles Miss por revisar (filtro Motivo → «Posible Miss por revisar»).")
     if sin_eta:
         avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): la fecha de resolución es estimada a "
                       f"{ctx.settings.get('eta_sin_fecha_dias', '10')} días hábiles.")

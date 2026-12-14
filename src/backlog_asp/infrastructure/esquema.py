@@ -137,6 +137,8 @@ MIGRACIONES: list = [
     ("cases", "reserva_sku", T), ("cases", "reserva_at", D), ("cases", "reserva_por", "NVARCHAR(64)"),
     ("users", "tema", "NVARCHAR(20)"),                   # color de fondo que eligió la persona (catálogo TEMAS)
     ("cases", "motivo", "NVARCHAR(60)"),                  # motivo del backlog (catálogo MOTIVOS)
+    ("cases", "motivo_auto", "NVARCHAR(60)"),             # lo que decidió el sistema al entrar el caso (no cambia)
+    ("cases", "motivo_auto_at", D), ("cases", "motivo_auto_razon", "NVARCHAR(250)"),
     ("cases", "reserva_iwm", D),                          # día en que logística confirmó la reserva hecha en IWM
     ("cases", "reserva_correo", D),                       # día del correo al jefe de logística para reservar en IWM
     ("miami_purchases", "proveedor", "NVARCHAR(30)"),     # Miami (vacío, compras anteriores) o CEVA Colombia

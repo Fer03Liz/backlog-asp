@@ -4,7 +4,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import Response
 
 from .... import config
-from ....application import abastecimiento, acceso, administracion, calculado, cargas, ceva, deshacer_carga, finishgoods, inventario, reemplazos, tiendas
+from ....application import abastecimiento, acceso, administracion, calculado, cargas, ceva, deshacer_carga, finishgoods, inventario, motivos, reemplazos, tiendas
 from ..dependencias import ABASTECIMIENTO, INTERNOS, date_or_none, get_db
 
 router = APIRouter()
@@ -32,6 +32,9 @@ def _cargar(conn, kind, data, name, fecha, user) -> dict:
     if kind in ("inventario", "backlog"):      # llegó inventario o cambió el backlog: reservar lo que quedó pendiente
         reservas = reemplazos.sincronizar_reservas(conn, user)
         result["reservas"] = {k: len(v) for k, v in reservas.items()}
+    if kind in ("backlog", "inventario", "openorders", "kgb", "tsl", "abcno"):
+        if puestos := motivos.clasificar(conn, user):           # motivo automático de los casos que acaban de entrar
+            result["motivos"] = puestos
     conn.commit()
     calculado.programar()                  # Power BI lee `caso_calculado`: se actualiza poco después de cada carga
     return result
