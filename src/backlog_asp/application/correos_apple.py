@@ -345,9 +345,9 @@ def eml(grupo: dict, adjuntos=()) -> bytes:
     """Borrador para Outlook: texto, HTML (si lo hay) y adjuntos [(nombre, bytes, tipo MIME)]."""
     msg = EmailMessage()
     if grupo.get("para"):
-        msg["To"] = grupo["para"]
+        msg["To"] = grupo["para"].replace(";", ",")   # en la cabecera se separan con coma: con «;» solo llega al primero
     if grupo.get("cc"):
-        msg["Cc"] = grupo["cc"]
+        msg["Cc"] = grupo["cc"].replace(";", ",")
     msg["Subject"] = grupo["subject"]
     msg["X-Unsent"] = "1"
     msg.set_content(grupo["body"])

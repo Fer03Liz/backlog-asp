@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import administracion, contexto, correos, correos_apple, correos_guardados, reemplazos
+from ....application import administracion, contexto, correos, correos_apple, correos_guardados, reemplazos, reporte_cuentas
 from ....infrastructure import correo_smtp
 from ..dependencias import CORREOS, get_db
 
@@ -140,6 +140,44 @@ def email_batch(user=Depends(CORREOS), conn=Depends(get_db)):
     conn.commit()
     return Response(data, media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="correos_{ctx.today.isoformat()}.zip"'})
+
+
+@router.get("/api/reporte-cuentas")
+def account_report_list(user=Depends(CORREOS), conn=Depends(get_db)):
+    ctx = contexto.Context(conn)
+    return {"fecha": ctx.today.isoformat(), "cuentas": reporte_cuentas.resumen(conn, ctx)}
+
+
+@router.get("/api/reporte-cuentas/excel")
+def account_report_excel(cuenta: str | None = None, user=Depends(CORREOS), conn=Depends(get_db)):
+    """Excel de una cuenta o, sin el parámetro, un .zip con todas."""
+    data, nombre, tipo = reporte_cuentas.descargar(conn, user, contexto.Context(conn), cuenta)
+    conn.commit()
+    return Response(data, media_type=tipo, headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
+class CuentaIn(BaseModel):
+    cuenta: str | None = Field(None, max_length=200)   # sin cuenta: todas (solo para descargar)
+    para: str | None = Field(None, max_length=4000)
+    cc: str | None = Field(None, max_length=4000)
+
+
+@router.post("/api/reporte-cuentas/html")
+def account_report_html(body: CuentaIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    data, nombre, tipo = reporte_cuentas.pagina_html(conn, user, contexto.Context(conn), correos.signature(conn, user),
+                                                     body.cuenta, body.para, body.cc)
+    conn.commit()
+    return Response(data, media_type=tipo, headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
+@router.post("/api/reporte-cuentas/enviar")
+def account_report_send(body: CuentaIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    if not body.cuenta:
+        raise HTTPException(422, "Indique la cuenta.")
+    r = reporte_cuentas.enviar(conn, user, contexto.Context(conn), correos.signature(conn, user),
+                               body.cuenta, body.para, body.cc)
+    conn.commit()
+    return {"ok": True, **r}
 
 
 class ShipToIn(BaseModel):

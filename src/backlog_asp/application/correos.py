@@ -168,9 +168,9 @@ def mensaje(group, remitente: str | None = None) -> EmailMessage:
     if remitente:
         msg["From"] = remitente
     if group["email"]:
-        msg["To"] = group["email"]
+        msg["To"] = group["email"].replace(";", ",")   # en la cabecera se separan con coma: con «;» solo llega al primero
     if group.get("cc"):
-        msg["Cc"] = group["cc"]
+        msg["Cc"] = group["cc"].replace(";", ",")
     msg["Subject"] = group["subject"]
     if not remitente:
         msg["X-Unsent"] = "1"   
