@@ -17,7 +17,7 @@ from sqlalchemy.pool import QueuePool
 from .. import config
 
 TABLAS = ("users", "sessions", "settings", "loads", "cases", "case_history", "snapshots", "comments", "audit_log",
-          "kgb", "prices", "parts", "sustitutos", "shipto", "guide_arrivals", "holidays_extra", "emails_log", "open_orders",
+          "kgb", "kgb_ceva", "prices", "parts", "sustitutos", "shipto", "guide_arrivals", "holidays_extra", "emails_log", "open_orders",
           "open_order_history", "inventario", "inventario_history", "ceva_onhand", "miami_purchases", "shipto_alias",
           "user_shipto", "solicitudes_fecha", "notas_leidas", "lotes", "caso_calculado", "contactos", "case_locks",
           "correos_guardados", "tsl", "abcno", "fg_precios")

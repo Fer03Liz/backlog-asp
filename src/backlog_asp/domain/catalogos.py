@@ -13,6 +13,7 @@ DEFAULT_SETTINGS = {
     "oo_transit_days": "22",           # Open Orders: días de Apple a Colombia después del Recovery ETA
     "miami_lead_days": "7",            # Miami: días desde la compra hasta la llegada (por defecto)
     "ceva_lead_days": "2",             # CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)
+    "ceva_cust_ids": "460241",         # clientes del KGB que son de CEVA (Anovo Colombia): lo que les llega hay que comprárselo a CEVA
     "reserva_vence_dias": "15",        # días calendario tras los que una reserva sin aprobación de la ACM se libera sola
     "eta_sin_fecha_dias": "10",        # cuando Apple no da ETA, la fecha estimada son N días hábiles desde hoy
     "miss_usuarios": "",               # usuarios (además del admin) que pueden clasificar el motivo «Miss», separados por ;

@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from ....application import abastecimiento, auditoria, contexto, indicadores, inventario, miami
+from ....application import abastecimiento, auditoria, compras_ceva, contexto, indicadores, inventario, miami
 from ..dependencias import ABASTECIMIENTO, COMPRADORES, get_db
 
 router = APIRouter()
@@ -21,6 +21,11 @@ def supply(todas: int = 0, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
 @router.get("/api/supply/{part}")
 def supply_part(part: str, user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
     return abastecimiento.detalle_parte(conn, contexto.Context(conn), part)
+
+
+@router.get("/api/compras-ceva")
+def compras_ceva_listado(user=Depends(ABASTECIMIENTO), conn=Depends(get_db)):
+    return compras_ceva.calcular(conn, contexto.Context(conn))
 
 
 @router.get("/api/kgb-colombia")
