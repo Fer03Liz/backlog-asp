@@ -80,7 +80,7 @@ function descargar(blob, nombre) {
 async function iniciar() {
   S.me = await api('GET', '/api/me');
   avisoVersion();
-  S.me.pestanas = S.me.pestanas || ['casos', 'guias', 'partes', 'correos', 'contactos', 'indicadores', 'reportes', 'cargas', 'admin', 'usuario'];   // servidor de otra versión
+  S.me.pestanas = S.me.pestanas || ['casos', 'guias', 'partes', 'ceva', 'correos', 'contactos', 'indicadores', 'reportes', 'cargas', 'admin', 'usuario'];   // servidor de otra versión
   for (const k of ['motivos', 'tipos_upgrade', 'temas', 'propuestas', 'aprobacion', 'estados', 'roles']) S.me[k] = S.me[k] || [];   // servidor de otra versión
   aplicarTema(S.me.tema);
   S.hoy = S.me.hoy;
@@ -121,7 +121,7 @@ function pintarFuentes() {
   );
 }
 
-const vistas = { casos: pintarCasos, reservas: pintarReservas, guias: pintarGuias, partes: pintarPartes, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
+const vistas = { casos: pintarCasos, reservas: pintarReservas, guias: pintarGuias, partes: pintarPartes, ceva: pintarCeva, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
 function mostrar(tab) {
   if (tab !== 'solicitudes' && !S.me.pestanas.includes(tab)) tab = S.me.pestanas[0];        // solicitudes se abre desde la campana
   if (tab !== 'casos') soltarCaso();
@@ -1373,6 +1373,111 @@ async function pintarDetalleParte(parte, celda) {
   }
 }
 
+// ------------------------------------------------------------------ compras a CEVA
+async function pintarCeva() {
+  const v = vaciar($('#v-ceva'));
+  const sinTildes = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const r = await api('GET', '/api/compras-ceva');
+  const res = r.resumen;
+  const cifra = (valor, label, cls) => h('div', { class: `cifra${cls ? ` ${cls}` : ''}` }, h('b', {}, valor), h('span', {}, label));
+  v.append(h('div', { class: 'panel' }, h('h2', {}, 'Compras a CEVA'),
+    h('p', {}, `KGB del ${r.kgb_fecha ? fecha(r.kgb_fecha) : '(sin cargar)'}. Lo que viaja a Ingram llega a nuestra bodega y no se compra. `,
+      'Lo que viaja a CEVA (Anovo Colombia) llega a la bodega de CEVA y sus unidades no pasan a Ingram: cuando llegue hay que comprárselo. ',
+      `La compra es el día en que la parte llega a CEVA (EDD del KGB) y llega a Ingram ${r.lead_dias} días hábiles después. `,
+      `Lo que CEVA ya tiene en su ONHAND${r.ceva_fecha ? ` (archivo del ${fechaLarga(r.ceva_fecha)})` : ''} se puede comprar hoy.`,
+      r.cierre ? ` Ingram no recibe mercancía después del ${fechaLarga(r.cierre)}.` : '')));
+  if (!r.kgb_fecha) { v.append(h('p', { class: 'alerta ambar' }, 'Cargue el KGB en Cargas para ver las compras.')); return; }
+  if (!res.kgb_filas_ceva) {
+    v.append(h('p', { class: 'alerta ambar' }, 'El KGB cargado no trae tránsito a CEVA (Anovo Colombia). Si debería traerlo, revise «Clientes del KGB que son de CEVA» en Administración y vuelva a cargar el archivo.'));
+  }
+  if (avisoCeva()) v.append(h('p', { class: 'alerta rojo' }, avisoCeva()));
+  v.append(h('div', { class: 'tira' },
+    cifra(unid(res.unidades_ceva), `unidades a comprar a CEVA (${res.partes_ceva} partes): ${unid(res.unidades_stock) || 0} en su bodega y ${unid(res.unidades_transito) || 0} en tránsito`),
+    cifra(unid(res.comprar_hoy), 'unidades que ya se pueden comprar hoy', res.comprar_hoy ? 'alerta-cifra' : ''),
+    cifra(unid(res.rojas), `unidades con alerta roja (cierre de recepción o más de ${r.cambio_dias} días hábiles)`, res.rojas ? 'alerta-cifra' : ''),
+    cifra(unid(res.casos_ingram), 'casos que se resuelven con el tránsito de Ingram (no comprar)'),
+    cifra(unid(res.casos_sin_transito), 'casos sin tránsito de Ingram ni de CEVA')));
+
+  const buscar = h('input', { type: 'search', value: S.cQ || '', placeholder: 'Parte, tienda o caso', oninput: (ev) => { S.cQ = ev.target.value; filas(); } });
+  const filtro = h('select', { onchange: (ev) => { S.cFiltro = ev.target.value; filas(); } },
+    [['', 'Todas'], ['hoy', 'Comprar hoy'], ['alerta', 'Con alerta']].map(([k, t]) => h('option', { value: k, selected: (S.cFiltro || '') === k }, t)));
+  const resumen = h('p', { class: 'resumen' });
+  const cuerpo = h('tbody');
+  v.append(h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Buscar', buscar), h('label', { class: 'campo' }, 'Mostrar', filtro),
+    h('button', { class: 'btn sec', type: 'button', onclick: () => descargarCeva(r) }, 'Descargar CSV')));
+  v.append(resumen);
+  v.append(h('div', { class: 'marco' }, h('table', {},
+    h('thead', {}, h('tr', {}, ['', 'Parte', 'Unid.', 'Comprar el', 'Dónde está', 'Llega a Ingram', 'Despacho posible', 'Guías', 'Alertas']
+      .map((t) => h('th', {}, t)))), cuerpo)));
+
+  function filas() {
+    const q = sinTildes((S.cQ || '').trim());
+    const f = S.cFiltro || '';
+    const lista = r.lineas.filter((x) => {
+      if (q && !sinTildes(`${x.parte} ${x.descripcion || ''} ${x.casos.map((c) => `${c.tienda || ''} ${c.key_notif} ${c.parte_caso || ''}`).join(' ')}`).includes(q)) return false;
+      if (f === 'hoy' && !x.comprar_hoy) return false;
+      if (f === 'alerta' && !x.alertas.length) return false;
+      return true;
+    });
+    vaciar(resumen).append(h('b', {}, lista.length), ` de ${r.lineas.length} compras`);
+    vaciar(cuerpo);
+    for (const x of lista) {
+      const detalle = h('tr', { class: 'parte-detalle', hidden: true }, h('td', { colspan: 9 }, tablaCasosCeva(x)));
+      cuerpo.append(h('tr', { class: 'parte-fila', title: 'Clic para ver los casos de esta compra', onclick: () => { detalle.hidden = !detalle.hidden; } },
+        h('td', { class: 'nivel' }, h('span', { class: `punto ${x.nivel}`, title: x.alertas.map((a) => a.text).join('\n') || 'Sin alertas' })),
+        h('td', {}, h('span', { class: 'parte' }, x.parte), h('span', { class: 'sub desc', title: x.descripcion || '' }, x.descripcion)),
+        h('td', { class: 'num' }, unid(x.unidades)),
+        h('td', { class: 'fecha' }, h('b', {}, fecha(x.comprar_el)), x.comprar_hoy ? h('span', { class: 'sub dias-neg' }, 'hoy o ya vencida') : null),
+        x.origen === 'stock_ceva'
+          ? h('td', {}, 'En la bodega de CEVA', h('span', { class: 'sub' }, 'ONHAND'))
+          : h('td', { class: 'fecha' }, `Llega a CEVA ${fecha(x.llega_ceva)}`, x.eventos.length ? h('span', { class: 'sub' }, x.eventos.join(', ')) : null),
+        h('td', { class: 'fecha' }, fecha(x.llega_ingram)),
+        h('td', { class: 'fecha' }, fecha(x.despacho)),
+        h('td', {}, x.guias.length ? x.guias.join(', ') : '—'),
+        h('td', {}, x.alertas.map((a) => h('div', { class: `alerta ${a.level}` }, a.text)))));
+      cuerpo.append(detalle);
+    }
+    if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 9, class: 'vacio' }, r.lineas.length ? 'Ninguna compra coincide.' : 'No hay nada que comprarle a CEVA con los archivos cargados.')));
+  }
+  filas();
+
+  const seccion = (titulo, nota, cabecera, filasTabla) => h('div', { class: 'panel' }, h('h2', { class: 'separado' }, titulo), h('p', {}, nota),
+    filasTabla.length ? h('div', { class: 'marco' }, h('table', {}, h('thead', {}, h('tr', {}, cabecera.map((t) => h('th', {}, t)))), h('tbody', {}, filasTabla)))
+      : h('div', { class: 'vacio' }, 'Nada por mostrar.'));
+  v.append(seccion('Se resuelven con el tránsito de Ingram (no comprar)',
+    'Cada unidad en tránsito a Ingram cubre un caso pendiente. Para seguirlas, vea la guía en la pestaña Guías.',
+    ['Parte', 'Casos cubiertos', 'Última llegada (EDD)'],
+    r.ingram.map((g) => h('tr', {}, h('td', {}, h('span', { class: 'parte' }, g.parte), h('span', { class: 'sub desc' }, g.descripcion)),
+      h('td', { class: 'num' }, unid(g.casos)), h('td', { class: 'fecha' }, fecha(g.edd))))));
+  v.append(seccion('Casos sin tránsito de Ingram ni de CEVA',
+    'Ni la parte ni sus sustitutos oficiales vienen en el KGB ni están en el ONHAND de CEVA: no hay nada que comprarle a CEVA todavía. Revise Open Orders o Miami.',
+    ['Parte', 'Casos', 'Caso más antiguo'],
+    r.sin_transito.map((g) => h('tr', {}, h('td', {}, h('span', { class: 'parte' }, g.parte), h('span', { class: 'sub desc' }, g.descripcion)),
+      h('td', { class: 'num' }, unid(g.casos)), h('td', { class: 'fecha' }, fecha(g.mas_antiguo))))));
+  if (res.ceva_sin_despachar) {
+    v.append(h('p', { class: 'nota' }, `Referencia: ${unid(res.ceva_sin_despachar)} líneas de CEVA en el KGB siguen en «Ship Backlog» o «Ship No Pickup»; no son tránsito y no se cuentan arriba.`));
+  }
+}
+
+function tablaCasosCeva(x) {
+  return h('table', { class: 'mini' },
+    h('thead', {}, h('tr', {}, ['Tienda', 'Caso', 'Parte del caso', 'Creado', 'Límite 1ª ETA', 'Despacho posible', 'Días hábiles', 'Guía', ''].map((t) => h('th', {}, t)))),
+    h('tbody', {}, x.casos.map((c) => h('tr', {}, h('td', {}, c.tienda || '—'), h('td', {}, c.key_notif),
+      h('td', {}, c.parte_caso || '—', c.via === 'sustituto' ? h('span', { class: 'sub' }, 'se compra el sustituto oficial') : null),
+      h('td', { class: 'fecha' }, fecha(c.creado)), h('td', { class: 'fecha' }, fecha(c.limite)), h('td', { class: 'fecha' }, fecha(c.despacho)),
+      h('td', { class: 'num' }, c.dias_habiles === null || c.dias_habiles === undefined ? '—' : c.dias_habiles), h('td', {}, c.guia || '—'),
+      h('td', {}, h('button', { class: 'btn sec', type: 'button', onclick: (ev) => { ev.stopPropagation(); S.f.q = c.key_notif; S.sel = null; mostrar('casos'); } }, 'Ver caso'))))));
+}
+
+function descargarCeva(r) {
+  const cab = ['Parte', 'Descripcion', 'Unidades', 'Comprar el', 'Donde esta', 'Llega a CEVA', 'Llega a Ingram', 'Despacho posible', 'Guias', 'Casos', 'Alertas'];
+  const celda = (t) => `"${String(t ?? '').replace(/"/g, '""')}"`;
+  const filas = r.lineas.map((x) => [x.parte, x.descripcion, x.unidades, x.comprar_el, x.origen === 'stock_ceva' ? 'Bodega de CEVA (ONHAND)' : 'En tránsito a CEVA',
+    x.llega_ceva, x.llega_ingram, x.despacho, x.guias.join(' '), x.casos.map((c) => c.key_notif).join(' '), x.alertas.map((a) => a.text).join(' | ')]);
+  const csv = `﻿${[cab, ...filas].map((f) => f.map(celda).join(';')).join('\r\n')}`;
+  descargar(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `compras_ceva_${hoyISO()}.csv`);
+}
+
 // ------------------------------------------------------------------ soluciones: sustitutos, reemplazo y reserva
 function bloqueSoluciones(c, key, editable) {
   const caja = h('div', { class: 'bloque soluciones' }, h('h3', {}, 'Soluciones'));
@@ -2053,6 +2158,7 @@ async function pintarAdmin() {
     oo_transit_days: 'Open Orders: días de Apple a Colombia después de la salida (Recovery ETA)',
     miami_lead_days: 'Miami: días desde la compra hasta la llegada (por defecto)',
     ceva_lead_days: 'CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)',
+    ceva_cust_ids: 'Clientes del KGB que son de CEVA (código; lo que les llega se le compra a CEVA)',
     apple_soporte_email: 'Correo del equipo de soporte de Apple que procesa los reemplazos (alac_upgrades)',
     apple_soporte_cc: 'Copia del correo a Apple (ALAC Field Service; varios separados por ;)',
     email_transit_days: 'Correo: días hábiles de tránsito confirmado que también llevan fecha (0 = solo repuestos en bodega)', currency: 'Moneda de los precios', acm_email: 'Correo de la ACM (aprueba los reemplazos; varios separados por ;)', logistica_email: 'Correo del jefe de logística (reserva en IWM)', email_signature: 'Firma de los correos',

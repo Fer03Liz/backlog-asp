@@ -38,10 +38,10 @@ ABASTECIMIENTO = ("admin", "supervisor", "comprador", "atencion")          # par
 REPORTES = ("admin", "supervisor")                                         # reportes del SOW (Apple los penaliza si salen mal)
 CAMPOS_PRECIO = ("precio", "tipo_precio", "precio_tienda", "precio_apple", "precios_especiales")
 PESTANAS = {                                            # pestañas visibles por rol (el servidor valida cada petición)
-    "admin": ["casos", "reservas", "guias", "partes", "correos", "contactos", "indicadores", "reportes", "cargas", "admin", "usuario"],
-    "supervisor": ["casos", "reservas", "guias", "partes", "correos", "contactos", "indicadores", "reportes", "cargas", "usuario"],
-    "comprador": ["casos", "guias", "partes", "indicadores", "cargas", "usuario"],
-    "atencion": ["casos", "guias", "partes", "correos", "contactos", "indicadores", "cargas", "usuario"],
+    "admin": ["casos", "reservas", "guias", "partes", "ceva", "correos", "contactos", "indicadores", "reportes", "cargas", "admin", "usuario"],
+    "supervisor": ["casos", "reservas", "guias", "partes", "ceva", "correos", "contactos", "indicadores", "reportes", "cargas", "usuario"],
+    "comprador": ["casos", "guias", "partes", "ceva", "indicadores", "cargas", "usuario"],
+    "atencion": ["casos", "guias", "partes", "ceva", "correos", "contactos", "indicadores", "cargas", "usuario"],
     "logistica": ["reservas", "usuario"],
 }
 INTERNOS = ROLES_INTERNOS

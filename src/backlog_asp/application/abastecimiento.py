@@ -131,6 +131,24 @@ def load_kgb(conn, data: bytes, name: str, fecha, user) -> dict:
              to_str(r["CURRENT_EVENT"]), to_date(r.get("CURRENT_EVENT_DT")), to_date(r["EDD"]), to_date(r.get("PGI_DT")),
              to_str(r.get("IN_OUT_SLA_IND")), to_str(r.get("ISSUE_DESC")), float(r["_qty"]), r["_cust"],
              to_str(r.get("SHIP_TO_COUNTRY_CD"))))
+    # Lo que viaja a CEVA (Anovo Colombia) no entra a `kgb`: el resto de la app lo leería como tránsito de Ingram.
+    # Se guarda aparte para la pestaña «Compras a CEVA» (application/compras_ceva.py).
+    ceva_ids = {c.strip().lstrip("0") for c in get_settings(conn).get("ceva_cust_ids", "").split(",") if c.strip()} - wanted
+    ceva_df = full[full["_cust"].isin(ceva_ids)] if ceva_ids else full.iloc[0:0]
+    if "SHIP_TO_COUNTRY_CD" in ceva_df.columns:
+        ceva_df = ceva_df[ceva_df["SHIP_TO_COUNTRY_CD"].map(lambda v: (to_str(v) or "").upper() == "CO")]
+    conn.defer("DELETE FROM kgb_ceva")
+    for _, r in ceva_df.iterrows():
+        prod = to_str(r["PROD_ID"])
+        conn.defer(
+            """INSERT INTO kgb_ceva(tracking, delivery_id, delivery_item, poso, poso_item, prod_id, prod_norm, prod_desc, status,
+               current_event, event_dt, edd, pgi_dt, sla_ind, issue, qty, cust_id, ship_country)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (r["_trk"], to_str(r["DELIVERY_ID"]), to_str(r.get("DELIVERY_ITEM_NR")), to_str(r.get("POSO_NR")),
+             to_str(r.get("POSO_ITEM_NR")), prod, norm_part(prod), to_str(r.get("PROD_DESC")), to_str(r["STATUS_DESC"]),
+             to_str(r["CURRENT_EVENT"]), to_date(r.get("CURRENT_EVENT_DT")), to_date(r["EDD"]), to_date(r.get("PGI_DT")),
+             to_str(r.get("IN_OUT_SLA_IND")), to_str(r.get("ISSUE_DESC")), float(r["_qty"]), r["_cust"],
+             to_str(r.get("SHIP_TO_COUNTRY_CD"))))
     es661 = full["PROD_ID"].map(lambda v: norm_part(to_str(v)).startswith("661-"))
     transito = full["STATUS_DESC"].map(lambda v: (to_str(v) or "").lower() == "in transit")
     co_mask = full.index.isin(co.index)
@@ -142,7 +160,7 @@ def load_kgb(conn, data: bytes, name: str, fecha, user) -> dict:
              "unid_661": int(u(es661)), "unid_661_co": int(u(es661 & co_mask)), "pct_unid_661_co": pct(u(es661 & co_mask), u(es661)),
              "unid_transito": int(u(transito)), "unid_transito_co": int(u(transito & co_mask)),
              "pct_unid_transito_co": pct(u(transito & co_mask), u(transito)),
-             "unid_co_consumibles": int(u(co_mask & ~es661))}
+             "unid_co_consumibles": int(u(co_mask & ~es661)), "filas_ceva": int(len(ceva_df))}
     if prev:
         p = json.loads(prev["summary"] or "{}")
         stats["fecha_ant"] = prev["file_date"]
