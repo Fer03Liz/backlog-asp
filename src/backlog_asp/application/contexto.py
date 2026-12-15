@@ -22,6 +22,8 @@ _CONSULTAS = [
     ("miami", "SELECT * FROM miami_purchases WHERE estado='Comprada' ORDER BY id"),
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
+    ("oo_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='openorders'"),
+    ("oo_pedidas", "SELECT DISTINCT part_norm FROM open_orders WHERE remaining_qty>0"),
     ("inv", "SELECT part_norm, SUM(cantidad) q, MAX(part) part, MAX(descripcion) descripcion FROM inventario GROUP BY part_norm"),
     ("reservas", "SELECT reserva_sku FROM cases WHERE reserva_sku IS NOT NULL AND source_status='abierto' AND finalizado IS NULL"),
     ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku, tracking
@@ -84,6 +86,8 @@ class Context:
                 self.kgb_desc.setdefault((r["prod_id"] or "").strip().upper(), r["prod_desc"])
                 self.kgb_desc.setdefault(r["prod_norm"], r["prod_desc"])
         self.kgb_date = f["kgb_fecha"][0]["file_date"] if f["kgb_fecha"] else None
+        self.oo_fecha = f["oo_fecha"][0]["m"] if f["oo_fecha"] else None
+        self.oo_pedidas = {r["part_norm"] for r in f["oo_pedidas"]}
 
         self.prices, self.prices_norm = {}, {}
         for r in f["prices"]:

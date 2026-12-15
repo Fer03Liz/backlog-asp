@@ -23,6 +23,9 @@ def nivel_de(alerts) -> str:
 CEVA = "CEVA Colombia"
 
 
+POSIBLE_MISS, SIN_FALTANTE = "Posible Miss", "Sin faltante"    # resultados de motivo_auto que no son un motivo
+
+
 def alertas_miami(c, ctx, compra, limite, pnorm, sustituto) -> list:
     """Alertas de las compras de un caso pendiente: Miami (puede convenir cancelarla) o CEVA Colombia."""
     t, cal, out = ctx.today, ctx.cal, []
@@ -284,25 +287,38 @@ def enrich(c: dict, ctx) -> dict:
     nivel = nivel_de(alerts)
     # Motivo sugerido (la persona lo confirma): primero TSL, ABCNO e inventario; si no, tránsito demorado o en aduana
     eventos = " ".join((r["current_event"] or "") + " " + (r["issue"] or "") for r in mine).lower()
-    motivo_sugerido, motivo_razon = None, None
+    motivo_sugerido, motivo_razon, posible_miss = None, None, False
     if pending:
         parte = (c.get("assembly") or "").upper()
         nivel_tsl = ctx.tsl.get(parte, ctx.tsl.get(pnorm, 0))
         clase = ctx.abc.get(parte) or ctx.abc.get(pnorm)
-        en_mano = int(ctx.inv_por_parte.get(pnorm, 0) or 0)
+        grupo = [pnorm, *(x["norm"] for x in oficiales)]        # la parte y sus sustitutos oficiales
+        en_mano = sum(int(ctx.inv_por_parte.get(n, 0) or 0) for n in grupo)
         datos = f"TSL {nivel_tsl:g}, clase {clase or 'sin dato'}"
         if ctx.tsl and ctx.inv_fecha and en_mano:
-            motivo_razon = f"Hay {en_mano} unid. en inventario: no es un faltante ({datos})."
-        elif ctx.tsl and ctx.inv_fecha:
-            if nivel_tsl > 0:
-                motivo_sugerido = "Supply chain"
-                motivo_razon = f"Sin unidades y {datos}. Si la parte no se pidió, es Miss."
+            motivo_razon = f"Hay {en_mano} unid. en inventario (parte o sustituto): no es un faltante ({datos})."
+        elif ctx.tsl and ctx.inv_fecha and nivel_tsl > 0:
+            pedida = any(n in ctx.oo_pedidas or n in ctx.kgb_by_part for n in grupo)
+            if ctx.oo_fecha and ctx.kgb_date and not pedida:
+                posible_miss = True
+                motivo_razon = f"Posible Miss: {datos}, sin unidades y no aparece en Open Orders ni en tránsito."
             else:
-                motivo_sugerido = "Demanda de un obsoleto" if clase == "O" else "Sin TSL"
-                motivo_razon = f"Sin unidades y {datos}."
+                motivo_sugerido = "Supply chain"
+                motivo_razon = (f"Sin unidades y {datos}; " + ("viene en Open Orders o en tránsito." if pedida
+                                else "falta cargar Open Orders o KGB para descartar un Miss."))
+        elif ctx.tsl and ctx.inv_fecha:
+            motivo_sugerido = "Demanda de un obsoleto" if clase == "O" else "Sin TSL"
+            motivo_razon = f"Sin unidades y {datos}."
         elif (any(a["code"] == "GUIA_RETRASADA" for a in alerts)
               or any(x in eventos for x in ("customs", "aduana", "clearance"))):
             motivo_sugerido, motivo_razon = "Supply chain", "Tránsito demorado o en aduana."
+        # Lo decidido el día en que entró el caso manda sobre los datos de hoy
+        auto = c.get("motivo_auto")
+        if auto and auto != SIN_FALTANTE:
+            posible_miss = auto == POSIBLE_MISS
+            motivo_sugerido = None if posible_miss else auto
+            motivo_razon = c.get("motivo_auto_razon")
+    posible_miss = posible_miss and not c.get("motivo")
 
     # --- Precio: el caso siempre vale stocking. Fuera de garantía la tienda paga exchange y Apple la diferencia.
     pr = ctx.prices.get((c.get("assembly") or "").upper()) or ctx.prices_norm.get(pnorm)
@@ -364,6 +380,7 @@ def enrich(c: dict, ctx) -> dict:
         "subs_clasif": subs_clasif,
         "kgb_trae": trae,
         "motivo_sugerido": motivo_sugerido,
+        "posible_miss": posible_miss,
         "motivo_razon": motivo_razon,
         "descripcion_pd": master.get("description"),
         "kgb_match": match,

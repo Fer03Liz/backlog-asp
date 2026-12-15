@@ -23,7 +23,7 @@ import pandas as pd  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backlog_asp import config  # noqa: E402
-from backlog_asp.application import reemplazos, sesiones  # noqa: E402
+from backlog_asp.application import motivos, reemplazos, sesiones  # noqa: E402
 from backlog_asp.infrastructure import database, esquema  # noqa: E402
 from backlog_asp.presentation.api.app import create_app  # noqa: E402
 
@@ -1115,7 +1115,39 @@ def test_motivo_sugerido_lote_y_participacion(app):
     for x in casos:
         if x["assembly"] in esperado:
             assert x["motivo_sugerido"] == esperado[x["assembly"]], x["assembly"]
+    # Con todos los archivos al día, el motivo quedó puesto solo
+    for x in casos:
+        if esperado.get(x["assembly"]):
+            assert x["motivo"] == x["motivo_auto"] == esperado[x["assembly"]], x["assembly"]
     keys = [x["key_notif"] for x in casos]
+    # Posible Miss: estaba en el TSL, sin unidades y no aparece en Open Orders ni en el KGB
+    miss = keys[0]
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET assembly='661-99999', sku_reemplazo=NULL, reserva_sku=NULL, motivo=NULL, "
+                     "motivo_auto=NULL WHERE key_notif=?", (miss,))
+        conn.execute("INSERT INTO tsl(part, part_norm, nivel) VALUES('661-99999','661-99999',2)")
+        assert motivos.clasificar(conn, None).get("Posible Miss") == 1
+        conn.commit()
+    finally:
+        conn.close()
+    caso = lambda: next(x for x in c.get("/api/cases").json()["casos"] if x["key_notif"] == miss)  # noqa: E731
+    assert caso()["posible_miss"] and not caso()["motivo"] and caso()["motivo_sugerido"] is None
+    # Se congela: aunque después se pida la parte, no pasa solo a Supply chain
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE open_orders SET part_norm='661-99999' WHERE sales_ord='SO1'")
+        assert not motivos.clasificar(conn, None).get("Supply chain")
+        conn.commit()
+    finally:
+        conn.close()
+    assert caso()["posible_miss"] and caso()["motivo_sugerido"] is None
+    conn = database.connect()                 # sin motivo de nuevo, para probar el cambio en lote
+    try:
+        conn.execute("UPDATE cases SET motivo=NULL")
+        conn.commit()
+    finally:
+        conn.close()
     cuerpo = {"keys": keys, "cambios": {"motivo": "__sugerido__"}}
     previa = c.post("/api/lote/vista-previa", json=cuerpo, headers=H).json()
     assert previa["con_cambios"] > 0 and any(o["motivo"] == "no tiene motivo sugerido" for o in previa["omitidos"])

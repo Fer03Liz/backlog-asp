@@ -155,6 +155,7 @@ function filtrados() {
     // un caso finalizado sale de la lista (se ve con «Incluir cerrados» o filtrando por su estado)
     if (c.finalizado && !f.cerrados && f.estado !== c.estado) return false;
     if (f.motivo === '__sin__' && c.motivo) return false;
+    if (f.motivo === '__miss__' && !c.posible_miss) return false;
     if (f.motivo === '__distinto__' && !(c.motivo_sugerido && c.motivo_sugerido !== c.motivo)) return false;
     if (f.motivo && !f.motivo.startsWith('__') && c.motivo !== f.motivo) return false;
     if (f.superAsp && !c.super_asp) return false;
@@ -216,7 +217,7 @@ function pintarCasos() {
     h('label', { class: 'campo' }, 'Tienda', h('select', { onchange: set('tienda') }, opciones(unicos(S.casos.map((c) => c.list_name)), f.tienda, 'Todas'))),
     h('label', { class: 'campo' }, 'Estado', h('select', { onchange: set('estado') }, opciones(S.me.estados, f.estado, 'Todos'))),
     h('label', { class: 'campo' }, 'Motivo', h('select', { onchange: set('motivo') },
-      [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__distinto__', 'Distinto al sugerido'], ...S.me.motivos.map((m) => [m, m])]
+      [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__miss__', 'Posible Miss por revisar'], ['__distinto__', 'Distinto al sugerido'], ...S.me.motivos.map((m) => [m, m])]
         .map(([k, t]) => h('option', { value: k, selected: f.motivo === k }, t)))),
     h('label', { class: 'campo' }, 'Se puede resolver con', h('select', { id: 'f-letrero', onchange: set('letrero') },
       [['', 'Todos'], ['sustituto', 'Sustituto'], ['color', 'WUR por cambio de color'], ['ceva', 'Compra a CEVA Colombia'], ['cualquiera', 'Cualquiera de las tres']]
@@ -632,6 +633,7 @@ async function abrirDetalle(key) {
       campo('Motivo del backlog', g.motivo),
       c.motivo_razon && S.me.puede_motivo !== false && (!c.motivo_sugerido || c.motivo_sugerido !== c.motivo)
         ? h('p', { class: 'nota ancho' }, c.motivo_sugerido ? `El sistema sugiere «${c.motivo_sugerido}». ${c.motivo_razon} Elíjalo y guarde para confirmarlo.` : c.motivo_razon) : null,
+      c.motivo && c.motivo === c.motivo_auto ? h('p', { class: 'nota ancho' }, `Puesto automáticamente el ${fechaLarga(c.motivo_auto_at.slice(0, 10))}. ${c.motivo_auto_razon || ''}`) : null,
       campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
       campo('Confirmación del cliente (Upgrade; opcional en FG)', g.confirmacion_cliente),
