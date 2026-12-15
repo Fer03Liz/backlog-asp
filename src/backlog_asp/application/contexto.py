@@ -99,6 +99,11 @@ class Context:
         self.sust_por_parte = defaultdict(list)
         for r in f["sustitutos"]:
             self.sust_por_parte[r["part_norm"]].append({"parte": r["sustituto"], "norm": r["sustituto_norm"], "prioridad": r["prioridad"]})
+        # Vale en los dos sentidos: el primario también sirve cuando el caso pide el sustituto. Van después de los directos
+        for r in f["sustitutos"]:
+            inversos = self.sust_por_parte[r["sustituto_norm"]]
+            if all(x["norm"] != r["part_norm"] for x in inversos):
+                inversos.append({"parte": r["part_norm"], "norm": r["part_norm"], "prioridad": r["prioridad"]})
         self.lista_oficial = bool(f["sustitutos"])
         self.arrivals = {r["tracking"]: r["arrived_on"] for r in f["arrivals"]}
 
