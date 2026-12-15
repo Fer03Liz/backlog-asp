@@ -562,7 +562,7 @@ async function abrirDetalle(key) {
     dato('PO de la tienda', c.po_number || '—'),
     dato('Serial', c.serial_no || '—'),
     dato('Creado', fechaLarga(c.created_on)),
-    dato('En el reporte desde', fechaLarga(c.first_seen)),
+    dato('En el reporte desde', fechaLarga(c.first_seen) + (c.ingreso_inicial ? ' (primera carga: ya estaba antes)' : '')),
   )), true));
 
   if (c.alerts.length) {

@@ -38,7 +38,7 @@ CATALOGO = [
      "falta": "El lote y el Stock Type que pide 10.5 no vienen en el BOH."},
     {"id": "faltas", "nombre": "Órdenes no atendidas, con motivo", "clausula": "Sección 11 (Fill Rate y Ship Clean) · 4.5(b)",
      "frecuencia": "Diario", "periodo": True, "cobertura": "parcial",
-     "descripcion": "Órdenes creadas en el periodo que entraron al backlog, con el motivo de la falla en las categorías del SOW.",
+     "descripcion": "Órdenes que entraron al backlog en el periodo (día en que aparecen por primera vez en el archivo de Apple), con el motivo de la falla en las categorías del SOW.",
      "falta": "Es el detalle de las fallas. El % de Fill Rate y de Ship Clean necesita el total de órdenes recibidas y despachadas (SAP / WMS)."},
     {"id": "despachos", "nombre": "Despachos del backlog con sustituciones", "clausula": "Sección 11 (Pick/Pack/Ship) · 6.1.8",
      "frecuencia": "Diario", "periodo": True, "cobertura": "parcial",
@@ -289,14 +289,19 @@ def _casos_periodo(conn, ctx, desde, hasta, campo):
 
 
 def _faltas(conn, ctx, fuentes, desde, hasta):
-    cols = [("Order date", "fecha"), ("Key_Notif", "texto"), ("Notifctn", "texto"), ("Line_item", "num"),
+    cols = [("Backlog entry date", "fecha"), ("Entry date note", "texto"), ("Order date", "fecha"), ("Key_Notif", "texto"),
+            ("Notifctn", "texto"), ("Line_item", "num"),
             ("Ship_to", "texto"), ("List_Name", "texto"), ("Assembly", "texto"), ("Description_Assembly", "texto"),
             ("Warranty_coverage", "texto"), ("Miss reason", "texto"), ("Reason detail", "texto"),
             ("Apple option", "texto"), ("Apple ETA", "fecha"), ("Status", "texto"), ("Shipped on", "fecha")]
-    filas, sin = [], 0
-    for c in _casos_periodo(conn, ctx, desde, hasta, "created_on"):
+    filas, sin, iniciales = [], 0, 0
+    # El archivo de Apple es acumulativo: el día de una falta es el primer día en que la orden aparece en el backlog
+    for c in _casos_periodo(conn, ctx, desde, hasta, "first_seen"):
         sin += not c.get("motivo")
-        filas.append({"Order date": c["created_on"][:10], "Key_Notif": c["key_notif"], "Notifctn": c.get("notifctn"),
+        iniciales += c["ingreso_inicial"]
+        filas.append({"Backlog entry date": c["first_seen"][:10],
+                      "Entry date note": "Initial load: entered on or before this date" if c["ingreso_inicial"] else None,
+                      "Order date": (c.get("created_on") or "")[:10] or None, "Key_Notif": c["key_notif"], "Notifctn": c.get("notifctn"),
                       "Line_item": c.get("line_item"), "Ship_to": c.get("ship_to"), "List_Name": c.get("list_name"),
                       "Assembly": c.get("assembly"), "Description_Assembly": c.get("description"),
                       "Warranty_coverage": c.get("warranty"), "Miss reason": _categoria(c.get("motivo")),
@@ -304,9 +309,12 @@ def _faltas(conn, ctx, fuentes, desde, hasta):
                       "Apple ETA": c.get("eta_first") or c.get("eta_jenny"),
                       "Status": "Shipped" if c.get("finalizado") else ("Closed" if c["source_status"] == "cerrado" else "Open"),
                       "Shipped on": c.get("finalizado")})
-    filas.sort(key=lambda r: (r["Order date"], r["Key_Notif"]))
+    filas.sort(key=lambda r: (r["Backlog entry date"], r["Key_Notif"]))
     avisos = []
     _aviso_fuente(ctx, fuentes, "backlog", "backlog", avisos)
+    if iniciales:
+        avisos.append(f"{iniciales} órdenes venían en el primer archivo cargado ({fmt(d(ctx.backlog_primera))}): su día de ingreso real "
+                      "es anterior y quedan con esa fecha (nota «Initial load»).")
     if sin:
         avisos.append(f"{sin} órdenes sin motivo (salen como «Unclassified»): clasifíquelas antes de enviar.")
     avisos.append("«Llegó después del corte» (4.5(b)) aún no se registra: la herramienta no guarda la hora de la orden.")
