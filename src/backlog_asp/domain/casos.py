@@ -395,6 +395,9 @@ def enrich(c: dict, ctx) -> dict:
         "fecha_cliente": iso(fecha_cliente),
         "fecha_resolucion": iso(shipped or despacho),   # Backlog diario del SOW: despacho real o, si falta, el despacho posible
         "edad": (t - d(c["created_on"])).days if c.get("created_on") else None,
+        # Lo que ya venía en el primer archivo cargado: su ingreso real al backlog es anterior (el archivo es acumulativo)
+        "ingreso_inicial": bool(c.get("first_seen") and c["first_seen"][:10] == (ctx.backlog_primera or "")[:10]
+                                and c.get("created_on") and c["created_on"][:10] < c["first_seen"][:10]),
         "edad_despacho": (despacho - d(c["created_on"])).days if despacho and c.get("created_on") else None,
         "sustituto_pd": sustituto,
         "sustitutos_oficiales": [x["parte"] for x in oficiales],

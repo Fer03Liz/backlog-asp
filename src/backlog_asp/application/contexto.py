@@ -11,6 +11,7 @@ _CONSULTAS = [
     ("settings", "SELECT [key], value FROM settings"),
     ("festivos", "SELECT day FROM holidays_extra"),
     ("kgb", "SELECT * FROM kgb"),
+    ("backlog_primera", "SELECT MIN(file_date) m FROM loads WHERE kind='backlog'"),
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
@@ -88,6 +89,8 @@ class Context:
                 self.kgb_desc.setdefault((r["prod_id"] or "").strip().upper(), r["prod_desc"])
                 self.kgb_desc.setdefault(r["prod_norm"], r["prod_desc"])
         self.kgb_date = f["kgb_fecha"][0]["file_date"] if f["kgb_fecha"] else None
+        # El archivo de backlog es acumulativo: lo que ya estaba en el primero se ve «nuevo» ese día aunque entró antes
+        self.backlog_primera = f["backlog_primera"][0]["m"] if f["backlog_primera"] else None
         self.oo_fecha = f["oo_fecha"][0]["m"] if f["oo_fecha"] else None
         self.oo_pedidas = {r["part_norm"] for r in f["oo_pedidas"]}
 
