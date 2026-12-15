@@ -85,6 +85,9 @@ def app():
         sesiones.create_user(conn, "atencion.test", "Atención", "ClaveAtencion2026", "atencion", must_change=False)
         sesiones.create_user(conn, "comprador.test", "Comprador", "ClaveCompra2026", "comprador", must_change=False)
         sesiones.create_user(conn, "supervisor.test", "Supervisor", "ClaveSuperv2026", "supervisor", must_change=False)
+        # Las alertas de tránsito dependen de la fecha y reordenan los casos; se prueban en test_alertas_transito.py
+        conn.execute("UPDATE settings SET value='0' WHERE [key]='cambio_solucion_dias'")
+        conn.execute("UPDATE settings SET value='' WHERE [key]='recepcion_hasta'")
         conn.commit()
     finally:
         conn.close()

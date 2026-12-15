@@ -13,7 +13,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
-from ..domain.calendario import d, iso
+from ..domain.calendario import d, fmt, iso
 from ..domain.errores import ErrorNegocio
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
 from . import contexto
@@ -119,6 +119,30 @@ def _aviso_fuente(ctx, fuentes, kind, nombre, out):
         out.append(f"El {nombre} cargado es del {f}: cargue el del día antes de enviar.")
 
 
+def _avisos_transito(ctx, casos, out):
+    def cuantos(codigo):
+        return sum(c["pendiente"] and any(a["code"] == codigo and a["level"] == "rojo" for a in c["alerts"]) for c in casos)
+
+    if n := cuantos("CAMBIAR_SOLUCION"):
+        out.append(f"{n} casos en tránsito superan los {ctx.dias_cambio} días hábiles: ajustar a otra solución.")
+    cierre = ctx.recepcion_hasta
+    if not cierre or ctx.today.year != cierre.year:
+        return
+    if n := cuantos("LLEGA_TRAS_CIERRE"):
+        out.append(f"{n} casos en tránsito llegan después del {fmt(cierre)}, último día de recepción.")
+    # Todo el KGB, tenga o no caso de backlog: la reposición de stock tampoco se puede recibir
+    guias, unidades = {}, 0
+    for tracking, filas in ctx.kgb_by_trk.items():
+        tarde = [r for r in filas if r["edd"] and d(r["edd"]) > cierre]
+        if tarde and tracking not in ctx.arrivals:
+            guias[tracking] = min(r["edd"] for r in tarde)
+            unidades += sum(r["qty"] or 0 for r in tarde)
+    if guias:
+        lista = ", ".join(f"{g} ({fmt(d(f))})" for g, f in sorted(guias.items(), key=lambda x: (x[1], x[0]))[:15])
+        out.append(f"KGB: {len(guias)} guías ({unidades:g} unid.) llegan después del {fmt(cierre)}: {lista}"
+                   + (" y más." if len(guias) > 15 else "."))
+
+
 # ---------------------------------------------------------------- reportes
 def _backlog(conn, ctx, fuentes, desde, hasta):
     cols = [("Report_date", "fecha"), ("Key_Notif", "texto"), ("Notifctn", "texto"), ("Line_item", "num"),
@@ -131,7 +155,8 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
     hoy = ctx.today.isoformat()
     td, horizonte = parametros_tienda(ctx)
     tol = ctx.settings.get("fr_tolerance_days", "2")
-    for c in contexto.load_cases(conn, ctx):
+    casos = contexto.load_cases(conn, ctx)
+    for c in casos:
         if not c["pendiente"]:
             continue
         fr, tipo = _fecha_tienda(c, ctx, td, horizonte)        # la misma fecha que recibe la tienda
@@ -163,6 +188,7 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
     if miss:
         avisos.append(f"{miss} posibles Miss por revisar (filtro Motivo → «Posible Miss por revisar»).")
+    _avisos_transito(ctx, casos, avisos)
     if sin_eta:
         avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): la fecha de resolución es estimada a "
                       f"{ctx.settings.get('eta_sin_fecha_dias', '10')} días hábiles.")

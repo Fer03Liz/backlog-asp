@@ -81,6 +81,30 @@ def alertas_inventario(c, ctx, inv) -> list:
     return []
 
 
+def alertas_transito(c, ctx, llegada, despacho, sust_disp, ceva) -> list:
+    """Lo que viene en camino y ya no sirve esperar: el caso envejece demasiado o llega cuando ya no se recibe."""
+    out, t, cal = [], ctx.today, ctx.cal
+    creado, hasta = d(c.get("created_on")), despacho or t
+    edad = cal.business_days_between(creado, hasta)
+    if ctx.dias_cambio and edad > ctx.dias_cambio:
+        opciones = [f"sustituto {x['parte']} en inventario" for x in sust_disp if x["inventario"]][:2]
+        if ceva:
+            opciones.append(f"compra de {ceva['parte']} a CEVA Colombia")
+        out.append(_alert("CAMBIAR_SOLUCION", "rojo",
+                          f"En tránsito: al {fmt(hasta)} tendrá {edad} días hábiles (máximo {ctx.dias_cambio}). "
+                          "Ajustar a otra solución" + (f": {'; '.join(opciones)}." if opciones else ".")))
+    cierre = ctx.recepcion_hasta
+    if cierre and t.year == cierre.year:           # el cierre es de ese año: en enero se vuelve a recibir
+        if llegada and llegada > cierre:
+            out.append(_alert("LLEGA_TRAS_CIERRE", "rojo",
+                              f"Llega el {fmt(llegada)}, después del {fmt(cierre)} (último día de recepción): "
+                              "adelantar el envío o ajustar a otra solución."))
+        elif not llegada:
+            out.append(_alert("LLEGA_TRAS_CIERRE", "ambar",
+                              f"En tránsito sin fecha de llegada: confirmar que llega a más tardar el {fmt(cierre)}."))
+    return out
+
+
 # ---------------------------------------------------------------- enriquecimiento
 def enrich(c: dict, ctx) -> dict:
     """Agrega fechas calculadas, cruce KGB, precio, alertas y prioridad a un caso."""
@@ -245,6 +269,10 @@ def enrich(c: dict, ctx) -> dict:
             alerts.append(_alert("POSIBLE_DOBLE_COMPRA", "ambar",
                                  f"Esta parte (o su sustituto) viene en el KGB: {int(part_ref['qty'])} unid., primera llegada {fmt(d(part_ref['edd']))}."))
         alerts.extend(alertas_miami(c, ctx, compra, limite, pnorm, sustituto))
+        en_camino = not received and not inv and opt != "OH" and bool(
+            opt in ("In Transit", "Miami") or compra or match in ("guia_parte", "guia_sustituto"))
+        if en_camino:
+            alerts.extend(alertas_transito(c, ctx, llegada, despacho, sust_disp, ceva_c))
         if solucion_con_aprobacion(opt, c.get("propuesta")) and c.get("aprobacion_kam") != "Rechazada" and not c.get("reserva_sku"):
             if not c.get("sku_reemplazo"):
                 alerts.append(_alert("REEMPLAZO_SIN_SKU", "ambar", "Falta el SKU del reemplazo: sin él no se puede reservar la pieza."))
