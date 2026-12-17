@@ -77,3 +77,18 @@ def test_seleccion_en_lote_acepta_los_casos_con_unidad_por_sustituto(conn):
     assert r[keys[0]] == ({"propuesta": "Sustituto", "sku_reemplazo": "661-43090"}, None)
     assert r[keys[1]] == ({"propuesta": "Sustituto", "sku_reemplazo": "661-43090"}, None)
     assert r[keys[2]] == (None, "sin sustituto disponible")
+
+
+def test_hermanos_y_sustitutos_de_los_sustitutos_encadenados(conn):
+    """El caso que pide 43091 usa el stock de su hermano 43092 y el de un sustituto del hermano (43093, nivel 2)."""
+    conn.execute("INSERT INTO sustitutos(part_norm, sustituto, sustituto_norm, prioridad) VALUES(?,?,?,?)",
+                 ("661-43092", "661-43093", "661-43093", "R1"))
+    caso(conn, 1, "661-43091", creado="2026-12-01")
+    caso(conn, 2, "661-43091", creado="2026-12-02")
+    casos = escenario(conn, {"661-43092": 1, "661-43093": 1})                 # 43090 es el primario; no hay unidades de él
+    c1, c2 = casos["1"], casos["2"]
+    assert c1["sustitutos_oficiales"] == ["661-43090", "661-43092", "661-43093"]
+    assert c1["sustitutos_encadenados"] == {"661-43092": "661-43090", "661-43093": "661-43092"}   # cada una dice por cuál se llega
+    assert c1["inventario"] == {"parte": "661-43092", "via": "sustituto"}      # primero la de nivel 1
+    assert c2["inventario"] == {"parte": "661-43093", "via": "sustituto"}      # y el siguiente caso toma la de nivel 2
+    assert [(x["parte"], x["via"]) for x in c1["sustitutos_disponibles"]] == [("661-43092", "661-43090")]

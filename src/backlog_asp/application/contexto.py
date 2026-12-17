@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from ..domain.calendario import Calendar, d, iso, today
 from ..domain.casos import enrich
+from ..domain import sustitutos
 from ..domain.partes import norm_part, leer_equipo
 from . import ceva, inventario
 
@@ -38,11 +39,15 @@ _CONSULTAS = [
 
 class Context:
     def sustitutos(self, pnorm: str) -> list:
-        """Sustitutos oficiales de una parte (norm), en orden de prioridad: [{parte, norm, prioridad}].
+        """Sustitutos oficiales de una parte (norm), encadenados: [{parte, norm, prioridad, nivel, via}].
 
         Solo salen del listado oficial de Apple (SOW 6.1.8): sin listado cargado no hay sustitutos, y el sustituto
-        del Parts Data no se usa nunca."""
-        return self.sust_por_parte.get(pnorm, [])
+        del Parts Data no se usa nunca. El listado vale en los dos sentidos y se encadena (ver domain/sustitutos):
+        todos los sustitutos de un primario se sustituyen entre sí y a los sustitutos de cada uno."""
+        cadenas = self.__dict__.setdefault("_cadenas", {})
+        if pnorm not in cadenas:
+            cadenas[pnorm] = sustitutos.encadenar(self.sust_por_parte, pnorm)
+        return cadenas[pnorm]
 
     def descripcion(self, parte):
         """Descripción del número de parte según los maestros: primero el número exacto (con su prefijo) y luego sin él."""
@@ -105,14 +110,9 @@ class Context:
         for p in self.parts.values():
             self.parts_norm.setdefault(p["part_norm"], p)
         # Listado oficial de sustitutos (R1, R2...): única fuente de sustitutos (SOW 6.1.8)
-        self.sust_por_parte = defaultdict(list)
-        for r in f["sustitutos"]:
-            self.sust_por_parte[r["part_norm"]].append({"parte": r["sustituto"], "norm": r["sustituto_norm"], "prioridad": r["prioridad"]})
-        # Vale en los dos sentidos: el primario también sirve cuando el caso pide el sustituto. Van después de los directos
-        for r in f["sustitutos"]:
-            inversos = self.sust_por_parte[r["sustituto_norm"]]
-            if all(x["norm"] != r["part_norm"] for x in inversos):
-                inversos.append({"parte": r["part_norm"], "norm": r["part_norm"], "prioridad": r["prioridad"]})
+        self._cadenas = {}
+        self.sust_por_parte = sustitutos.vecinos((r["part_norm"], r["sustituto"], r["sustituto_norm"], r["prioridad"])
+                                                 for r in f["sustitutos"])
         self.lista_oficial = bool(f["sustitutos"])
         self.arrivals = {r["tracking"]: r["arrived_on"] for r in f["arrivals"]}
 

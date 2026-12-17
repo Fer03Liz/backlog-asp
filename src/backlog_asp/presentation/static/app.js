@@ -291,7 +291,7 @@ function letreros(c) {
   const sust = c.sustitutos_disponibles || [];
   const asignado = !!(c.inventario && c.inventario.via === 'sustituto');     // su unidad de inventario es de un sustituto
   if ((!c.inventario || asignado) && sust.length) {
-    out.push({ tipo: 'sustituto', titulo: LETREROS.sustituto, detalle: (asignado ? `Unidad de inventario propio asignada a este caso: ${c.sustituto_asignado}. ` : '') + sust.map((x) => `${x.parte}: ${[
+    out.push({ tipo: 'sustituto', titulo: LETREROS.sustituto, detalle: (asignado ? `Unidad de inventario propio asignada a este caso: ${c.sustituto_asignado}. ` : '') + sust.map((x) => `${nombreSustituto(c, x.parte)}: ${[
       x.inventario ? `${x.inventario} en inventario` : null,
       x.transito ? `${x.transito} en tránsito (llega ${fecha(x.transito_edd)})` : null,
       x.ceva ? `${x.ceva} en CEVA` : null,
@@ -553,7 +553,7 @@ async function abrirDetalle(key) {
     dato('Notas', c.notes_jenny || '—'),
     c.subs_clasif.length ? dato('Partes en los comentarios', c.subs_clasif.map((x) => `${x.parte} (${x.tipo === 'sustituto' ? 'sustituto oficial' : 'reemplazo: requiere aprobación de la ACM'})`).join('; ')) : null,
     dato('Parte', `${c.assembly} ${c.description || ''}`),
-    dato('Sustitutos oficiales', c.sustitutos_oficiales.length ? c.sustitutos_oficiales.join(', ') : 'No tiene en el listado'),
+    dato('Sustitutos oficiales', c.sustitutos_oficiales.length ? c.sustitutos_oficiales.map((p) => nombreSustituto(c, p)).join(', ') : 'No tiene en el listado'),
     dato('Equipo', c.product_description || c.material_desc || '—'),
     dato('Garantía', `${c.warranty || '—'} (${c.tipo_precio})`),
     S.me.ver_precios ? dato('Valor (stocking)', dinero(c.precio, c.moneda)) : null,
@@ -1592,6 +1592,12 @@ function bloqueSoluciones(c, key, editable) {
   return caja;
 }
 
+// Un sustituto que se alcanza a través de otro (cadena del listado de Apple) se muestra con esa parte: «P (vía Q)».
+function nombreSustituto(c, p) {
+  const via = (c.sustitutos_encadenados || {})[p];
+  return via ? `${p} (vía ${via})` : p;
+}
+
 // Sustitutos oficiales: misma parte, fit y función, otro número de parte. No los aprueba Apple (a diferencia de los reemplazos).
 function bloqueSustitutos(c, key, editable) {
   const disp = Object.fromEntries((c.sustitutos_disponibles || []).map((x) => [x.parte, x]));
@@ -1599,7 +1605,7 @@ function bloqueSustitutos(c, key, editable) {
   const filas = c.sustitutos_oficiales.map((p) => {
     const x = disp[p] || { inventario: 0, transito: 0, ceva: 0, open_orders: null };
     return h('tr', { class: elegido === p ? 'elegido' : '' },
-      h('td', {}, h('b', {}, p)), h('td', { class: 'num' }, x.inventario), h('td', { class: 'num' }, x.transito ? `${x.transito} (llega ${fecha(x.transito_edd)})` : 0),
+      h('td', {}, h('b', {}, p), (c.sustitutos_encadenados || {})[p] ? h('span', { class: 'sub' }, ` vía ${c.sustitutos_encadenados[p]}`) : null), h('td', { class: 'num' }, x.inventario), h('td', { class: 'num' }, x.transito ? `${x.transito} (llega ${fecha(x.transito_edd)})` : 0),
       h('td', { class: 'num' }, x.ceva), h('td', {}, x.open_orders ? fecha(x.open_orders) : '—'),
       h('td', {}, editable && elegido !== p ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => {
         await api('PATCH', `/api/cases/${encodeURIComponent(key)}`, { propuesta: 'Sustituto', sku_reemplazo: p });
