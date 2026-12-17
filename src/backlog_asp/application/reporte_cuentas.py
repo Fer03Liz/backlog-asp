@@ -1,8 +1,11 @@
-"""Reporte diario por cuenta: las reparaciones de todas sus tiendas con la EDD que asignamos, en Excel, como
-página HTML o como correo (uno por cuenta, con la tabla en el cuerpo y el Excel adjunto).
+"""Reporte diario por cuenta (sold-to): las reparaciones de todas sus tiendas con la EDD que asignamos, en Excel, como
+página HTML o como correo. Es el único correo diario a los clientes: sale uno por cuenta (uno para Mac Center, uno para
+iShop...), con la tabla en el cuerpo y un Excel adjunto, ya no uno por ship-to.
 
-La EDD es la misma fecha del correo diario y del Backlog a Apple (despacho confirmado o estimado; nunca la EDD del
-KGB ni la ETA de Apple tal cual). No lleva precios, PO ni datos internos (motivo, comentarios).
+El Excel adjunto es el Backlog en la plantilla de Apple (application/reporte_ingram.py) con las líneas de la cuenta,
+más una hoja con lo despachado desde el último día hábil. La EDD es la misma fecha del correo y del Backlog a Apple
+(despacho confirmado o estimado; nunca la EDD del KGB ni la ETA de Apple tal cual). No lleva precios, PO ni datos
+internos (motivo, comentarios, observaciones).
 """
 import html
 import io
@@ -11,13 +14,14 @@ import re
 import unicodedata
 import zipfile
 from collections import defaultdict
+from datetime import date
 from email import message_from_bytes, policy
 
 from ..domain.calendario import d, fmt, iso
 from ..domain.cuentas import cuentas
 from ..domain.errores import ErrorNegocio
 from ..infrastructure import correo_smtp
-from . import contexto, correos, correos_apple
+from . import contexto, correos, correos_apple, reporte_ingram
 from .auditoria import audit, now_iso
 from .correos import grupo_tienda, parametros_tienda
 from .reportes import SITUACION, _fecha_tienda, _valor
@@ -40,7 +44,8 @@ def _base(c) -> dict:
 
 
 def armar(conn, ctx) -> dict:
-    """{cuenta: {"pendientes": [...], "despachadas": [...]}}, en orden alfabético."""
+    """{cuenta: {"pendientes": [...], "despachadas": [...], "plantilla": [...]}}, en orden alfabético. `plantilla` son las
+    filas del Excel (plantilla de Apple, sin datos internos): lo pendiente y lo ya despachado que Apple aún lista."""
     casos = contexto.load_cases(conn, ctx, include_closed=True, closed_days=10)
     nombres = {c["ship_to"]: c.get("list_name") or "" for c in casos if c.get("ship_to")}
     # La marca y el dominio se miran también en las tiendas del archivo que hoy no tienen casos
@@ -50,11 +55,13 @@ def armar(conn, ctx) -> dict:
 
     td, horizonte = parametros_tienda(ctx)
     desde = iso(ctx.cal.prev_business_before(ctx.today))
-    out = defaultdict(lambda: {"pendientes": [], "despachadas": []})
+    out = defaultdict(lambda: {"pendientes": [], "despachadas": [], "plantilla": []})
     for c in casos:
         cuenta = de.get(c.get("ship_to"))
         if not cuenta:
             continue
+        if c["pendiente"] or (c["finalizado"] and c.get("source_status") != "cerrado"):
+            out[cuenta]["plantilla"].append(reporte_ingram.fila(c, ctx, td, horizonte, interno=False))
         if c["finalizado"]:
             if c["finalizado"][:10] >= desde:
                 out[cuenta]["despachadas"].append({**_base(c), "Parte enviada": c.get("sku_reemplazo") or c.get("assembly"),
@@ -69,13 +76,14 @@ def armar(conn, ctx) -> dict:
                                               # fecha que queda como comunicada al enviar (igual que en el correo por tienda)
                                               "_key": c["key_notif"], "_comunicar": c["fecha_cliente"] if situacion == "fecha" else None})
     for g in out.values():
-        for filas in g.values():
-            filas.sort(key=lambda r: (r["Tienda"] or "", r["Notificación"] or "", r["Línea"] or 0))
+        for clave in ("pendientes", "despachadas"):
+            g[clave].sort(key=lambda r: (r["Tienda"] or "", r["Notificación"] or "", r["Línea"] or 0))
+        g["plantilla"].sort(key=lambda r: (r["Created_on"] or "", r["Key_Notif"]))
     return dict(sorted(out.items()))
 
 
 def _tiendas(g: dict) -> list:
-    return sorted({r["Ship-to"] for f in g.values() for r in f})
+    return sorted({r["Ship-to"] for clave in ("pendientes", "despachadas") for r in g[clave]})
 
 
 def _destinatarios(conn, ctx, ship_tos: list) -> tuple:
@@ -103,43 +111,47 @@ def resumen(conn, ctx) -> list:
     return out
 
 
-def _excel(g: dict) -> bytes:
-    from openpyxl import Workbook
+def _hoja_despachadas(ws, cols, filas):
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
 
+    ws.append([t for t, _, _ in cols])
+    for f in filas:
+        ws.append([_valor(f.get(t), tipo) for t, tipo, _ in cols])
+    for n, (_, tipo, ancho) in enumerate(cols, start=1):
+        letra = get_column_letter(n)
+        ws.column_dimensions[letra].width = ancho
+        if tipo == "fecha":
+            for cell in ws[letra][1:]:
+                cell.number_format = "dd/mm/yyyy"
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F3A5F")
+        cell.alignment = Alignment(vertical="center", wrap_text=True)
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{len(filas) + 1}"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+
+def _excel(g: dict) -> bytes:
+    """Hoja «Backlog» en la plantilla de Apple (sin datos internos) y, si hubo despachos recientes, «Despachadas»."""
+    from openpyxl import Workbook
+
     wb = Workbook()
-    for i, (titulo, cols, filas) in enumerate((("Reparaciones", PENDIENTES, g["pendientes"]),
-                                                ("Despachadas", DESPACHADAS, g["despachadas"]))):
-        ws = wb.active if i == 0 else wb.create_sheet()
-        ws.title = titulo
-        ws.append([t for t, _, _ in cols])
-        for f in filas:
-            ws.append([_valor(f.get(t), tipo) for t, tipo, _ in cols])
-        for n, (_, tipo, ancho) in enumerate(cols, start=1):
-            letra = get_column_letter(n)
-            ws.column_dimensions[letra].width = ancho
-            if tipo == "fecha":
-                for cell in ws[letra][1:]:
-                    cell.number_format = "dd/mm/yyyy"
-        for cell in ws[1]:
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="1F3A5F")
-            cell.alignment = Alignment(vertical="center", wrap_text=True)
-        ws.freeze_panes = "A2"
-        ws.auto_filter.ref = f"A1:{get_column_letter(len(cols))}{len(filas) + 1}"
-        ws.page_setup.orientation = "landscape"
-        ws.page_setup.fitToWidth, ws.page_setup.fitToHeight = 1, 0
-        ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws = wb.active
+    ws.title = "Backlog"
+    reporte_ingram.hoja_backlog(ws, g["plantilla"])
+    if g["despachadas"]:
+        _hoja_despachadas(wb.create_sheet("Despachadas"), DESPACHADAS, g["despachadas"])
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
 
 
 def _archivo(cuenta: str, fecha: str) -> str:
-    base = unicodedata.normalize("NFKD", cuenta).encode("ascii", "ignore").decode()   # el encabezado HTTP es ASCII
-    base = re.sub(r"[^A-Za-z0-9]+", "_", base).strip("_") or "cuenta"
-    return f"Reparaciones_{base}_{fecha}.xlsx"
+    return reporte_ingram.nombre_archivo(date.fromisoformat(fecha), cuenta)
 
 
 def descargar(conn, user, ctx, cuenta: str | None = None) -> tuple:
@@ -189,7 +201,8 @@ def _tabla(titulo: str, columnas: list, filas: list) -> tuple:
 
 def _correo(conn, ctx, cuenta: str, g: dict, firma: str) -> dict:
     para, cc = _destinatarios(conn, ctx, _tiendas(g))
-    intro = f"Buenos días,\n\nEste es el estado de sus reparaciones al {fmt(ctx.today)}. El mismo detalle va en el Excel adjunto."
+    intro = (f"Buenos días,\n\nEste es el estado de sus reparaciones al {fmt(ctx.today)}. "
+             "El Excel adjunto trae todas las líneas de la cuenta, con la fecha de despacho estimada (New ETA Ingram).")
     if any(f["Estado"] == SITUACION["confirmar"] for f in g["pendientes"]):
         intro += ("\n\nHay reemplazos aprobados por Apple que necesitan la confirmación de su cliente: "
                   "por favor respondan este correo.")
