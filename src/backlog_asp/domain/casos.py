@@ -131,15 +131,24 @@ def enrich(c: dict, ctx) -> dict:
     inv = ctx.inv_asignado.get(c.get("key_notif"))  # unidad de inventario propio asignada
     ceva_c = getattr(ctx, "ceva_asignado", {}).get(c.get("key_notif"))   # unidad que CEVA Colombia nos puede vender
     # Sustitutos oficiales (misma parte, fit y función; no los aprueba Apple) que tenemos, vienen o podemos comprar
-    sust_disp = []
+    # Del inventario cuenta lo que queda libre tras repartirlo entre los casos, más la unidad que ya es de este caso por
+    # sustituto: así el caso con unidad asignada sigue con su letrero y el que se quedó sin unidad no ve stock ajeno.
+    libre = getattr(ctx, "inv_libre", None)
+    if libre is None:
+        libre = ctx.inv_por_parte
+    propia = inv["parte"] if inv and inv.get("via") == "sustituto" else None
+    sust_disp, sust_repartido = [], []
     for x in oficiales:
         n = x["norm"]
         kgb_x = ctx.kgb_by_part.get(n)
-        fila = {"parte": x["parte"], "prioridad": x["prioridad"], "inventario": int(ctx.inv_por_parte.get(n, 0) or 0),
+        fila = {"parte": x["parte"], "prioridad": x["prioridad"], "inventario": int(libre.get(n, 0) or 0) + (1 if n == propia else 0),
                 "transito": int(kgb_x["qty"]) if kgb_x else 0, "transito_edd": kgb_x["edd"] if kgb_x else None,
                 "open_orders": ctx.oo_llegada.get(n), "ceva": int(getattr(ctx, "ceva_por_parte", {}).get(n, 0) or 0)}
         if fila["inventario"] or fila["transito"] or fila["open_orders"] or fila["ceva"]:
             sust_disp.append(fila)
+        elif ctx.inv_por_parte.get(n):             # hay unidades, pero ya son de casos con más prioridad
+            sust_repartido.append({"parte": x["parte"], "qty": int(ctx.inv_por_parte[n])})
+    sust_asignado = next((x["parte"] for x in oficiales if x["norm"] == propia), None) if propia else None
 
     # CEVA tiene la parte o un sustituto, pero las unidades ya se repartieron entre casos más antiguos
     ceva_repartido = []
@@ -403,6 +412,8 @@ def enrich(c: dict, ctx) -> dict:
         "sustitutos_oficiales": [x["parte"] for x in oficiales],
         "sustitutos_disponibles": sust_disp,
         "sustituto_disponible": bool(sust_disp),
+        "sustituto_asignado": sust_asignado,
+        "sustitutos_repartidos": sust_repartido,
         "cambio_color": [x["parte"] for x in cambio_color],
         "logic_board": logic,
         "color_no_coincide": bool(color_mal),
