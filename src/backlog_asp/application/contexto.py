@@ -3,6 +3,7 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 
 from ..domain.calendario import Calendar, d, iso, today
+from ..domain import soldto as regla_soldto
 from ..domain.casos import enrich
 from ..domain.partes import norm_part, leer_equipo
 from . import ceva, inventario
@@ -20,6 +21,8 @@ _CONSULTAS = [
     ("arrivals", "SELECT tracking, arrived_on FROM guide_arrivals"),
     ("shipto", "SELECT * FROM shipto"),
     ("alias", "SELECT ship_to, ship_to_archivo FROM shipto_alias"),
+    ("soldto", "SELECT numero, nombre, sap_id, claves FROM soldto ORDER BY numero"),
+    ("soldto_tienda", "SELECT ship_to, soldto FROM shipto_soldto"),
     ("miami", "SELECT * FROM miami_purchases WHERE estado='Comprada' ORDER BY id"),
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
@@ -43,6 +46,15 @@ class Context:
         Solo salen del listado oficial de Apple (SOW 6.1.8): sin listado cargado no hay sustitutos, y el sustituto
         del Parts Data no se usa nunca."""
         return self.sust_por_parte.get(pnorm, [])
+
+    def soldto_de(self, ship_to, nombre=None) -> dict | None:
+        """{numero, nombre, sap_id} del soldto de la tienda, o None si no se puede decidir sin adivinar."""
+        clave = (ship_to, nombre)
+        if clave not in self._soldto_cache:
+            nombres = [n for n in (nombre, (self.shipto.get(ship_to) or {}).get("name")) if n]
+            numero = regla_soldto.resolver(nombres, list(self.soldtos.values()), self.soldto_manual.get(ship_to))
+            self._soldto_cache[clave] = self.soldtos.get(numero)
+        return self._soldto_cache[clave]
 
     def descripcion(self, parte):
         """Descripción del número de parte según los maestros: primero el número exacto (con su prefijo) y luego sin él."""
@@ -122,6 +134,11 @@ class Context:
             if r["ship_to"] not in self.shipto and r["ship_to_archivo"] in self.shipto:
                 self.shipto[r["ship_to"]] = {**self.shipto[r["ship_to_archivo"]], "ship_to": r["ship_to"],
                                              "asociada_a": r["ship_to_archivo"]}
+
+        # Soldto (cliente de Ingram y su SAP ID): la asignación manual manda; si no, el nombre de la tienda decide
+        self.soldtos = {r["numero"]: dict(r) for r in f["soldto"]}
+        self.soldto_manual = {r["ship_to"]: r["soldto"] for r in f["soldto_tienda"]}
+        self._soldto_cache = {}
 
         self.inv_desc = {}
         for r in f["inv"]:

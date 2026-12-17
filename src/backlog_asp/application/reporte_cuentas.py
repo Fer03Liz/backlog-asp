@@ -2,6 +2,9 @@
 página HTML o como correo. Es el único correo diario a los clientes: sale uno por cuenta (uno para Mac Center, uno para
 iShop...), con la tabla en el cuerpo y un Excel adjunto, ya no uno por ship-to.
 
+La cuenta es el soldto de Ingram (nombre y SAP ID, domain/soldto.py). La tienda que no se puede asignar a un soldto sin
+adivinar queda en una cuenta por marca y dominio de su correo, marcada «sin soldto» para que se asigne en Contactos.
+
 El Excel adjunto es el Backlog en la plantilla de Apple (application/reporte_ingram.py) con las líneas de la cuenta,
 más una hoja con lo despachado desde el último día hábil. La EDD es la misma fecha del correo y del Backlog a Apple
 (despacho confirmado o estimado; nunca la EDD del KGB ni la ETA de Apple tal cual). No lleva precios, PO ni datos
@@ -51,11 +54,19 @@ def armar(conn, ctx) -> dict:
     # La marca y el dominio se miran también en las tiendas del archivo que hoy no tienen casos
     for s, info in ctx.shipto.items():
         nombres.setdefault(s, info.get("name") or "")
+    # La cuenta es el soldto de Ingram (nombre y SAP ID); la tienda que no se pudo asignar a uno sin adivinar sigue
+    # agrupándose por marca y dominio del correo, como antes, y sale «sin soldto» para que se revise
     de = cuentas(nombres, {s: (ctx.shipto.get(s) or {}).get("cliente") for s in nombres})
+    soldto_de = {}
+    for s in nombres:
+        sold = ctx.soldto_de(s, nombres[s])
+        if sold:
+            de[s] = sold["nombre"]
+            soldto_de[sold["nombre"]] = sold
 
     td, horizonte = parametros_tienda(ctx)
     desde = iso(ctx.cal.prev_business_before(ctx.today))
-    out = defaultdict(lambda: {"pendientes": [], "despachadas": [], "plantilla": []})
+    out = defaultdict(lambda: {"pendientes": [], "despachadas": [], "plantilla": [], "soldto": None})
     for c in casos:
         cuenta = de.get(c.get("ship_to"))
         if not cuenta:
@@ -75,7 +86,8 @@ def armar(conn, ctx) -> dict:
                                               "Reemplazo": sku, "EDD": edd, "Tipo de EDD": TIPO_EDD[tipo],
                                               # fecha que queda como comunicada al enviar (igual que en el correo por tienda)
                                               "_key": c["key_notif"], "_comunicar": c["fecha_cliente"] if situacion == "fecha" else None})
-    for g in out.values():
+    for k, g in out.items():
+        g["soldto"] = soldto_de.get(k)
         for clave in ("pendientes", "despachadas"):
             g[clave].sort(key=lambda r: (r["Tienda"] or "", r["Notificación"] or "", r["Línea"] or 0))
         g["plantilla"].sort(key=lambda r: (r["Created_on"] or "", r["Key_Notif"]))
@@ -106,8 +118,9 @@ def resumen(conn, ctx) -> list:
     for k, g in armar(conn, ctx).items():
         ship_tos = _tiendas(g)
         para, cc = _destinatarios(conn, ctx, ship_tos)
-        out.append({"cuenta": k, "tiendas": len(ship_tos), "pendientes": len(g["pendientes"]),
-                    "despachadas": len(g["despachadas"]), "para": para, "cc": cc})
+        sold = g["soldto"] or {}
+        out.append({"cuenta": k, "sap_id": sold.get("sap_id"), "sin_soldto": not sold, "tiendas": len(ship_tos),
+                    "pendientes": len(g["pendientes"]), "despachadas": len(g["despachadas"]), "para": para, "cc": cc})
     return out
 
 
@@ -201,7 +214,8 @@ def _tabla(titulo: str, columnas: list, filas: list) -> tuple:
 
 def _correo(conn, ctx, cuenta: str, g: dict, firma: str) -> dict:
     para, cc = _destinatarios(conn, ctx, _tiendas(g))
-    intro = (f"Buenos días,\n\nEste es el estado de sus reparaciones al {fmt(ctx.today)}. "
+    sap = (g["soldto"] or {}).get("sap_id")
+    intro = (f"Buenos días,\n\nEste es el estado de las reparaciones de {cuenta}{f' (SAP ID {sap})' if sap else ''} al {fmt(ctx.today)}. "
              "El Excel adjunto trae todas las líneas de la cuenta, con la fecha de despacho estimada (New ETA Ingram).")
     if any(f["Estado"] == SITUACION["confirmar"] for f in g["pendientes"]):
         intro += ("\n\nHay reemplazos aprobados por Apple que necesitan la confirmación de su cliente: "
@@ -210,7 +224,7 @@ def _correo(conn, ctx, cuenta: str, g: dict, firma: str) -> dict:
                                                             ("Despachadas", DESPACHADAS, g["despachadas"])) if filas]
     cierre = f"Saludos,\n{firma}"
     return {"cuenta": cuenta, "email": para, "cc": cc,
-            "subject": f"Estado de sus reparaciones – {cuenta} – {fmt(ctx.today)}",
+            "subject": f"Estado de sus reparaciones – {cuenta}{f' – SAP {sap}' if sap else ''} – {fmt(ctx.today)}",
             "body": "\n\n".join([intro, *(t for t, _ in tablas), cierre]),
             "html": correos_apple._html_doc(correos_apple._parrafos(intro) + "".join(h for _, h in tablas)
                                             + correos_apple._parrafos(cierre))}

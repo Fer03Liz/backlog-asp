@@ -843,7 +843,7 @@ async function panelReporteCuentas() {
     const cc = h('input', { type: 'text', value: c.cc || '', placeholder: 'Opcional' });
     const datos = () => ({ cuenta: c.cuenta, para: para.value, cc: cc.value });
     return h('details', {},
-      h('summary', {}, h('b', {}, c.cuenta), ` | ${c.tiendas} tiendas | ${c.pendientes} líneas pendientes | ${c.despachadas} despachadas${c.para ? '' : ' | sin correo'}`),
+      h('summary', {}, h('b', {}, c.cuenta), c.sap_id ? ` | SAP ${c.sap_id}` : '', c.sin_soldto ? h('span', { class: 'badge', title: 'No se pudo asignar a un soldto por el nombre de la tienda: asígnelo en Contactos' }, 'sin soldto') : null, ` | ${c.tiendas} tiendas | ${c.pendientes} líneas pendientes | ${c.despachadas} despachadas${c.para ? '' : ' | sin correo'}`),
       h('label', { class: 'campo' }, 'Para', para),
       h('label', { class: 'campo' }, 'CC', cc),
       h('div', { class: 'acciones' },
@@ -866,7 +866,7 @@ async function panelReporteCuentas() {
         }) }, 'Enviar correo') : null));
   };
   return h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por cuenta'),
-    h('p', {}, 'Un solo correo por cuenta (sold-to) con las reparaciones de todas sus tiendas y la EDD que asignamos; ya no se envía un correo por tienda. Lleva adjunto un Excel en la plantilla de Apple (Backlog_Ingram) con las líneas de la cuenta, sin precios, PO ni datos internos. La cuenta se toma del dominio del correo de la tienda: revise la lista y los destinatarios antes de enviar.'),
+    h('p', {}, 'Un solo correo por cuenta (sold-to) con las reparaciones de todas sus tiendas y la EDD que asignamos; ya no se envía un correo por tienda. Lleva adjunto un Excel en la plantilla de Apple (Backlog_Ingram) con las líneas de la cuenta, sin precios, PO ni datos internos. La cuenta es el soldto de Ingram (con su SAP ID); las tiendas que no se pudieron asignar a uno salen como «sin soldto» y se asignan en Contactos. Revise la lista y los destinatarios antes de enviar.'),
     r.cuentas.length ? h('div', {},
       h('div', { class: 'barra' },
         h('p', { class: 'resumen' }, h('b', {}, r.cuentas.length), ' cuentas'),
@@ -1907,6 +1907,45 @@ async function panelAliasTiendas() {
   return caja;
 }
 
+// Soldto de cada tienda: el cliente de Ingram con su SAP ID. El correo y el reporte salen por soldto.
+async function panelSoldto() {
+  const r = await api('GET', '/api/soldto');
+  const caja = h('div', { class: 'panel' });
+  const repintar = async (msg) => { if (msg) aviso(msg); caja.replaceWith(await panelSoldto()); };
+  const esAdmin = S.me.role === 'admin';
+  const ORIGEN = { manual: 'Asignada a mano', nombre: 'Por el nombre', ambiguo: 'El nombre calza con varios', sin: 'Sin soldto' };
+  caja.append(h('h2', {}, 'Soldto de las tiendas'),
+    h('p', {}, 'El soldto es el cliente de Ingram (con su SAP ID de cuentas por cobrar) al que pertenece cada ship-to. El reporte a Apple lleva su nombre y SAP ID, y el correo diario sale uno por soldto. La tienda se asigna sola cuando su nombre trae las palabras clave de un solo soldto; si no, se asigna aquí. Nunca se adivina: una tienda sin soldto sale aparte.'),
+    r.sin_soldto ? h('p', { class: 'nota' }, `${r.sin_soldto} tiendas sin soldto.`) : null,
+    h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, ['No.', 'Soldto', 'SAP ID (AR)', 'Palabras clave del nombre de la tienda', 'Tiendas', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, [...r.soldtos, { numero: '', nombre: '', sap_id: '', claves: '', tiendas: '' }].map((x) => {
+        const f = { numero: h('input', { type: 'number', min: 1, value: x.numero, size: 4, disabled: !esAdmin || x.numero !== '' }),
+          nombre: h('input', { value: x.nombre, maxlength: 200, size: 34, disabled: !esAdmin }),
+          sap: h('input', { value: x.sap_id || '', maxlength: 60, size: 14, disabled: !esAdmin }),
+          claves: h('input', { value: x.claves || '', maxlength: 300, size: 30, disabled: !esAdmin, placeholder: 'MAC CENTER|MACCENTER' }) };
+        return h('tr', {}, h('td', {}, f.numero), h('td', {}, f.nombre), h('td', {}, f.sap), h('td', {}, f.claves),
+          h('td', { class: 'num' }, x.tiendas), h('td', {}, esAdmin ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+            if (!f.numero.value) throw new Error('Escriba el número del soldto.');
+            await api('PUT', `/api/soldto/${f.numero.value}`, { nombre: f.nombre.value, sap_id: f.sap.value, claves: f.claves.value });
+            await repintar('Soldto guardado.');
+          }) }, x.numero === '' ? 'Agregar' : 'Guardar') : null));
+      }))),
+    h('h2', { class: 'separado' }, `Tiendas del backlog (${r.tiendas.length})`),
+    h('div', { class: 'marco' }, h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, ['Tienda', 'Ship-to', 'Abiertos', 'Soldto', 'Cómo salió', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, r.tiendas.map((t) => {
+        const sel = h('select', { class: 'solo', onchange: intentar(async (ev) => {
+          if (ev.target.value) { await api('POST', '/api/soldto/asignar', { ship_to: t.ship_to, soldto: Number(ev.target.value) }); await repintar('Soldto asignado.'); }
+          else { await api('DELETE', `/api/soldto/asignar/${encodeURIComponent(t.ship_to)}`); await repintar('Asignación manual quitada.'); }
+        }) }, h('option', { value: '' }, t.origen === 'manual' ? '— Volver a decidir por el nombre —' : '— Sin soldto —'),
+        r.soldtos.map((s) => h('option', { value: s.numero, selected: s.numero === t.soldto }, `${s.nombre} (${s.sap_id || 's/ SAP'})`)));
+        return h('tr', {}, h('td', {}, t.nombre || '—'), h('td', {}, t.ship_to), h('td', { class: 'num' }, t.abiertos), h('td', {}, sel),
+          h('td', {}, t.soldto ? ORIGEN[t.origen] : h('span', { class: 'badge' }, ORIGEN[t.origen])), h('td', {}));
+      })))));
+  return caja;
+}
+
 // ------------------------------------------------------------------ cargas
 async function pintarCargas() {
   const v = vaciar($('#v-cargas'));
@@ -2093,6 +2132,7 @@ async function pintarContactos() {
     h('p', {}, 'Cada contacto es un correo de una tienda, en Para o en CC. El correo diario de la tienda (pestaña Correos) suma estos contactos al correo que ya viene del archivo de tiendas. Un contacto inactivo no recibe correos.'),
     sinContacto ? h('p', { class: 'nota' }, `${sinContacto} tiendas con casos abiertos todavía no tienen contactos aquí.`) : null));
   if (puede) v.append(await panelAliasTiendas());
+  if (puede) v.append(await panelSoldto());
   if (puede) {
     const f = {
       tienda: h('input', { list: 'tiendas-contactos', placeholder: 'Escriba para buscar la tienda', size: 34, autocomplete: 'off' }),

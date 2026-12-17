@@ -19,6 +19,7 @@ TITULOS_APPLE = ["Soldto", "Notifctn", "Line_item", "Key_Notif", "Assembly", "De
                  "Comments", "Aging", "Notes", "FLAG Resolution (Initial)", "Ingram Status", "New ETA Ingram", "Diff ETA (Days)",
                  "ETA Delay Reason", "Missed Reason", "Aging Repair (Ingram)", "FLAG Resolution (Ingram)", "Last Updated",
                  "Observations / Action Plan"]
+CON_SOLDTO = TITULOS_APPLE + ["Soldto Name", "SAP ID (AR)"]     # después de la plantilla (A–AH): el cliente y su SAP ID
 
 
 @pytest.fixture()
@@ -46,7 +47,7 @@ def libro(data):
 
 
 def test_columnas_son_las_de_la_plantilla_de_apple():
-    assert reporte_ingram.TITULOS == TITULOS_APPLE
+    assert reporte_ingram.TITULOS == CON_SOLDTO and reporte_ingram.TITULOS[:34] == TITULOS_APPLE
     assert [reporte_ingram._letra(t) for t in ("Option", "Aging", "FLAG Resolution (Initial)", "New ETA Ingram", "Diff ETA (Days)",
                                                "Aging Repair (Ingram)", "FLAG Resolution (Ingram)", "Observations / Action Plan")] \
         == ["T", "W", "Y", "AA", "AB", "AE", "AF", "AH"]
@@ -138,14 +139,14 @@ def test_filas_y_excel_de_la_plantilla(conn):
     wb = libro(reporte_ingram.excel(rows, participacion_motivos=reportes.participacion(rows)))
     assert wb.sheetnames == ["Summary & Instructions", "Backlog", "Participación por motivo"]
     ws = wb["Backlog"]
-    assert [c.value for c in ws[1]] == TITULOS_APPLE
+    assert [c.value for c in ws[1]] == CON_SOLDTO
     assert ws["A2"].value == 1919847 and ws["B2"].value == 1 and ws["D2"].value == "00000001|01"
     assert ws["Y2"].value == '=IF(T2="To be Defined","🔴",IF(W2>25,"🔴",IF(W2>20,"🟡","🟢")))'
     assert ws["AB2"].value == '=IF(OR(AA2="",U2=""),"",AA2-U2)' and ws["AE2"].value == '=IF(AA2="","",AA2-G2)'
     assert ws["AF3"].value.startswith('=IF(AA3="","⚪"') and ws["AF3"].value.endswith('"🟢"))))')
     assert ws["G2"].value.date() == date(2026, 12, 9) and ws["G2"].number_format == "mm/dd/yy"
     assert ws["U2"].value.date() == date(2026, 12, 18)
-    assert ws.freeze_panes == "E2" and ws.auto_filter.ref == "A1:AH4"
+    assert ws.freeze_panes == "E2" and ws.auto_filter.ref == "A1:AJ4"
     validaciones = {str(v.sqref): v.formula1 for v in ws.data_validations.dataValidation}
     assert "Dispatched" in validaciones["Z2:Z1000"] and "Customs / Import Delay" in validaciones["AC2:AC1000"]
     assert "Demand_Increased / TSL=0" in validaciones["AD2:AD1000"]
@@ -179,7 +180,7 @@ def test_reporte_backlog_de_la_pagina_es_la_plantilla(conn):
     caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER DOS", extra={"finalizado": "2026-12-14"})
     conn.commit()
     rep = reportes.generar(conn, "backlog")
-    assert [c["titulo"] for c in rep["columnas"]] == TITULOS_APPLE and rep["total"] == 2
+    assert [c["titulo"] for c in rep["columnas"]] == CON_SOLDTO and rep["total"] == 2
     assert rep["resumen"][0]["Lines"] == 1 and rep["resumen"][0]["Reason"] == "Back order"       # participación por motivo sigue
     assert any("Missed Reason" in a for a in rep["advertencias"])
     data, nombre = reportes.descargar(conn, USUARIO, "backlog")
@@ -213,27 +214,27 @@ def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
     conn.commit()
     ctx = contexto.Context(conn)
     grupos = reporte_cuentas.armar(conn, ctx)
-    assert list(grupos) == ["ISHOP", "MAC CENTER"]
-    assert [f["Notifctn"] for f in grupos["MAC CENTER"]["plantilla"]] == ["1", "2"]
-    assert [f["Ship_to"] for f in grupos["MAC CENTER"]["plantilla"]] == ["1923001", "1923002"]
-    assert {f["Ship_to"] for f in grupos["ISHOP"]["plantilla"]} == {"1923003"}
-    assert [f["Ingram Status"] for f in grupos["ISHOP"]["plantilla"]] == ["New Line in Progress", "Dispatched"]
-    assert reporte_cuentas._tiendas(grupos["MAC CENTER"]) == ["1923001", "1923002"]
+    assert list(grupos) == ["ISHOP COLOMBIA SAS", "MAC CENTER COLOMBIA SAS"]
+    assert [f["Notifctn"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1", "2"]
+    assert [f["Ship_to"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1923001", "1923002"]
+    assert {f["Ship_to"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]} == {"1923003"}
+    assert [f["Ingram Status"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]] == ["New Line in Progress", "Dispatched"]
+    assert reporte_cuentas._tiendas(grupos["MAC CENTER COLOMBIA SAS"]) == ["1923001", "1923002"]
 
-    wb = libro(reporte_cuentas._excel(grupos["MAC CENTER"]))
+    wb = libro(reporte_cuentas._excel(grupos["MAC CENTER COLOMBIA SAS"]))
     assert wb.sheetnames == ["Backlog"] and wb["Backlog"].max_row == 3
     ws = wb["Backlog"]
-    assert [c.value for c in ws[1]] == TITULOS_APPLE
+    assert [c.value for c in ws[1]] == CON_SOLDTO
     assert ws["H2"].value is None and ws["AD2"].value is None and ws["AH2"].value is None     # sin PO ni datos internos
     assert ws["AA2"].value is not None and ws["Z2"].value == "New Line in Progress"
-    assert libro(reporte_cuentas._excel(grupos["ISHOP"])).sheetnames == ["Backlog", "Despachadas"]
+    assert libro(reporte_cuentas._excel(grupos["ISHOP COLOMBIA SAS"])).sheetnames == ["Backlog", "Despachadas"]
 
-    correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER", grupos["MAC CENTER"], "Equipo")
+    correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER COLOMBIA SAS", grupos["MAC CENTER COLOMBIA SAS"], "Equipo")
     assert correo["subject"].startswith("Estado de sus reparaciones – MAC CENTER") and "New ETA Ingram" in correo["body"]
-    assert reporte_cuentas._archivo("MAC CENTER", "2026-12-15") == "Backlog_Ingram_MAC_CENTER_2026_12_15.xlsx"
-    data, nombre, tipo = reporte_cuentas.descargar(conn, USUARIO, ctx, "ISHOP")
-    assert nombre == "Backlog_Ingram_ISHOP_2026_12_15.xlsx" and tipo == reporte_cuentas.XLSX
+    assert reporte_cuentas._archivo("MAC CENTER COLOMBIA SAS", "2026-12-15") == "Backlog_Ingram_MAC_CENTER_COLOMBIA_SAS_2026_12_15.xlsx"
+    data, nombre, tipo = reporte_cuentas.descargar(conn, USUARIO, ctx, "ISHOP COLOMBIA SAS")
+    assert nombre == "Backlog_Ingram_ISHOP_COLOMBIA_SAS_2026_12_15.xlsx" and tipo == reporte_cuentas.XLSX
     import zipfile
     todas, nombre, tipo = reporte_cuentas.descargar(conn, USUARIO, ctx)
     assert tipo == "application/zip" and sorted(zipfile.ZipFile(io.BytesIO(todas)).namelist()) == [
-        "Backlog_Ingram_ISHOP_2026_12_15.xlsx", "Backlog_Ingram_MAC_CENTER_2026_12_15.xlsx"]
+        "Backlog_Ingram_ISHOP_COLOMBIA_SAS_2026_12_15.xlsx", "Backlog_Ingram_MAC_CENTER_COLOMBIA_SAS_2026_12_15.xlsx"]

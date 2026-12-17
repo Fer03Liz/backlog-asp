@@ -1,6 +1,7 @@
 """Backlog en la plantilla «KGB Parts Backlog — Ingram Update Template» de Apple (la que llena Ingram cada día).
 
-34 columnas, como el archivo de Apple:
+34 columnas, como el archivo de Apple, y dos más al final (AI «Soldto Name» y AJ «SAP ID (AR)»: el cliente de Ingram al que
+pertenece cada ship-to, para repartir el reporte por soldto):
 - A–X: datos de Apple (no se cambian). Lo que la herramienta no guarda se arma así: Soldto = primer cliente del KGB
   (`kgb_cust_ids`), Country = Colombia, Age = días desde la creación hasta hoy y Aging = ETA de Apple - creación.
 - Y, AB, AE, AF: fórmulas de Excel (bandera inicial, diferencia de ETA, aging de reparación de Ingram y su bandera).
@@ -20,7 +21,7 @@ from .correos import parametros_tienda
 from .reportes import _categoria, _fecha_tienda, _valor, participacion
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-NAVY, SLATE, TEAL = "1B365D", "475569", "0F766E"
+NAVY, SLATE, TEAL, VIOLETA = "1B365D", "475569", "0F766E", "6D28D9"
 BANDERA = {"rojo": "🔴", "amarillo": "🟡", "verde": "🟢", "pendiente": "⚪"}
 
 # (título del archivo de Apple, tipo, ancho, grupo): grupo apple = navy, calc = fórmula (slate), ingram = teal
@@ -39,6 +40,8 @@ COLUMNAS = [
     ("ETA Delay Reason", "texto", 24, "ingram"), ("Missed Reason", "texto", 25, "ingram"),
     ("Aging Repair (Ingram)", "num", 14, "calc"), ("FLAG Resolution (Ingram)", "texto", 14, "calc"),
     ("Last Updated", "fecha", 12, "ingram"), ("Observations / Action Plan", "texto", 120, "ingram"),
+    # Después de la plantilla (A–AH no se mueve): el cliente de Ingram al que pertenece el ship-to y su SAP ID de cobro
+    ("Soldto Name", "texto", 34, "soldto"), ("SAP ID (AR)", "texto", 15, "soldto"),
 ]
 TITULOS = [c[0] for c in COLUMNAS]
 # Valores permitidos por la plantilla de Apple (listas desplegables de Z, AC y AD)
@@ -171,8 +174,9 @@ def fila(c, ctx, td, horizonte, interno=True) -> dict:
     definir = c.get("option_jenny") == "To be Defined"
     soldto = next((x.strip() for x in ctx.settings.get("kgb_cust_ids", "").split(",") if x.strip()), None)
     motivo = c.get("motivo")
+    cliente = ctx.soldto_de(c.get("ship_to"), c.get("list_name")) or {}
     f = {
-        "Soldto": soldto, "Notifctn": c.get("notifctn"), "Line_item": c.get("line_item"), "Key_Notif": c["key_notif"],
+        "Soldto": soldto, "Soldto Name": cliente.get("nombre"), "SAP ID (AR)": cliente.get("sap_id"), "Notifctn": c.get("notifctn"), "Line_item": c.get("line_item"), "Key_Notif": c["key_notif"],
         "Assembly": c.get("assembly"), "Description_Assembly": c.get("description"), "Created_on": c.get("created_on"),
         "PO_Number": c.get("po_number"), "Ship_to": c.get("ship_to"), "List_Name": c.get("list_name"), "Country": "Colombia",
         "Material_desc": c.get("material_desc"), "Serial_No": c.get("serial_no"), "Warranty_coverage": c.get("warranty"),
@@ -243,7 +247,7 @@ def hoja_backlog(ws, rows: list):
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
 
-    color = {"apple": NAVY, "calc": SLATE, "ingram": TEAL}
+    color = {"apple": NAVY, "calc": SLATE, "ingram": TEAL, "soldto": VIOLETA}
     ws.append(TITULOS)
     for n, (_, _, ancho, grupo) in enumerate(COLUMNAS, start=1):
         cab = ws.cell(row=1, column=n)

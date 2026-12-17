@@ -100,7 +100,7 @@ def test_esquema_igual_al_de_sql_server(conn):
         conn.execute("SELECT name FROM sqlite_master")
     assert set(esquema.ORDEN) <= tablas
     for t in esquema.ORDEN:
-        assert conn.execute(f"SELECT TOP 1 * FROM {t}").fetchall() == [] or t == "settings"
+        assert conn.execute(f"SELECT TOP 1 * FROM {t}").fetchall() == [] or t in ("settings", "soldto")   # con datos de arranque
     assert conn.execute("SELECT COUNT(*) n FROM settings").fetchone()["n"] > 0
 
 

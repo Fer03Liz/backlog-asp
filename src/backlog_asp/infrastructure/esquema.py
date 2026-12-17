@@ -86,6 +86,8 @@ TABLAS = {
         user_id INT, username NVARCHAR(64), created_at {D} NOT NULL, updated_at {D}""",
     "shipto_alias": f"""ship_to {K} PRIMARY KEY, ship_to_archivo {K} NOT NULL, origen NVARCHAR(60) NOT NULL,
         username NVARCHAR(64), at {D} NOT NULL""",
+    "soldto": f"""numero INT NOT NULL PRIMARY KEY, nombre {T} NOT NULL, sap_id {T}, claves {T}, updated_at {D}""",
+    "shipto_soldto": f"""ship_to {K} PRIMARY KEY, soldto INT NOT NULL, username NVARCHAR(64), at {D} NOT NULL""",
     "user_shipto": f"""user_id INT NOT NULL REFERENCES [{{s}}].[users](id), ship_to {K} NOT NULL,
         PRIMARY KEY(user_id, ship_to)""",
     "solicitudes_fecha": f"""id INT IDENTITY(1,1) PRIMARY KEY, key_notif {K} NOT NULL,
@@ -212,6 +214,14 @@ def migrar_finalizados(ejecutar, hoy: str) -> None:
              "WHERE finalizado IS NULL AND estado IN ('Despachado','Entregado')", ("En gestión", "Recibido"))
 
 
+def sembrar_soldto(ejecutar, hoy: str) -> None:
+    """Los soldto de Ingram (con su SAP ID) que aún no estén: lo que se edite en la pantalla no se pisa. Idempotente."""
+    from ..domain.soldto import MAESTRO
+    for numero, nombre, sap_id, claves in MAESTRO:
+        ejecutar("INSERT INTO soldto(numero, nombre, sap_id, claves, updated_at) SELECT ?, ?, ?, ?, ? "
+                 "WHERE NOT EXISTS (SELECT 1 FROM soldto WHERE numero=?)", (numero, nombre, sap_id, claves, hoy, numero))
+
+
 def init_db(conn) -> None:
     """Crea el esquema, las tablas, índices y triggers que falten, y los parámetros por defecto."""
     if config.DB_ENGINE == "sqlite":                 # modo pruebas: las mismas tablas, escritas para SQLite
@@ -225,6 +235,7 @@ def init_db(conn) -> None:
     for antes, ahora in ESTADOS_RENOMBRADOS.items():      # estados con nombre nuevo: idempotente
         conn.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
     migrar_finalizados(conn.execute, today().isoformat())
+    sembrar_soldto(conn.execute, today().isoformat())
     conn.commit()
     for sql in _triggers(s):
         conn.execute(sql)
