@@ -27,8 +27,10 @@ from .cargas import check_order, register_load
 
 COL_PARTE = ("manufacturer part number (mpn)", "manufacturer part number", "mpn", "material", "material num", "material number", "numero de material", "material no", "part", "part number",
              "parte", "numero de parte", "numero de pieza", "sku", "assembly", "prod_id", "item", "codigo", "referencia")
-COL_CANT = ("libre utilizacion", "unrestricted", "unrestricted stock", "unrestr. use", "on hand", "onhand", "oh",
-            "disponible", "available quantity", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo")
+# El informe BOH de SAP trae varias cantidades a la vez (Total Quantity on Hand, Available Quantity, Committed Quantity,
+# Unrestricted Stock): se toma Available Quantity porque ya descuenta lo comprometido (Available = Unrestricted - Committed).
+COL_CANT = ("available quantity", "libre utilizacion", "unrestricted", "unrestricted stock", "unrestr. use", "on hand", "onhand", "oh",
+            "disponible", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo")
 COL_BODEGA = ("almacen", "storage location", "sloc", "bodega", "location", "ubicacion", "centro", "plant")
 COL_DESC = ("descripcion", "texto breve de material", "material description", "description", "part description")
 
