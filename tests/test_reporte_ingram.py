@@ -1,0 +1,204 @@
+"""Daily Backlog en la plantilla «Ingram Update Template» de Apple."""
+import io
+import json
+import uuid
+from datetime import date
+
+import pytest
+
+from backlog_asp import config
+from backlog_asp.application import contexto, reporte_ingram, reportes
+from backlog_asp.domain.calendario import Calendar
+from backlog_asp.infrastructure import database, esquema
+
+pytestmark = pytest.mark.skipif(config.DB_ENGINE != "sqlite", reason="Crea y borra su propio esquema: solo en una base de prueba")
+USUARIO = {"id": None, "username": "prueba", "full_name": "Prueba"}
+TITULOS_APPLE = ["Soldto", "Notifctn", "Line_item", "Key_Notif", "Assembly", "Description_Assembly", "Created_on", "PO_Number",
+                 "Ship_to", "List_Name", "Country", "Material_desc", "Serial_No", "Warranty_coverage", "Report_date",
+                 "Product Family", "Age", "Repair Strategy", "Product Description", "Option", "Initial ETA Resolution",
+                 "Comments", "Aging", "Notes", "FLAG Resolution (Initial)", "Ingram Status", "New ETA Ingram", "Diff ETA (Days)",
+                 "ETA Delay Reason", "Missed Reason", "Aging Repair (Ingram)", "FLAG Resolution (Ingram)", "Last Updated",
+                 "Observations / Action Plan"]
+
+
+@pytest.fixture()
+def conn(monkeypatch):
+    monkeypatch.setenv("BACKLOG_HOY", "2026-12-15")          # martes
+    monkeypatch.setattr(config, "DB_SCHEMA", f"backlog_test_{uuid.uuid4().hex[:8]}")
+    c = database.connect()
+    esquema.init_db(c)
+    yield c
+    c.close()
+
+
+def caso(conn, n, parte, ship_to="1923001", nombre="ISHOP UNO", opcion="In Transit", eta="2026-12-18", creado="2026-12-09", extra=None):
+    c = {"key_notif": f"{n:08d}|01", "notifctn": str(n), "line_item": 1, "assembly": parte, "created_on": creado, "ship_to": ship_to,
+         "list_name": nombre, "option_jenny": opcion, "eta_jenny": eta, "tracking": "[]", "subs": "[]", "first_seen": "2026-12-14",
+         "last_seen": "2026-12-14", "source_status": "abierto", "estado": "Nuevo", "aprobacion_kam": "No requiere", "warranty": "LP",
+         "po_number": "20486104", "product_family": "iphone", "report_date": "2026-12-09", "repair_strategy": "Z1.1",
+         "comments_jenny": "Tracking Number: ACSP006775", **(extra or {})}
+    conn.execute(f"INSERT INTO cases({','.join(c)}) VALUES({','.join('?' * len(c))})", list(c.values()))
+
+
+def libro(data):
+    import openpyxl
+    return openpyxl.load_workbook(io.BytesIO(data))
+
+
+def test_columnas_son_las_de_la_plantilla_de_apple():
+    assert reporte_ingram.TITULOS == TITULOS_APPLE
+    assert [reporte_ingram._letra(t) for t in ("Option", "Aging", "FLAG Resolution (Initial)", "New ETA Ingram", "Diff ETA (Days)",
+                                               "Aging Repair (Ingram)", "FLAG Resolution (Ingram)", "Observations / Action Plan")] \
+        == ["T", "W", "Y", "AA", "AB", "AE", "AF", "AH"]
+
+
+def test_banderas_como_las_formulas_de_la_plantilla():
+    b = reporte_ingram.BANDERA
+    assert reporte_ingram.bandera(25, False) == b["amarillo"] and reporte_ingram.bandera(26, False) == b["rojo"]   # 25 no pasa de 25
+    assert reporte_ingram.bandera(20, False) == b["verde"] and reporte_ingram.bandera(21, False) == b["amarillo"]
+    assert reporte_ingram.bandera(3, True) == b["rojo"]                      # To be Defined siempre rojo
+    assert reporte_ingram.bandera(None, False) == b["verde"]
+
+
+def test_estado_de_ingram():
+    e = reporte_ingram.estado_ingram
+    assert e({"finalizado": "2026-12-16"}) == "Dispatched"
+    assert e({"aprobacion_cliente": "FG", "aprobacion_kam": "Pendiente"}) == "Quoting"
+    assert e({"aprobacion_cliente": "FG", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Pendiente"}) == "Waiting Customer Confirmation"
+    assert e({"aprobacion_cliente": "FG", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Confirmada"}) == "FG in Transit"
+    assert e({"aprobacion_cliente": "WUR", "aprobacion_kam": "Pendiente"}) == "Other"
+    assert e({"aprobacion_cliente": "WUR", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "No requiere"}) == "Prepare to Ship"
+    assert e({"llegada_fuente": "Inventario propio"}) == "Prepare to Ship"
+    assert e({"compra_miami": {"proveedor": "CEVA Colombia"}}) == "Purchasing AC"
+    assert e({"compra_miami": {"proveedor": None}}) == "In Transit to Miami"
+    assert e({"option_jenny": "OH"}) == "Purchasing AC"
+    assert e({"option_jenny": "In Transit", "kgb_match": "guia_no_kgb"}) == "Waiting Intransit AWB"
+    assert e({"option_jenny": "In Transit", "kgb_match": "guia_parte"}) == "New Line in Progress"
+
+
+def test_missed_reason_desde_el_motivo():
+    r = reporte_ingram.razon_perdida
+    assert r({"motivo": None}) is None
+    assert r({"motivo": "Pico de demanda"}) == "Demand_Increased / TSL < Demand"
+    assert r({"motivo": "Sin TSL"}) == r({"motivo": "Demanda de un obsoleto"}) == "Demand_Increased / TSL=0"
+    assert r({"motivo": "Supply chain", "option_jenny": "In Transit"}) == "Logistics / Apple transportation"
+    assert r({"motivo": "Supply chain", "option_jenny": "Miami", "kgb_match": "sin_guia"}) == "No inventory / No inventory"
+    assert r({"motivo": "Novedad de recepción"}) is None                      # sin equivalente en la lista de Apple
+    assert set(filter(None, (r({"motivo": m, "option_jenny": "OH"}) for m in reporte_ingram.MOTIVO_A_APPLE))) <= set(reporte_ingram.RAZONES_PERDIDA)
+
+
+def test_razon_del_retraso_solo_si_pasa_la_eta_de_apple():
+    r = reporte_ingram.razon_retraso
+    assert r({"alerts": []}, "New Line in Progress", "2026-12-18", "2026-12-18") is None
+    assert r({"alerts": []}, "New Line in Progress", "2026-12-17", "2026-12-18") is None
+    assert r({"alerts": []}, "Quoting", "2026-12-21", "2026-12-18") == "Delay Quote"
+    assert r({"alerts": []}, "Waiting Customer Confirmation", "2026-12-21", "2026-12-18") == "Delay Customer Confirmation"
+    assert r({"alerts": [], "option_jenny": "Miami"}, "New Line in Progress", "2026-12-21", "2026-12-18") == "No Inventory"
+    assert r({"alerts": [{"code": "GUIA_RETRASADA"}]}, "New Line in Progress", "2026-12-21", "2026-12-18") == "Delay Shipping Apple"
+    assert r({"alerts": [], "kgb_evento": "Customs Clearance"}, "New Line in Progress", "2026-12-21", "2026-12-18") == "Customs / Import Delay"
+    assert r({"alerts": []}, "New Line in Progress", "2026-12-21", "2026-12-18") == "Other (See Observations)"
+    assert r({"alerts": []}, "Dispatched", "2026-12-21", "2026-12-18") is None
+
+
+def test_observacion_justifica_la_eta_mayor_a_la_de_apple():
+    class Ctx:
+        cal = Calendar([])
+        tol = 2
+        kgb_date = "2026-12-15"
+    obs = lambda c, estado, nueva, inicial: reporte_ingram.observaciones({"alerts": [], **c}, Ctx, estado, nueva, inicial)
+    # ETA de Apple en sábado: se explica el día hábil
+    assert obs({}, "New Line in Progress", "2026-12-21", "2026-12-19") == \
+        "Apple ETA 12/19 falls on a Saturday (non-business day); first business day is 12/21."
+    assert obs({}, "New Line in Progress", "2026-12-22", "2026-12-18") == \
+        "Receiving and dispatch handling on the next business day after Apple ETA 12/18: 12/22."
+    assert "after the Apple ETA + 2 days limit (12/20)" in obs({"limite_fr": "2026-12-20"}, "New Line in Progress", "2026-12-22", "2026-12-18")
+    assert obs({}, "New Line in Progress", "2026-12-18", "2026-12-18") is None
+    assert obs({}, "Dispatched", "2026-12-16", "2026-12-18") == "Dispatched on 12/16. Within initial ETA (12/18)."
+    assert obs({}, "Dispatched", "2026-12-21", "2026-12-18") == "Dispatched on 12/21. After initial ETA (12/18)."
+    assert obs({"alerts": [{"code": "GUIA_NO_KGB"}], "tracking_list": ["ACSP1"]}, "New Line in Progress", "2026-12-18", "2026-12-18") \
+        == "Tracking ACSP1 not visible in KGB as of 12/15."
+
+
+def test_filas_y_excel_de_la_plantilla(conn):
+    caso(conn, 1, "661-10001")
+    caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER DOS", opcion="To be Defined", eta="2026-12-18")
+    caso(conn, 3, "661-10003", extra={"finalizado": "2026-12-14", "finalizado_por": "x"})            # despachada, Apple aún la lista
+    caso(conn, 4, "661-10004", extra={"source_status": "cerrado", "closed_on": "2026-12-14"})        # ya no está en el archivo
+    conn.commit()
+    ctx = contexto.Context(conn)
+    rows = reporte_ingram.filas(conn, ctx)
+    assert [f["Notifctn"] for f in rows] == ["1", "2", "3"]
+    uno = rows[0]
+    assert uno["Soldto"] == "1919847" and uno["Country"] == "Colombia"
+    assert uno["Age"] == 6 and uno["Aging"] == 9                                   # 15-dic menos 9-dic; ETA 18-dic menos 9-dic
+    assert uno["FLAG Resolution (Initial)"] == "🟢" and uno["Last Updated"] == "2026-12-15"
+    assert rows[1]["FLAG Resolution (Initial)"] == "🔴"                              # To be Defined
+    assert rows[2]["Ingram Status"] == "Dispatched" and rows[2]["New ETA Ingram"] == "2026-12-14"
+
+    wb = libro(reporte_ingram.excel(rows, participacion_motivos=reportes.participacion(rows)))
+    assert wb.sheetnames == ["Summary & Instructions", "Backlog", "Participación por motivo"]
+    ws = wb["Backlog"]
+    assert [c.value for c in ws[1]] == TITULOS_APPLE
+    assert ws["A2"].value == 1919847 and ws["B2"].value == 1 and ws["D2"].value == "00000001|01"
+    assert ws["Y2"].value == '=IF(T2="To be Defined","🔴",IF(W2>25,"🔴",IF(W2>20,"🟡","🟢")))'
+    assert ws["AB2"].value == '=IF(OR(AA2="",U2=""),"",AA2-U2)' and ws["AE2"].value == '=IF(AA2="","",AA2-G2)'
+    assert ws["AF3"].value.startswith('=IF(AA3="","⚪"') and ws["AF3"].value.endswith('"🟢"))))')
+    assert ws["G2"].value.date() == date(2026, 12, 9) and ws["G2"].number_format == "mm/dd/yy"
+    assert ws["U2"].value.date() == date(2026, 12, 18)
+    assert ws.freeze_panes == "E2" and ws.auto_filter.ref == "A1:AH4"
+    validaciones = {str(v.sqref): v.formula1 for v in ws.data_validations.dataValidation}
+    assert "Dispatched" in validaciones["Z2:Z1000"] and "Customs / Import Delay" in validaciones["AC2:AC1000"]
+    assert "Demand_Increased / TSL=0" in validaciones["AD2:AD1000"]
+    res = wb["Summary & Instructions"]
+    assert res["B7"].value == "=COUNTA(Backlog!$D$2:$D$4)" and res["I7"].value.startswith("=IFERROR(COUNTIF(Backlog!$AB$2:$AB$4")
+    assert res["C11"].value == "=COUNTIF(Backlog!$P$2:$P$4,B11)"
+
+
+def test_excel_para_el_cliente_sin_datos_internos(conn):
+    caso(conn, 1, "661-10001", extra={"motivo": "Pico de demanda", "notes_jenny": "nota de Apple"})
+    conn.commit()
+    ctx = contexto.Context(conn)
+    interno = reporte_ingram.filas(conn, ctx)[0]
+    assert interno["PO_Number"] == "20486104" and interno["Missed Reason"] == "Demand_Increased / TSL < Demand" and interno["Notes"]
+    cliente = reporte_ingram.filas(conn, ctx, interno=False)[0]
+    assert all(cliente[k] is None for k in reporte_ingram.INTERNAS) and cliente["Reason detail"] is None
+    assert cliente["Notifctn"] == "1" and cliente["List_Name"] == "ISHOP UNO"
+    wb = libro(reporte_ingram.excel([cliente], resumen=False))
+    assert wb.sheetnames == ["Backlog"] and wb["Backlog"]["H2"].value is None and wb["Backlog"]["AD2"].value is None
+
+
+def test_texto_con_formula_no_se_ejecuta(conn):
+    caso(conn, 1, "661-10001", extra={"comments_jenny": "=HYPERLINK(\"http://x\")"})
+    conn.commit()
+    rows = reporte_ingram.filas(conn, contexto.Context(conn))
+    assert libro(reporte_ingram.excel(rows, resumen=False))["Backlog"]["V2"].value == "'=HYPERLINK(\"http://x\")"
+
+
+def test_reporte_backlog_de_la_pagina_es_la_plantilla(conn):
+    caso(conn, 1, "661-10001", extra={"motivo": "Supply chain"})
+    caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER DOS", extra={"finalizado": "2026-12-14"})
+    conn.commit()
+    rep = reportes.generar(conn, "backlog")
+    assert [c["titulo"] for c in rep["columnas"]] == TITULOS_APPLE and rep["total"] == 2
+    assert rep["resumen"][0]["Lines"] == 1 and rep["resumen"][0]["Reason"] == "Back order"       # participación por motivo sigue
+    assert any("Missed Reason" in a for a in rep["advertencias"])
+    data, nombre = reportes.descargar(conn, USUARIO, "backlog")
+    assert nombre == "Backlog_Ingram_2026_12_15.xlsx"
+    wb = libro(data)
+    assert wb.sheetnames == ["Summary & Instructions", "Backlog", "Participación por motivo"] and wb["Backlog"].max_row == 3
+    # los demás reportes no cambian
+    assert reportes.descargar(conn, USUARIO, "eta_tiendas")[1].startswith("Out-of-Stock_ETA_por_tienda")
+
+
+def test_descargar_solo_lo_seleccionado(conn):
+    caso(conn, 1, "661-10001")
+    caso(conn, 2, "661-10002")
+    caso(conn, 3, "661-10003")
+    conn.commit()
+    ctx = contexto.Context(conn)
+    data, nombre = reporte_ingram.descargar(conn, USUARIO, ctx, keys=["00000002|01", "00000003|01", "no-existe"])
+    assert [c.value for c in libro(data)["Backlog"]["D"][1:]] == ["00000002|01", "00000003|01"]
+    from backlog_asp.domain.errores import ErrorNegocio
+    with pytest.raises(ErrorNegocio):
+        reporte_ingram.descargar(conn, USUARIO, ctx, keys=["no-existe"])
+    assert len(libro(reporte_ingram.descargar(conn, USUARIO, ctx)[0])["Backlog"]["D"]) == 4

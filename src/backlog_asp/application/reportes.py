@@ -26,7 +26,7 @@ MAX_VISTA = 300        # filas que se muestran en la vista previa (el Excel llev
 CATALOGO = [
     {"id": "backlog", "nombre": "Daily Backlog", "clausula": "Sección 11 · 6.1.8", "frecuencia": "Diario",
      "periodo": False, "cobertura": "completo",
-     "descripcion": "Cada línea por despachar, por parte, con el motivo y la fecha de resolución.",
+     "descripcion": "Cada línea del backlog en la plantilla de Apple «Ingram Update Template»: estado de Ingram, nueva ETA, razón del retraso, motivo y observaciones.",
      "falta": None},
     {"id": "eta_tiendas", "nombre": "Out-of-Stock ETA por tienda", "clausula": "6.1.7", "frecuencia": "Diario",
      "periodo": False, "cobertura": "completo",
@@ -145,53 +145,38 @@ def _avisos_transito(ctx, casos, out):
 
 # ---------------------------------------------------------------- reportes
 def _backlog(conn, ctx, fuentes, desde, hasta):
-    cols = [("Report_date", "fecha"), ("Key_Notif", "texto"), ("Notifctn", "texto"), ("Line_item", "num"),
-            ("Ship_to", "texto"), ("List_Name", "texto"), ("Assembly", "texto"), ("Description_Assembly", "texto"),
-            ("Warranty_coverage", "texto"), ("Created_on", "fecha"), ("Aging (days)", "num"), ("Apple option", "texto"),
-            ("Apple ETA", "fecha"), ("Reason", "texto"), ("Reason detail", "texto"), ("Resolution date", "fecha"),
-            ("Resolution date type", "texto"), ("Solution", "texto"), ("Substitute / replacement part", "texto"),
-            ("ACM approval", "texto"), ("Status", "texto")]
-    filas, sin_motivo, sugeridos, sin_eta, miss = [], 0, 0, 0, 0
-    hoy = ctx.today.isoformat()
+    """Daily Backlog en la plantilla «Ingram Update Template» de Apple (34 columnas, application/reporte_ingram.py)."""
+    from . import reporte_ingram
+    cols = [(t, tipo) for t, tipo, _, _ in reporte_ingram.COLUMNAS]
+    filas = reporte_ingram.filas(conn, ctx)
+    sin_motivo, sugeridos, sin_eta, miss, sin_equivalente = 0, 0, 0, 0, 0
     td, horizonte = parametros_tienda(ctx)
-    tol = ctx.settings.get("fr_tolerance_days", "2")
     casos = contexto.load_cases(conn, ctx)
     for c in casos:
         if not c["pendiente"]:
             continue
-        fr, tipo = _fecha_tienda(c, ctx, td, horizonte)        # la misma fecha que recibe la tienda
-        tipo = {"despacho": f"Estimated dispatch ({TIPO_FECHA.get(c['llegada_fuente'], 'in stock')})",
-                "comprometida": "Committed dispatch date",
-                "apple": f"Apple ETA + {tol} days",
-                "sin_eta": f"No current Apple ETA (+{ctx.settings.get('eta_sin_fecha_dias', '10')} business days)"}[tipo]
-        sin_eta += tipo.startswith("No current")
-        motivo = c.get("motivo")
-        if not motivo:
+        sin_eta += _fecha_tienda(c, ctx, td, horizonte)[1] == "sin_eta"
+        if not c.get("motivo"):
             sin_motivo += 1
             sugeridos += bool(c.get("motivo_sugerido"))
             miss += c["posible_miss"]
-        filas.append({
-            "Report_date": hoy, "Key_Notif": c["key_notif"], "Notifctn": c.get("notifctn"), "Line_item": c.get("line_item"),
-            "Ship_to": c.get("ship_to"), "List_Name": c.get("list_name"), "Assembly": c.get("assembly"),
-            "Description_Assembly": c.get("description"), "Warranty_coverage": c.get("warranty"),
-            "Created_on": c.get("created_on"), "Aging (days)": c.get("edad"), "Apple option": c.get("option_jenny"),
-            "Apple ETA": c.get("eta_jenny"), "Reason": _categoria(motivo), "Reason detail": motivo,
-            "Resolution date": fr, "Resolution date type": tipo, "Solution": c.get("propuesta") or c.get("aprobacion_cliente"),
-            "Substitute / replacement part": c.get("sku_reemplazo"),
-            "ACM approval": c.get("aprobacion_kam") if c.get("aprobacion_cliente") else None,
-            "Status": c.get("estado")})
-    filas.sort(key=lambda r: (r["Created_on"] or "", r["Key_Notif"]))
+        elif not reporte_ingram.razon_perdida(c):
+            sin_equivalente += 1
     avisos = []
     _aviso_fuente(ctx, fuentes, "backlog", "backlog", avisos)
     if sin_motivo:
-        avisos.append(f"{sin_motivo} líneas sin motivo (salen como «Unclassified»)"
+        avisos.append(f"{sin_motivo} líneas sin motivo (la columna Missed Reason sale en blanco)"
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
+    if sin_equivalente:
+        avisos.append(f"{sin_equivalente} líneas con un motivo que no tiene equivalente en la lista de Apple (Missed Reason en blanco).")
     if miss:
         avisos.append(f"{miss} posibles Miss por revisar (filtro Motivo → «Posible Miss por revisar»).")
     _avisos_transito(ctx, casos, avisos)
     if sin_eta:
-        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): la fecha de resolución es estimada a "
+        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): New ETA Ingram es estimada a "
                       f"{ctx.settings.get('eta_sin_fecha_dias', '10')} días hábiles.")
+    avisos.append("Ingram Status, ETA Delay Reason, Missed Reason y Observations se arman con lo que sabe la herramienta: revíselas "
+                  "en el Excel antes de enviarlo a Apple.")
     return cols, filas, avisos
 
 
@@ -421,6 +406,9 @@ def _valor(v, tipo):
 
 
 def nombre_archivo(rep) -> str:
+    if rep["id"] == "backlog":
+        from . import reporte_ingram
+        return reporte_ingram.nombre_archivo(date.fromisoformat(rep["hasta"]))
     base = unicodedata.normalize("NFKD", rep["nombre"]).encode("ascii", "ignore").decode()   # el encabezado HTTP es ASCII
     base = re.sub(r"[^A-Za-z0-9-]+", "_", base).strip("_")
     sufijo = rep["desde"] if rep["desde"] == rep["hasta"] else f"{rep['desde']}_a_{rep['hasta']}"
@@ -491,6 +479,10 @@ def a_excel(rep: dict, usuario: str) -> bytes:
 
 def descargar(conn, user, rid, desde=None, hasta=None) -> tuple:
     rep = generar(conn, rid, desde, hasta)
-    data = a_excel(rep, user.get("full_name") or user["username"])
+    if rid == "backlog":
+        from . import reporte_ingram
+        data = reporte_ingram.excel(rep["filas"], participacion_motivos=rep["resumen"])
+    else:
+        data = a_excel(rep, user.get("full_name") or user["username"])
     audit(conn, user, "reporte_descarga", rid, {"desde": rep["desde"], "hasta": rep["hasta"], "lineas": rep["total"]})
     return data, nombre_archivo(rep)
