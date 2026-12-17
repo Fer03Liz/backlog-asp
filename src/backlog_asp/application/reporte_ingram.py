@@ -1,6 +1,6 @@
 """Backlog en la plantilla «KGB Parts Backlog — Ingram Update Template» de Apple (la que llena Ingram cada día).
 
-34 columnas, como el archivo de Apple:
+34 columnas, exactamente las del archivo de Apple (no se agrega ni se mueve nada):
 - A–X: datos de Apple (no se cambian). Lo que la herramienta no guarda se arma así: Soldto = primer cliente del KGB
   (`kgb_cust_ids`), Country = Colombia, Age = días desde la creación hasta hoy y Aging = ETA de Apple - creación.
 - Y, AB, AE, AF: fórmulas de Excel (bandera inicial, diferencia de ETA, aging de reparación de Ingram y su bandera).
