@@ -1915,7 +1915,7 @@ async function panelSoldto() {
   const esAdmin = S.me.role === 'admin';
   const ORIGEN = { manual: 'Asignada a mano', nombre: 'Por el nombre', ambiguo: 'El nombre calza con varios', sin: 'Sin soldto' };
   caja.append(h('h2', {}, 'Soldto de las tiendas'),
-    h('p', {}, 'El soldto es el cliente de Ingram (con su SAP ID de cuentas por cobrar) al que pertenece cada ship-to. El reporte a Apple lleva su nombre y SAP ID, y el correo diario sale uno por soldto. La tienda se asigna sola cuando su nombre trae las palabras clave de un solo soldto; si no, se asigna aquí. Nunca se adivina: una tienda sin soldto sale aparte.'),
+    h('p', {}, 'El soldto es el cliente de Ingram (con su SAP ID de cuentas por cobrar) al que pertenece cada ship-to. El correo diario sale uno por soldto, con su nombre y SAP ID; el reporte de Apple (plantilla de Jenny) no se modifica. La tienda se asigna sola cuando su nombre trae las palabras clave de un solo soldto; si no, se asigna aquí. Nunca se adivina: una tienda sin soldto sale aparte.'),
     r.sin_soldto ? h('p', { class: 'nota' }, `${r.sin_soldto} tiendas sin soldto.`) : null,
     h('table', { class: 'mini' },
       h('thead', {}, h('tr', {}, ['No.', 'Soldto', 'SAP ID (AR)', 'Palabras clave del nombre de la tienda', 'Tiendas', ''].map((t) => h('th', {}, t)))),

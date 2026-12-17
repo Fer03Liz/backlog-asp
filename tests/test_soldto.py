@@ -7,7 +7,7 @@ from backlog_asp import config
 from backlog_asp.application import contexto, reporte_cuentas, reporte_ingram, soldto
 from backlog_asp.domain import soldto as regla
 from backlog_asp.infrastructure import database, esquema
-from test_reporte_ingram import USUARIO, caso, libro
+from test_reporte_ingram import TITULOS_APPLE, USUARIO, caso, libro
 
 pytestmark = pytest.mark.skipif(config.DB_ENGINE != "sqlite", reason="Crea y borra su propio esquema: solo en una base de prueba")
 
@@ -41,7 +41,9 @@ def test_la_tienda_se_asigna_por_su_nombre_y_nunca_se_adivina():
     por = lambda nombre, manual=None: regla.resolver([nombre], maestro, manual)
     assert por("ISHOP UNICENTRO") == 2 and por("MAC CENTER NORTE") == 4 and por("MACCENTER SUR") == 4
     assert por("PCMAC BOGOTA") == 7 and por("PC MAC CALLE 80") == 7 and por("NEXUS CENTRO") == 8
-    assert por("WODEN COLOMBIA") == 6 and por("PUNTO DE SERVICIOS NORTE") == 1 and por("ANOVO COLOMBIA") == 13
+    assert por("WODEN COLOMBIA") == 6 and por("ANOVO COLOMBIA") == 13
+    assert por("PUNTO DE SERVICIOS NORTE") == 1 and por("PUNTO DE SERVICIO NORTE") == 1       # singular o plural: es el mismo
+    assert por("COMPUDEMANO CENTRO") == 5 and por("COMPU DE MANO CENTRO") == 5 and por("CARLOS A. PINILLA") == 5
     assert por("TIENDA SIN MARCA") is None and por("") is None
     assert por("PC MAC CENTER") is None                      # calza con dos soldto: no se adivina
     assert por("TIENDA SIN MARCA", manual=5) == 5            # lo manual manda
@@ -50,22 +52,20 @@ def test_la_tienda_se_asigna_por_su_nombre_y_nunca_se_adivina():
     assert regla.resolver(["ISHOP UNO", "NEXUS UNO"], maestro) is None and regla.resolver(["ISHOP UNO", "X"], maestro) == 2
 
 
-def test_el_reporte_lleva_el_soldto_y_el_sap_id_despues_de_la_plantilla(conn):
+def test_el_reporte_de_jenny_no_lleva_nada_agregado(conn):
+    """La plantilla de Apple queda exacta (A–AH): el soldto y su SAP ID salen en la hoja Casos, el asunto y el archivo."""
     caso(conn, 1, "661-10001", ship_to="1923001", nombre="MAC CENTER NORTE", opcion="Miami")
-    caso(conn, 2, "661-10002", ship_to="1923002", nombre="TIENDA SIN MARCA", opcion="Miami")
     conn.commit()
     ctx = contexto.Context(conn)
     filas = reporte_ingram.filas(conn, ctx)
-    por_caso = {f["Notifctn"]: f for f in filas}
-    assert (por_caso["1"]["Soldto Name"], por_caso["1"]["SAP ID (AR)"]) == ("MAC CENTER COLOMBIA SAS", "230838")
-    assert (por_caso["2"]["Soldto Name"], por_caso["2"]["SAP ID (AR)"]) == (None, None)
+    assert reporte_ingram.TITULOS == TITULOS_APPLE and len(TITULOS_APPLE) == 34
+    assert not any("soldto name" in k.lower() or "sap" in k.lower() for k in filas[0])
     from openpyxl import Workbook
     wb = Workbook()
     reporte_ingram.hoja_backlog(wb.active, filas)
     ws = wb.active
-    assert (ws["AI1"].value, ws["AJ1"].value) == ("Soldto Name", "SAP ID (AR)")
-    assert [(ws[f"AI{i}"].value, ws[f"AJ{i}"].value) for i in (2, 3)] == [("MAC CENTER COLOMBIA SAS", "230838"), (None, None)]
-    assert ws["AH1"].value == "Observations / Action Plan"          # la plantilla de Apple (A–AH) no se movió
+    assert [c.value for c in ws[1]] == TITULOS_APPLE and ws.max_column == 34
+    assert ws["AH1"].value == "Observations / Action Plan" and ws["AI1"].value is None
 
 
 def test_la_asignacion_manual_manda_y_el_correo_sale_por_soldto(conn):
@@ -88,7 +88,6 @@ def test_la_asignacion_manual_manda_y_el_correo_sale_por_soldto(conn):
     grupos = reporte_cuentas.armar(conn, contexto.Context(conn))
     assert sorted(grupos) == ["CARLOS ANDRES PINILLA MONTOYA", "ISHOP COLOMBIA SAS", "MAC CENTER COLOMBIA SAS"]
     assert grupos["CARLOS ANDRES PINILLA MONTOYA"]["soldto"]["sap_id"] == "231040"
-    assert {f["SAP ID (AR)"] for f in grupos["CARLOS ANDRES PINILLA MONTOYA"]["plantilla"]} == {"231040"}
     assert {t["ship_to"]: t["origen"] for t in soldto.panel(conn)["tiendas"]}["1923003"] == "manual"
 
     correo = reporte_cuentas._correo(conn, contexto.Context(conn), "MAC CENTER COLOMBIA SAS", grupos["MAC CENTER COLOMBIA SAS"], "Equipo")

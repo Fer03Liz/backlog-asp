@@ -19,7 +19,6 @@ TITULOS_APPLE = ["Soldto", "Notifctn", "Line_item", "Key_Notif", "Assembly", "De
                  "Comments", "Aging", "Notes", "FLAG Resolution (Initial)", "Ingram Status", "New ETA Ingram", "Diff ETA (Days)",
                  "ETA Delay Reason", "Missed Reason", "Aging Repair (Ingram)", "FLAG Resolution (Ingram)", "Last Updated",
                  "Observations / Action Plan"]
-CON_SOLDTO = TITULOS_APPLE + ["Soldto Name", "SAP ID (AR)"]     # después de la plantilla (A–AH): el cliente y su SAP ID
 
 
 @pytest.fixture()
@@ -47,7 +46,7 @@ def libro(data):
 
 
 def test_columnas_son_las_de_la_plantilla_de_apple():
-    assert reporte_ingram.TITULOS == CON_SOLDTO and reporte_ingram.TITULOS[:34] == TITULOS_APPLE
+    assert reporte_ingram.TITULOS == TITULOS_APPLE and len(TITULOS_APPLE) == 34
     assert [reporte_ingram._letra(t) for t in ("Option", "Aging", "FLAG Resolution (Initial)", "New ETA Ingram", "Diff ETA (Days)",
                                                "Aging Repair (Ingram)", "FLAG Resolution (Ingram)", "Observations / Action Plan")] \
         == ["T", "W", "Y", "AA", "AB", "AE", "AF", "AH"]
@@ -139,14 +138,14 @@ def test_filas_y_excel_de_la_plantilla(conn):
     wb = libro(reporte_ingram.excel(rows, participacion_motivos=reportes.participacion(rows)))
     assert wb.sheetnames == ["Summary & Instructions", "Backlog", "Participación por motivo"]
     ws = wb["Backlog"]
-    assert [c.value for c in ws[1]] == CON_SOLDTO
+    assert [c.value for c in ws[1]] == TITULOS_APPLE
     assert ws["A2"].value == 1919847 and ws["B2"].value == 1 and ws["D2"].value == "00000001|01"
     assert ws["Y2"].value == '=IF(T2="To be Defined","🔴",IF(W2>25,"🔴",IF(W2>20,"🟡","🟢")))'
     assert ws["AB2"].value == '=IF(OR(AA2="",U2=""),"",AA2-U2)' and ws["AE2"].value == '=IF(AA2="","",AA2-G2)'
     assert ws["AF3"].value.startswith('=IF(AA3="","⚪"') and ws["AF3"].value.endswith('"🟢"))))')
     assert ws["G2"].value.date() == date(2026, 12, 9) and ws["G2"].number_format == "mm/dd/yy"
     assert ws["U2"].value.date() == date(2026, 12, 18)
-    assert ws.freeze_panes == "E2" and ws.auto_filter.ref == "A1:AJ4"
+    assert ws.freeze_panes == "E2" and ws.auto_filter.ref == "A1:AH4"
     validaciones = {str(v.sqref): v.formula1 for v in ws.data_validations.dataValidation}
     assert "Dispatched" in validaciones["Z2:Z1000"] and "Customs / Import Delay" in validaciones["AC2:AC1000"]
     assert "Demand_Increased / TSL=0" in validaciones["AD2:AD1000"]
@@ -180,7 +179,7 @@ def test_reporte_backlog_de_la_pagina_es_la_plantilla(conn):
     caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER DOS", extra={"finalizado": "2026-12-14"})
     conn.commit()
     rep = reportes.generar(conn, "backlog")
-    assert [c["titulo"] for c in rep["columnas"]] == CON_SOLDTO and rep["total"] == 2
+    assert [c["titulo"] for c in rep["columnas"]] == TITULOS_APPLE and rep["total"] == 2
     assert rep["resumen"][0]["Lines"] == 1 and rep["resumen"][0]["Reason"] == "Back order"       # participación por motivo sigue
     assert any("Missed Reason" in a for a in rep["advertencias"])
     data, nombre = reportes.descargar(conn, USUARIO, "backlog")
@@ -224,7 +223,7 @@ def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
     wb = libro(reporte_cuentas._excel(grupos["MAC CENTER COLOMBIA SAS"]))
     assert wb.sheetnames == ["Casos", "Backlog"] and wb["Backlog"].max_row == 3
     ws = wb["Backlog"]
-    assert [c.value for c in ws[1]] == CON_SOLDTO
+    assert [c.value for c in ws[1]] == TITULOS_APPLE
     assert ws["H2"].value is None and ws["AD2"].value is None and ws["AH2"].value is None     # sin PO ni datos internos
     assert ws["AA2"].value is not None and ws["Z2"].value == "New Line in Progress"
     assert libro(reporte_cuentas._excel(grupos["ISHOP COLOMBIA SAS"])).sheetnames == ["Casos", "Backlog", "Despachadas"]
