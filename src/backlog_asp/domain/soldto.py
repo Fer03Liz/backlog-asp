@@ -12,10 +12,10 @@ from .tiendas import _limpias
 # (número, nombre, SAP ID (AR), palabras clave). Las claves se separan con «|»: cada alternativa pide TODAS sus palabras.
 # Es la semilla de la tabla soldto: lo que se edite en la pantalla ya no lo pisa la semilla.
 MAESTRO = [
-    (1, "PUNTO DE SERVICIOS SA", "231081", "PUNTO SERVICIOS"),
+    (1, "PUNTO DE SERVICIOS SA", "231081", "PUNTO SERVICIO|PUNTO SERVICIOS"),
     (2, "ISHOP COLOMBIA SAS", "231042", "ISHOP"),
     (4, "MAC CENTER COLOMBIA SAS", "230838", "MAC CENTER|MACCENTER"),
-    (5, "CARLOS ANDRES PINILLA MONTOYA", "231040", "PINILLA"),
+    (5, "CARLOS ANDRES PINILLA MONTOYA", "231040", "COMPUDEMANO|COMPU MANO|PINILLA"),     # sus tiendas son Compudemano
     (6, "WODEN COLOMBIA SAS", "318634", "WODEN"),
     (7, "PCMAC SERVICIOS Y VENTAS SA", "230523", "PCMAC|PC MAC"),
     (8, "NEXUS HUMBERTO BECERRA Y CIA LTDA", "231041", "NEXUS"),
