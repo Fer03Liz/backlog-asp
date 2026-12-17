@@ -843,7 +843,7 @@ async function panelReporteCuentas() {
     const cc = h('input', { type: 'text', value: c.cc || '', placeholder: 'Opcional' });
     const datos = () => ({ cuenta: c.cuenta, para: para.value, cc: cc.value });
     return h('details', {},
-      h('summary', {}, h('b', {}, c.cuenta), c.sap_id ? ` | SAP ${c.sap_id}` : '', c.sin_soldto ? h('span', { class: 'badge', title: 'No se pudo asignar a un soldto por el nombre de la tienda: asígnelo en Contactos' }, 'sin soldto') : null, ` | ${c.tiendas} tiendas | ${c.pendientes} líneas pendientes | ${c.despachadas} despachadas${c.para ? '' : ' | sin correo'}`),
+      h('summary', {}, h('b', {}, c.cuenta), c.sap_id ? ` | SAP ${c.sap_id}` : '', c.sin_soldto ? h('span', { class: 'badge', title: 'No se pudo asignar a un soldto por el nombre de la tienda: asígnelo en Contactos' }, 'sin soldto') : null, c.vigilada ? h('span', { class: 'badge-no', title: 'Este soldto no debe tener tiendas con casos: revise las tiendas en Contactos' }, ' no debe tener casos') : null, ` | ${c.tiendas} tiendas | ${c.pendientes} líneas pendientes | ${c.despachadas} despachadas${c.para ? '' : ' | sin correo'}`),
       h('label', { class: 'campo' }, 'Para', para),
       h('label', { class: 'campo' }, 'CC', cc),
       h('div', { class: 'acciones' },
@@ -1679,6 +1679,13 @@ async function pintarAvisos() {
       a.mis_solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.key_notif} · ${s.estado} por ${s.resuelto_por}`),
         h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}${s.respuesta ? `. ${s.respuesta}` : ''}`)))] : null,
     !a.total && !a.mis_solicitudes.length ? h('p', { class: 'nota' }, 'No hay avisos.') : null));
+  // Validación diaria: no debe haber tiendas con casos abiertos en un soldto vigilado (PCMAC)
+  if ((a.soldto || []).length) {
+    panel.append(h('div', { class: 'avisos-cab' }, h('b', {}, `Soldto que no debe tener casos (${a.soldto.length})`),
+      h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('contactos'); } }, 'Revisar en Contactos')),
+    a.soldto.map((t) => h('div', { class: 'aviso-item' }, h('small', {}, `${t.soldto_nombre} · ${t.fuente}`),
+      h('p', {}, `${t.nombre || t.ship_to} (ship-to ${t.ship_to}): ${t.abiertos} ${t.abiertos === 1 ? 'caso abierto' : 'casos abiertos'}. Asigne la tienda a su soldto o corrija el nombre.`))));
+  }
 }
 
 // ------------------------------------------------------------------ selección múltiple
@@ -1917,17 +1924,19 @@ async function panelSoldto() {
   caja.append(h('h2', {}, 'Soldto de las tiendas'),
     h('p', {}, 'El soldto es el cliente de Ingram (con su SAP ID de cuentas por cobrar) al que pertenece cada ship-to. El correo diario sale uno por soldto, con su nombre y SAP ID; el reporte de Apple (plantilla de Jenny) no se modifica. La tienda se asigna sola cuando su nombre trae las palabras clave de un solo soldto; si no, se asigna aquí. Nunca se adivina: una tienda sin soldto sale aparte.'),
     r.sin_soldto ? h('p', { class: 'nota' }, `${r.sin_soldto} tiendas sin soldto.`) : null,
+    r.validacion.length ? h('p', { class: 'alerta rojo' }, `Validación diaria: ${r.validacion.length} tienda(s) en un soldto que no debe tener casos (${r.validacion.map((t) => `${t.nombre || t.ship_to} → ${t.soldto_nombre}`).join('; ')}).`) : null,
     h('table', { class: 'mini' },
-      h('thead', {}, h('tr', {}, ['No.', 'Soldto', 'SAP ID (AR)', 'Palabras clave del nombre de la tienda', 'Tiendas', ''].map((t) => h('th', {}, t)))),
-      h('tbody', {}, [...r.soldtos, { numero: '', nombre: '', sap_id: '', claves: '', tiendas: '' }].map((x) => {
+      h('thead', {}, h('tr', {}, ['No.', 'Soldto', 'SAP ID (AR)', 'Palabras clave del nombre de la tienda', 'No debe tener casos', 'Tiendas', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, [...r.soldtos, { numero: '', nombre: '', sap_id: '', claves: '', sin_casos: false, tiendas: '' }].map((x) => {
         const f = { numero: h('input', { type: 'number', min: 1, value: x.numero, size: 4, disabled: !esAdmin || x.numero !== '' }),
           nombre: h('input', { value: x.nombre, maxlength: 200, size: 34, disabled: !esAdmin }),
           sap: h('input', { value: x.sap_id || '', maxlength: 60, size: 14, disabled: !esAdmin }),
-          claves: h('input', { value: x.claves || '', maxlength: 300, size: 30, disabled: !esAdmin, placeholder: 'MAC CENTER|MACCENTER' }) };
-        return h('tr', {}, h('td', {}, f.numero), h('td', {}, f.nombre), h('td', {}, f.sap), h('td', {}, f.claves),
+          claves: h('input', { value: x.claves || '', maxlength: 300, size: 30, disabled: !esAdmin, placeholder: 'MAC CENTER|MACCENTER' }),
+          vigilado: h('input', { type: 'checkbox', checked: !!x.sin_casos, disabled: !esAdmin, title: 'Si aparece una tienda con casos abiertos en este soldto, se avisa' }) };
+        return h('tr', {}, h('td', {}, f.numero), h('td', {}, f.nombre), h('td', {}, f.sap), h('td', {}, f.claves), h('td', {}, f.vigilado),
           h('td', { class: 'num' }, x.tiendas), h('td', {}, esAdmin ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
             if (!f.numero.value) throw new Error('Escriba el número del soldto.');
-            await api('PUT', `/api/soldto/${f.numero.value}`, { nombre: f.nombre.value, sap_id: f.sap.value, claves: f.claves.value });
+            await api('PUT', `/api/soldto/${f.numero.value}`, { nombre: f.nombre.value, sap_id: f.sap.value, claves: f.claves.value, sin_casos: f.vigilado.checked });
             await repintar('Soldto guardado.');
           }) }, x.numero === '' ? 'Agregar' : 'Guardar') : null));
       }))),
@@ -1961,7 +1970,11 @@ async function pintarCargas() {
         btn.disabled = true; res.hidden = true;
         try {
           const r = await api('POST', `/api/upload/${kind}`, fd);
-          res.className = 'resultado'; res.textContent = resumenCarga(kind, r.resultado) + (r.resultado.tiendas_asociadas ? ` ${r.resultado.tiendas_asociadas} tiendas del backlog quedaron con correo (mismo nombre en el archivo de tiendas).` : ''); res.hidden = false;
+          const vigiladas = r.resultado.soldto_vigilados || [];
+          res.className = vigiladas.length ? 'resultado error' : 'resultado';
+          res.textContent = resumenCarga(kind, r.resultado) + (r.resultado.tiendas_asociadas ? ` ${r.resultado.tiendas_asociadas} tiendas del backlog quedaron con correo (mismo nombre en el archivo de tiendas).` : '')
+            + (vigiladas.length ? ` ATENCIÓN: ${vigiladas.length} tienda(s) con casos abiertos en un soldto que no debe tener ninguno: ${vigiladas.map((t) => `${t.nombre || t.ship_to} (${t.soldto_nombre})`).join('; ')}.` : '');
+          res.hidden = false;
           S.me = await api('GET', '/api/me'); pintarFuentes(); await cargarCasos(); pintarHistorial();
         } catch (e) { res.className = 'resultado error'; res.textContent = e.message; res.hidden = false; }
         btn.disabled = false; archivo.value = '';

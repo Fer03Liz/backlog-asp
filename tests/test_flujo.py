@@ -128,7 +128,7 @@ def test_flujo_completo(app):
     assert c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}).status_code == 403
     r = c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}, headers=H)
     assert r.status_code == 200, r.text
-    assert r.json()["resultado"]["nuevas"] > 0
+    assert r.json()["resultado"]["nuevas"] > 0 and r.json()["resultado"]["soldto_vigilados"] == []     # validación diaria: nada de PCMAC
     assert c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}, headers=H).status_code == 409
     r = c.post("/api/upload/kgb", files={"file": (nombre_k, data_k)}, headers=H)
     assert r.status_code == 200, r.text
@@ -1311,6 +1311,8 @@ def test_soldto_api_roles_y_asignacion(app):
     assert c.post("/api/soldto/asignar", json={"ship_to": "1923999", "soldto": 99}, headers=H).status_code == 422
     assert c.post("/api/soldto/asignar", json={"ship_to": "1923999", "soldto": 3}, headers=H).json() == {"ok": True}
     assert c.delete("/api/soldto/asignar/1923999", headers=H).json() == {"ok": True}
+    av = c.get("/api/avisos").json()
+    assert av["soldto"] == [] and av["total"] == len(av["solicitudes"])           # validación diaria: nada de PCMAC
     a, HA = entrar(app, "atencion.test", "ClaveAtencion2026")
     assert a.get("/api/soldto").status_code == 200
     assert a.put("/api/soldto/3", json={"nombre": "OTRO"}, headers=HA).status_code == 403

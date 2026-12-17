@@ -17,12 +17,13 @@ class SoldtoIn(BaseModel):
     nombre: str = Field(min_length=1, max_length=200)
     sap_id: str | None = Field(None, max_length=60)
     claves: str | None = Field(None, max_length=300)
+    sin_casos: bool = False
 
 
 @router.put("/api/soldto/{numero}")
 def soldto_guardar(numero: int, body: SoldtoIn, user=Depends(ADMINS), conn=Depends(get_db)):
     try:
-        soldto.guardar(conn, user, numero, body.nombre, body.sap_id, body.claves)
+        soldto.guardar(conn, user, numero, body.nombre, body.sap_id, body.claves, body.sin_casos)
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     conn.commit()

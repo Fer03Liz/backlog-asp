@@ -155,6 +155,7 @@ MIGRACIONES: list = [
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),
     ("caso_calculado", "finalizado", D),
+    ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
 
@@ -217,9 +218,11 @@ def migrar_finalizados(ejecutar, hoy: str) -> None:
 def sembrar_soldto(ejecutar, hoy: str) -> None:
     """Los soldto de Ingram (con su SAP ID) que aún no estén: lo que se edite en la pantalla no se pisa. Idempotente."""
     from ..domain.soldto import MAESTRO
-    for numero, nombre, sap_id, claves in MAESTRO:
+    for numero, nombre, sap_id, claves, sin_casos in MAESTRO:
         ejecutar("INSERT INTO soldto(numero, nombre, sap_id, claves, updated_at) SELECT ?, ?, ?, ?, ? "
                  "WHERE NOT EXISTS (SELECT 1 FROM soldto WHERE numero=?)", (numero, nombre, sap_id, claves, hoy, numero))
+        # Solo si nadie lo decidió todavía (NULL): lo que el admin ponga en la pantalla, incluso 0, no se pisa
+        ejecutar("UPDATE soldto SET sin_casos=? WHERE numero=? AND sin_casos IS NULL", (sin_casos, numero))
 
 
 def init_db(conn) -> None:

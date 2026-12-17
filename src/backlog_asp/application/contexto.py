@@ -21,7 +21,7 @@ _CONSULTAS = [
     ("arrivals", "SELECT tracking, arrived_on FROM guide_arrivals"),
     ("shipto", "SELECT * FROM shipto"),
     ("alias", "SELECT ship_to, ship_to_archivo FROM shipto_alias"),
-    ("soldto", "SELECT numero, nombre, sap_id, claves FROM soldto ORDER BY numero"),
+    ("soldto", "SELECT numero, nombre, sap_id, claves, sin_casos FROM soldto ORDER BY numero"),
     ("soldto_tienda", "SELECT ship_to, soldto FROM shipto_soldto"),
     ("miami", "SELECT * FROM miami_purchases WHERE estado='Comprada' ORDER BY id"),
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
