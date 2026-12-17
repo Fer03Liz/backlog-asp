@@ -289,12 +289,15 @@ function letreros(c) {
   if (!c.pendiente || c.source_status === 'cerrado') return [];
   const out = [];
   const sust = c.sustitutos_disponibles || [];
-  if (!c.inventario && sust.length) {
-    out.push({ tipo: 'sustituto', titulo: LETREROS.sustituto, detalle: sust.map((x) => `${x.parte}: ${[
+  const asignado = !!(c.inventario && c.inventario.via === 'sustituto');     // su unidad de inventario es de un sustituto
+  if ((!c.inventario || asignado) && sust.length) {
+    out.push({ tipo: 'sustituto', titulo: LETREROS.sustituto, detalle: (asignado ? `Unidad de inventario propio asignada a este caso: ${c.sustituto_asignado}. ` : '') + sust.map((x) => `${x.parte}: ${[
       x.inventario ? `${x.inventario} en inventario` : null,
       x.transito ? `${x.transito} en tránsito (llega ${fecha(x.transito_edd)})` : null,
       x.ceva ? `${x.ceva} en CEVA` : null,
       x.open_orders ? `Open Orders ${fecha(x.open_orders)}` : null].filter(Boolean).join(', ')}`).join('; ') + '. No requiere aprobación de Apple.' });
+  } else if (!c.inventario && (c.sustitutos_repartidos || []).length) {
+    out.push({ tipo: 'sustituto', apagado: true, titulo: 'Tiene sustituto, ya repartido', detalle: `${c.sustitutos_repartidos.map((x) => `${x.parte} (${x.qty} unid.)`).join(', ')}: las unidades quedaron para casos con más prioridad.` });
   } else if (!c.inventario && c.sustitutos_oficiales.length) {
     out.push({ tipo: 'sustituto', apagado: true, titulo: 'Tiene sustituto, sin disponibilidad', detalle: `${c.sustitutos_oficiales.join(', ')}: no hay en inventario, tránsito, CEVA ni Open Orders.` });
   }

@@ -135,11 +135,14 @@ class Context:
 
         # Inventario propio repartido entre los casos pendientes
         self.inv_fecha = f["inv_fecha"][0]["m"] if f["inv_fecha"] else None
-        self.inv_por_parte, self.inv_asignado = {}, {}
+        self.inv_por_parte, self.inv_asignado, self.inv_libre = {}, {}, {}
         pendientes = [dict(r) for r in f["inv_pendientes"]]
         if self.inv_fecha:
             self.inv_por_parte = {r["part_norm"]: r["q"] for r in f["inv"]}
             self.inv_asignado = inventario.asignar(self, pendientes)
+            # Lo que queda libre una vez repartido: un caso sin unidad no debe ver como disponible lo que ya es de otro
+            tomadas = Counter(x["parte"] for x in self.inv_asignado.values())
+            self.inv_libre = {p: max(0, int(q or 0) - tomadas[p]) for p, q in self.inv_por_parte.items()}
         # Equipos con color que siguen libres (sin reserva ni caso asignado): para sugerir el cambio de color
         ocupadas = Counter(norm_part(r["reserva_sku"]) for r in f["reservas"])
         ocupadas.update(x["parte"] for x in self.inv_asignado.values() if x["via"] != "reserva")

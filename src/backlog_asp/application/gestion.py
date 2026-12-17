@@ -328,6 +328,9 @@ def _del_letrero(conn, tipo: str, keys: list) -> dict:
         elif tipo == "__color__":
             parte = next((p for p in c.get("cambio_color") or [] if tomar("color", p, libres_color.get(p, 0))), None)
             out[key] = ({"propuesta": "WUR", "sku_reemplazo": parte}, None) if parte else (None, "sin otro color libre")
+        elif c.get("inventario") and c["inventario"].get("via") == "sustituto":
+            # La unidad que se le asignó es de un sustituto oficial: ya es suya, no se reparte con los demás casos elegidos
+            out[key] = ({"propuesta": "Sustituto", "sku_reemplazo": c["sustituto_asignado"]}, None)
         elif c.get("inventario"):
             out[key] = (None, "ya tiene unidad propia de la parte pedida")
         else:
