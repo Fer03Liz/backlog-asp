@@ -4,7 +4,7 @@ import io
 import json
 from collections import defaultdict
 
-from ..domain.casos import enrich
+from ..domain.casos import enrich, motivo_reporte
 from ..domain.errores import ErrorNegocio
 from ..domain.gestion import recepcion
 from ..domain.partes import norm_part
@@ -55,24 +55,11 @@ def comentar(conn, user, key: str, text: str, visibilidad: str) -> None:
 
 
 # ---------------------------------------------------------------- guías
-def motivo_reporte(rows) -> str | None:
-    """Por qué hay que reportar una guía, o None. Aplica a una guía con EDD cuyo estado en el KGB no es oportuno:
-    «Ship No Pickup» (Apple la despachó y nadie la recogió) o fuera del SLA (IN_OUT_SLA_IND). Sin EDD no se reporta."""
-    con_edd = [r for r in rows if r["edd"]]
-    if any((r["status"] or "").strip().lower() == "ship no pickup" for r in con_edd):
-        return "Ship No Pickup"
-    if any("out" in (r["sla_ind"] or "").lower() for r in con_edd):
-        return "Fuera de SLA"
-    return None
-
-
 def guias(conn) -> dict:
     """Las guías de los casos abiertos, con su destino: Ingram (viaja con cliente Ingram en el KGB) o CEVA (cliente CEVA
     Colombia en el KGB, tabla kgb_ceva). Una guía que no aparece en ninguna de las dos queda sin destino."""
     ctx = contexto.Context(conn)
-    ceva_por_guia = defaultdict(list)
-    for r in conn.execute("SELECT tracking, edd, current_event, sla_ind, issue, status FROM kgb_ceva WHERE tracking IS NOT NULL").fetchall():
-        ceva_por_guia[r["tracking"]].append(r)
+    ceva_por_guia = ctx.kgb_ceva_by_trk
     agg = {}
     for c in contexto.load_cases(conn, ctx):
         for tk in c["tracking_list"]:
