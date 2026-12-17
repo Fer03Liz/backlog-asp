@@ -746,7 +746,7 @@ async function pintarGuias() {
   const v = vaciar($('#v-guias'));
   const r = await api('GET', '/api/guides');
   const buscar = h('input', {
-    type: 'search', value: S.guiaQ || '', placeholder: 'Guía, caso, parte o tienda',
+    type: 'search', value: S.guiaQ || '', placeholder: 'Guía, caso, parte, tienda, Ingram o CEVA',
     oninput: (ev) => { S.guiaQ = ev.target.value; pintarFilasGuias(r.guias, cuerpo, resumen); },
   });
   const resumen = h('p', { class: 'resumen' });
@@ -758,7 +758,7 @@ async function pintarGuias() {
   v.append(resumen);
   if (!r.guias.length) { v.append(h('div', { class: 'vacio' }, 'No hay guías en los casos abiertos.')); return; }
   v.append(h('div', { class: 'marco' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['Guía', 'Casos pendientes', 'Partes', 'Tiendas', 'En KGB', 'Llegada KGB', 'Evento KGB', 'ETA Apple más cercana', 'Retraso', 'Llegada registrada', ''].map((t) => h('th', {}, t)))),
+    h('thead', {}, h('tr', {}, ['Guía', 'Casos pendientes', 'Partes', 'Tiendas', 'Destino', 'En KGB', 'Llegada KGB', 'Evento KGB', 'ETA Apple más cercana', 'Retraso', 'Llegada registrada', ''].map((t) => h('th', {}, t)))),
     cuerpo)));
   pintarFilasGuias(r.guias, cuerpo, resumen);
 }
@@ -773,6 +773,9 @@ function pintarFilasGuias(guias, cuerpo, resumen) {
       h('td', {}, h('button', { class: 'btn sec', type: 'button', title: 'Ver sus casos', onclick: () => { S.f.guia = g.guia; S.sel = null; mostrar('casos'); } }, g.guia)),
       h('td', { class: 'num' }, `${g.pendientes} / ${g.casos}`, g.rojas ? h('span', { class: 'sub dias-neg' }, `${g.rojas} en rojo`) : null),
       h('td', { class: 'num' }, g.partes), h('td', { class: 'num' }, g.tiendas),
+      h('td', {}, g.destino === 'CEVA' ? h('span', { class: 'badge-ceva', title: 'Esta guía viaja a CEVA Colombia (compra a CEVA), no a Ingram' }, 'CEVA')
+        : g.destino === 'Ingram' ? h('span', { class: 'badge-si', title: 'Esta guía viaja a Ingram' }, 'Ingram')
+          : h('span', { class: 'sub', title: 'La guía no aparece en el KGB cargado: no se sabe a quién va' }, 'Sin KGB')),
       h('td', {}, g.en_kgb ? h('span', { class: 'badge-si' }, `Sí (${g.kgb_lineas})`) : h('span', { class: 'badge-no' }, 'No')),
       h('td', { class: 'fecha' }, fecha(g.kgb_edd)), h('td', {}, g.kgb_evento || '—'),
       h('td', { class: 'fecha' }, fecha(g.eta_min)),
@@ -787,7 +790,7 @@ function pintarFilasGuias(guias, cuerpo, resumen) {
         }),
       }, 'Registrar llegada')) : null));
   }));
-  if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 11, class: 'vacio' }, 'Ninguna guía coincide con la búsqueda.')));
+  if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 12, class: 'vacio' }, 'Ninguna guía coincide con la búsqueda.')));
 }
 
 // ------------------------------------------------------------------ correos

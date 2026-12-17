@@ -2,6 +2,7 @@
 import csv
 import io
 import json
+from collections import defaultdict
 
 from ..domain.casos import enrich
 from ..domain.errores import ErrorNegocio
@@ -55,7 +56,12 @@ def comentar(conn, user, key: str, text: str, visibilidad: str) -> None:
 
 # ---------------------------------------------------------------- guías
 def guias(conn) -> dict:
+    """Las guías de los casos abiertos, con su destino: Ingram (viaja con cliente Ingram en el KGB) o CEVA (cliente CEVA
+    Colombia en el KGB, tabla kgb_ceva). Una guía que no aparece en ninguna de las dos queda sin destino."""
     ctx = contexto.Context(conn)
+    ceva_por_guia = defaultdict(list)
+    for r in conn.execute("SELECT tracking, edd, current_event, sla_ind, issue FROM kgb_ceva WHERE tracking IS NOT NULL").fetchall():
+        ceva_por_guia[r["tracking"]].append(r)
     agg = {}
     for c in contexto.load_cases(conn, ctx):
         for tk in c["tracking_list"]:
@@ -73,14 +79,19 @@ def guias(conn) -> dict:
                 g["eta_min"] = c["eta_jenny"]
     out = []
     for tk, g in agg.items():
-        rows = ctx.kgb_by_trk.get(tk, [])
+        rows, destino = ctx.kgb_by_trk.get(tk, []), None
+        if rows:
+            destino = "Ingram"
+        elif tk in ceva_por_guia:
+            rows, destino = ceva_por_guia[tk], "CEVA"
         edds = sorted(r["edd"] for r in rows if r["edd"])
         g["retrasada"] |= any((r["current_event"] or "").lower().startswith("shipment delay") or r["issue"] for r in rows)
         g["fuera_sla"] = any("out" in (r["sla_ind"] or "").lower() for r in rows)
         if edds and g["eta_min"] and edds[0] > g["eta_min"]:
             g["retrasada"] = True             # la llegada del KGB pasa la ETA de Apple más cercana
-        texto = " ".join([tk, *g["claves"], *g["partes"], *(x or "" for x in g["tiendas"])]).lower()
+        texto = " ".join([tk, *g["claves"], *g["partes"], *(x or "" for x in g["tiendas"]), destino or ""]).lower()
         out.append({**g, "partes": len(g["partes"]), "tiendas": len(g["tiendas"]), "buscar": texto, "en_kgb": bool(rows),
+                    "destino": destino,
                     "kgb_lineas": len(rows), "kgb_edd": edds[0] if edds else None,
                     "kgb_evento": next((r["current_event"] for r in rows if r["current_event"]), None),
                     "llegada": ctx.arrivals.get(tk)})
