@@ -67,13 +67,13 @@ NO_CUBIERTOS = [
 
 # Categorías de falla del SOW 4.5(b): no se pidió, está en backorder o llegó después del corte. Más crédito (4.4(c)).
 CATEGORIA_SOW = {
-    "Miss (estaba en el TSL y no se pidió)": "Not ordered (TSL miss)",
-    "Sin TSL": "Not ordered (no TSL)",
-    "Pico de demanda": "Back order",
-    "Demanda de un obsoleto": "Back order",
-    "Supply chain": "Back order",
-    "Novedad de recepción": "Back order (receiving issue)",
-    "Crédito (cuenta retenida)": "Credit hold",
+    "Demand_Increased / TSL < Demand": "Back order",
+    "Demand_Increased / TSL=0": "Not ordered (no TSL)",
+    "Logistics / Apple transportation": "Back order",
+    "Logistics / DC Apple": "Back order",
+    "No inventory / No inventory": "Back order",
+    "Systems / Parts substitution": "Back order",
+    "Systems / Shipment pending": "Back order",
 }
 TIPO_FECHA = {"Recibido": "in stock", "En inventario": "in stock", "Inventario propio": "in stock",
               "KGB (guía)": "in transit"}

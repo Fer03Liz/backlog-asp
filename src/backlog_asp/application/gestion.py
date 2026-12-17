@@ -10,6 +10,7 @@ import json
 from datetime import timedelta
 
 from ..domain.calendario import today
+from ..domain.casos import POSIBLE_MISS
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain.partes import PART_RE, color_distinto, es_logic_board, leer_equipo, norm_part, solucion_con_aprobacion
@@ -30,17 +31,24 @@ def guardar(conn, user, key: str, diff: dict, origen: str = None) -> None:
     audit(conn, user, "case_update", key, {**diff, **({"origen": origen} if origen else {})})
 
 
+# El «Miss» (responsabilidad de TSL, SOW 6.1.2) ya no es un motivo propio: Apple no lo tiene en su lista de Missed Reason.
+# Un caso que el sistema marcó como Posible Miss y se clasifica «No inventory» es justo ese caso, así que ese cambio
+# conserva la restricción de antes.
+MOTIVO_MISS = "No inventory / No inventory"
+
+
 def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
-    """El motivo «Miss» (responsabilidad de TSL, SOW 6.1.2) solo lo clasifica el administrador o los usuarios autorizados."""
+    """Clasificar (o desclasificar) un Posible Miss como «No inventory» solo lo hace el administrador o un usuario autorizado."""
     if "motivo" not in changes or (changes["motivo"] or "") == (old.get("motivo") or ""):
         return
     if user["role"] not in MOTIVO:
         raise GestionError("Servicio al cliente no clasifica el motivo del backlog.", 403)
-    if not any((v or "").startswith("Miss") for v in (changes["motivo"], old.get("motivo"))):
+    if old.get("motivo_auto") != POSIBLE_MISS or MOTIVO_MISS not in (changes["motivo"], old.get("motivo")):
         return
     autorizados = {u.strip().lower() for u in get_settings(conn).get("miss_usuarios", "").split(";") if u.strip()}
     if user["role"] != "admin" and user["username"].lower() not in autorizados:
-        raise GestionError("El motivo «Miss» solo lo clasifica el administrador o un usuario autorizado en Parámetros.", 403)
+        raise GestionError("Clasificar un Posible Miss como «No inventory» solo lo hace el administrador o un usuario autorizado "
+                           "en Parámetros.", 403)
 
 
 # El listado vale en los dos sentidos (primario y sustituto son intercambiables)

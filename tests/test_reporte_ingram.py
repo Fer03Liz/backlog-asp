@@ -9,6 +9,7 @@ import pytest
 from backlog_asp import config
 from backlog_asp.application import contexto, reporte_cuentas, reporte_ingram, reportes
 from backlog_asp.domain.calendario import Calendar
+from backlog_asp.domain import catalogos
 from backlog_asp.infrastructure import database, esquema
 
 pytestmark = pytest.mark.skipif(config.DB_ENGINE != "sqlite", reason="Crea y borra su propio esquema: solo en una base de prueba")
@@ -76,15 +77,14 @@ def test_estado_de_ingram():
     assert e({"option_jenny": "In Transit", "kgb_match": "guia_parte"}) == "New Line in Progress"
 
 
-def test_missed_reason_desde_el_motivo():
+def test_missed_reason_es_el_motivo_del_backlog():
+    """El motivo del backlog es la lista de Missed Reason de Apple: sale tal cual, sin traducir."""
     r = reporte_ingram.razon_perdida
+    assert reporte_ingram.RAZONES_PERDIDA == catalogos.MOTIVOS and len(catalogos.MOTIVOS) == 7
     assert r({"motivo": None}) is None
-    assert r({"motivo": "Pico de demanda"}) == "Demand_Increased / TSL < Demand"
-    assert r({"motivo": "Sin TSL"}) == r({"motivo": "Demanda de un obsoleto"}) == "Demand_Increased / TSL=0"
-    assert r({"motivo": "Supply chain", "option_jenny": "In Transit"}) == "Logistics / Apple transportation"
-    assert r({"motivo": "Supply chain", "option_jenny": "Miami", "kgb_match": "sin_guia"}) == "No inventory / No inventory"
-    assert r({"motivo": "Novedad de recepción"}) is None                      # sin equivalente en la lista de Apple
-    assert set(filter(None, (r({"motivo": m, "option_jenny": "OH"}) for m in reporte_ingram.MOTIVO_A_APPLE))) <= set(reporte_ingram.RAZONES_PERDIDA)
+    for m in catalogos.MOTIVOS:
+        assert r({"motivo": m, "option_jenny": "OH"}) == m
+    assert r({"motivo": "Pico de demanda"}) is None                           # un nombre del catálogo anterior no sale en el reporte
 
 
 def test_razon_del_retraso_solo_si_pasa_la_eta_de_apple():
@@ -155,7 +155,7 @@ def test_filas_y_excel_de_la_plantilla(conn):
 
 
 def test_excel_para_el_cliente_sin_datos_internos(conn):
-    caso(conn, 1, "661-10001", extra={"motivo": "Pico de demanda", "notes_jenny": "nota de Apple"})
+    caso(conn, 1, "661-10001", extra={"motivo": "Demand_Increased / TSL < Demand", "notes_jenny": "nota de Apple"})
     conn.commit()
     ctx = contexto.Context(conn)
     interno = reporte_ingram.filas(conn, ctx)[0]
@@ -175,7 +175,7 @@ def test_texto_con_formula_no_se_ejecuta(conn):
 
 
 def test_reporte_backlog_de_la_pagina_es_la_plantilla(conn):
-    caso(conn, 1, "661-10001", extra={"motivo": "Supply chain"})
+    caso(conn, 1, "661-10001", extra={"motivo": "Logistics / Apple transportation"})
     caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER DOS", extra={"finalizado": "2026-12-14"})
     conn.commit()
     rep = reportes.generar(conn, "backlog")
