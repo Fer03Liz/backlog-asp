@@ -8,8 +8,8 @@ import pytest
 
 from backlog_asp import config
 from backlog_asp.application import contexto, reporte_ingram, reportes
-from backlog_asp.domain import catalogos
 from backlog_asp.domain.calendario import Calendar
+from backlog_asp.domain import catalogos
 from backlog_asp.infrastructure import database, esquema
 
 pytestmark = pytest.mark.skipif(config.DB_ENGINE != "sqlite", reason="Crea y borra su propio esquema: solo en una base de prueba")

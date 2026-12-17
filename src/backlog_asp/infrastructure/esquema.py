@@ -204,16 +204,6 @@ def _migrar_roles(conn, s: str) -> None:
     conn.commit()
 
 
-def migrar_finalizados(ejecutar, hoy: str) -> None:
-    """Antes, tener fecha de despacho cerraba el caso. Ahora cierra «finalizado»: lo que ya figuraba como despachado o
-    entregado con una fecha cumplida queda finalizado; un «Despachado» con fecha futura no había salido y se reabre.
-    Idempotente: desde este cambio, todo caso Despachado o Entregado tiene «finalizado»."""
-    ejecutar("UPDATE cases SET finalizado=fecha_despacho WHERE finalizado IS NULL AND fecha_despacho<=? "
-             "AND estado IN ('Despachado','Entregado')", (hoy,))
-    ejecutar("UPDATE cases SET estado=CASE WHEN fecha_recepcion IS NULL THEN ? ELSE ? END "
-             "WHERE finalizado IS NULL AND estado IN ('Despachado','Entregado')", ("En gestión", "Recibido"))
-
-
 def migrar_motivos(ejecutar, ahora: str) -> None:
     """El motivo del backlog pasa a ser el «Missed Reason» de Apple (catalogos.MOTIVOS). Lo que se había clasificado con el
     catálogo anterior se traduce; lo que no tiene equivalente queda sin clasificar y el valor viejo en la bitácora.
@@ -234,6 +224,16 @@ def migrar_motivos(ejecutar, ahora: str) -> None:
                  f"ELSE 'No inventory / No inventory' END WHERE {columna}=?", (SUPPLY_CHAIN_ANTERIOR,))
 
 
+def migrar_finalizados(ejecutar, hoy: str) -> None:
+    """Antes, tener fecha de despacho cerraba el caso. Ahora cierra «finalizado»: lo que ya figuraba como despachado o
+    entregado con una fecha cumplida queda finalizado; un «Despachado» con fecha futura no había salido y se reabre.
+    Idempotente: desde este cambio, todo caso Despachado o Entregado tiene «finalizado»."""
+    ejecutar("UPDATE cases SET finalizado=fecha_despacho WHERE finalizado IS NULL AND fecha_despacho<=? "
+             "AND estado IN ('Despachado','Entregado')", (hoy,))
+    ejecutar("UPDATE cases SET estado=CASE WHEN fecha_recepcion IS NULL THEN ? ELSE ? END "
+             "WHERE finalizado IS NULL AND estado IN ('Despachado','Entregado')", ("En gestión", "Recibido"))
+
+
 def init_db(conn) -> None:
     """Crea el esquema, las tablas, índices y triggers que falten, y los parámetros por defecto."""
     if config.DB_ENGINE == "sqlite":                 # modo pruebas: las mismas tablas, escritas para SQLite
@@ -246,8 +246,8 @@ def init_db(conn) -> None:
     _migrar_roles(conn, s)
     for antes, ahora in ESTADOS_RENOMBRADOS.items():      # estados con nombre nuevo: idempotente
         conn.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
-    migrar_finalizados(conn.execute, today().isoformat())
     migrar_motivos(conn.execute, datetime.now().isoformat(timespec="seconds"))
+    migrar_finalizados(conn.execute, today().isoformat())
     conn.commit()
     for sql in _triggers(s):
         conn.execute(sql)
