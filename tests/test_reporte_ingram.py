@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from backlog_asp import config
-from backlog_asp.application import contexto, reporte_ingram, reportes
+from backlog_asp.application import contexto, reporte_cuentas, reporte_ingram, reportes
 from backlog_asp.domain.calendario import Calendar
 from backlog_asp.infrastructure import database, esquema
 
@@ -202,3 +202,38 @@ def test_descargar_solo_lo_seleccionado(conn):
     with pytest.raises(ErrorNegocio):
         reporte_ingram.descargar(conn, USUARIO, ctx, keys=["no-existe"])
     assert len(libro(reporte_ingram.descargar(conn, USUARIO, ctx)[0])["Backlog"]["D"]) == 4
+
+
+def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
+    """Un solo correo para Mac Center y uno para iShop (no uno por ship-to); el adjunto es la plantilla de Apple de esa cuenta."""
+    caso(conn, 1, "661-10001", ship_to="1923001", nombre="MAC CENTER NORTE", opcion="Miami", extra={"motivo": "Sin TSL"})
+    caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER SUR", opcion="Miami")
+    caso(conn, 3, "661-10003", ship_to="1923003", nombre="ISHOP UNICENTRO", opcion="Miami")
+    caso(conn, 4, "661-10004", ship_to="1923003", nombre="ISHOP UNICENTRO", opcion="Miami", extra={"finalizado": "2026-12-14"})
+    conn.commit()
+    ctx = contexto.Context(conn)
+    grupos = reporte_cuentas.armar(conn, ctx)
+    assert list(grupos) == ["ISHOP", "MAC CENTER"]
+    assert [f["Notifctn"] for f in grupos["MAC CENTER"]["plantilla"]] == ["1", "2"]
+    assert [f["Ship_to"] for f in grupos["MAC CENTER"]["plantilla"]] == ["1923001", "1923002"]
+    assert {f["Ship_to"] for f in grupos["ISHOP"]["plantilla"]} == {"1923003"}
+    assert [f["Ingram Status"] for f in grupos["ISHOP"]["plantilla"]] == ["New Line in Progress", "Dispatched"]
+    assert reporte_cuentas._tiendas(grupos["MAC CENTER"]) == ["1923001", "1923002"]
+
+    wb = libro(reporte_cuentas._excel(grupos["MAC CENTER"]))
+    assert wb.sheetnames == ["Backlog"] and wb["Backlog"].max_row == 3
+    ws = wb["Backlog"]
+    assert [c.value for c in ws[1]] == TITULOS_APPLE
+    assert ws["H2"].value is None and ws["AD2"].value is None and ws["AH2"].value is None     # sin PO ni datos internos
+    assert ws["AA2"].value is not None and ws["Z2"].value == "New Line in Progress"
+    assert libro(reporte_cuentas._excel(grupos["ISHOP"])).sheetnames == ["Backlog", "Despachadas"]
+
+    correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER", grupos["MAC CENTER"], "Equipo")
+    assert correo["subject"].startswith("Estado de sus reparaciones – MAC CENTER") and "New ETA Ingram" in correo["body"]
+    assert reporte_cuentas._archivo("MAC CENTER", "2026-12-15") == "Backlog_Ingram_MAC_CENTER_2026_12_15.xlsx"
+    data, nombre, tipo = reporte_cuentas.descargar(conn, USUARIO, ctx, "ISHOP")
+    assert nombre == "Backlog_Ingram_ISHOP_2026_12_15.xlsx" and tipo == reporte_cuentas.XLSX
+    import zipfile
+    todas, nombre, tipo = reporte_cuentas.descargar(conn, USUARIO, ctx)
+    assert tipo == "application/zip" and sorted(zipfile.ZipFile(io.BytesIO(todas)).namelist()) == [
+        "Backlog_Ingram_ISHOP_2026_12_15.xlsx", "Backlog_Ingram_MAC_CENTER_2026_12_15.xlsx"]

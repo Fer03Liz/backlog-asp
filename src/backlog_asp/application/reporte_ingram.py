@@ -237,7 +237,7 @@ def _formulas(r: int) -> dict:
     }
 
 
-def _hoja_backlog(ws, rows: list):
+def hoja_backlog(ws, rows: list):
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
@@ -380,7 +380,7 @@ def excel(rows: list, *, resumen: bool = True, participacion_motivos: list | Non
     else:
         ws = wb.active
         ws.title = "Backlog"
-    _hoja_backlog(ws, rows)
+    hoja_backlog(ws, rows)
     if participacion_motivos:
         pm = wb.create_sheet("Participación por motivo")
         pm.append(["Reason", "Reason detail", "Lines", "Share"])

@@ -817,46 +817,16 @@ function resaltar(texto, busqueda) {
 }
 
 async function pintarCorreos() {
+  // El correo diario a los clientes sale por cuenta (sold-to): uno para Mac Center, uno para iShop... con el Excel adjunto.
+  // El correo por tienda (ship-to) ya no se usa; sus endpoints (/api/emails) siguen en el servidor.
   const v = vaciar($('#v-correos'));
-  const r = await api('GET', '/api/emails');
-  const conCorreo = r.grupos.filter((g) => g.email).length;
-  const porTienda = h('details', {}, h('summary', {}, 'Correos por tienda'));
-  porTienda.append(h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por tienda'),
-    h('p', {}, 'Un correo por tienda con cinco bloques: confirme con su cliente (reemplazo aprobado por la ACM que la tienda debe validar), por despachar (con fecha, solo repuestos ya en bodega), en espera de arribo de la pieza a Colombia (ya viene en tránsito), en gestión (sin fecha; incluye los reemplazos que aún espera la ACM) y despachados desde el último correo. Al copiar o descargar, la app guarda la fecha comunicada. Los destinatarios son el correo de la tienda más sus contactos (pestaña Contactos); la firma es la suya (pestaña Mi usuario). Para asociar tiendas del backlog con el archivo de tiendas use la pestaña Contactos.'),
-    r.grupos.length > conCorreo ? h('p', { class: 'nota' }, `${r.grupos.length - conCorreo} tiendas no tienen correo: asócielas con el archivo de tiendas en el panel «Correos de las tiendas», más abajo.`) : null,
-    h('div', { class: 'barra' },
-      h('p', { class: 'resumen' }, h('b', {}, r.grupos.length), ' tiendas, ', h('b', {}, conCorreo), ' con correo registrado.'),
-      h('span', { class: 'separa' }),
-      S.me.puede_correos && conCorreo ? h('button', {
-        class: 'btn', type: 'button', onclick: intentar(async () => {
-          const resp = await api('POST', '/api/emails-lote', undefined, true);
-          descargar(await resp.blob(), `correos_${r.fecha}.zip`);
-          aviso(`Se descargaron ${conCorreo} borradores. Descomprima y ábralos con Outlook para enviarlos.`);
-        }),
-      }, 'Descargar todos (.zip)') : null)));
   if (S.me.puede_correos) v.append(await panelReporteCuentas());
   const internos = await panelCorreosInternos();
   if (internos) v.append(internos);
   const guardados = await panelCorreosGuardados();
   if (guardados) v.append(guardados);
   if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
-  v.append(porTienda);
-  if (!r.grupos.length) { porTienda.append(h('div', { class: 'vacio' }, 'No hay casos pendientes ni despachos recientes.')); return; }
-  const lista = h('div', {});
-  const conteo = h('p', { class: 'resumen' });
-  const pintarLista = () => {
-    const q = normalizarBusqueda(S.correoQ);
-    const vistas = r.grupos.filter((g) => !q || normalizarBusqueda(
-      `${g.tienda} ${g.ship_to} ${g.email} ${g.cc} ${(g.casos || []).join(' ')} ${(g.partes || []).join(' ')} ${g.body || ''}`).includes(q));
-    vaciar(lista);
-    vistas.forEach((g) => lista.append(tarjetaCorreo(g)));
-    if (!vistas.length) lista.append(h('div', { class: 'vacio' }, 'Ninguna tienda coincide con la búsqueda.'));
-    conteo.textContent = q ? `${vistas.length} de ${r.grupos.length} tiendas` : '';
-  };
-  const buscar = h('input', { type: 'search', placeholder: 'Buscar por tienda, ship-to, correo, caso o parte', value: S.correoQ || '', 'aria-label': 'Buscar tienda, correo, caso o parte' });
-  buscar.addEventListener('input', () => { S.correoQ = buscar.value; pintarLista(); });
-  porTienda.append(h('div', { class: 'barra correos-buscar' }, h('label', { class: 'campo' }, 'Buscar', buscar), conteo), lista);
-  pintarLista();
+  if (!v.children.length) v.append(h('div', { class: 'vacio' }, 'No hay correos para mostrar con su rol.'));
 }
 
 // Reporte diario por cuenta: un correo por cliente con las reparaciones de todas sus tiendas y la EDD asignada.
@@ -896,7 +866,7 @@ async function panelReporteCuentas() {
         }) }, 'Enviar correo') : null));
   };
   return h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por cuenta'),
-    h('p', {}, 'Un correo por cuenta con las reparaciones de todas sus tiendas y la EDD que asignamos, con el Excel adjunto. Sin precios ni PO. La cuenta se toma del dominio del correo de la tienda: revise la lista y los destinatarios antes de enviar.'),
+    h('p', {}, 'Un solo correo por cuenta (sold-to) con las reparaciones de todas sus tiendas y la EDD que asignamos; ya no se envía un correo por tienda. Lleva adjunto un Excel en la plantilla de Apple (Backlog_Ingram) con las líneas de la cuenta, sin precios, PO ni datos internos. La cuenta se toma del dominio del correo de la tienda: revise la lista y los destinatarios antes de enviar.'),
     r.cuentas.length ? h('div', {},
       h('div', { class: 'barra' },
         h('p', { class: 'resumen' }, h('b', {}, r.cuentas.length), ' cuentas'),
@@ -1015,103 +985,6 @@ async function panelCorreosApple() {
             descargar(await resp.blob(), nombre); aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.'); insigniaCorreos(); pintarCorreos();
           }) }, 'Descargar borrador')));
     }));
-}
-
-// Correo editable: lo que se cambia queda en este navegador (por usuario, tienda y día) hasta enviarlo o restablecerlo.
-const CORREOS_EDITADOS = {
-  clave: () => `backlog-correos:${S.me ? S.me.username : ''}:${hoyISO()}`,
-  todos() { try { return JSON.parse(localStorage.getItem(this.clave()) || '{}') || {}; } catch (e) { return {}; } },
-  leer(ship) { return this.todos()[ship] || null; },
-  poner(ship, v) {
-    const t = this.todos();
-    if (v) t[ship] = v; else delete t[ship];
-    try {
-      for (const k of Object.keys(localStorage)) if (k.startsWith('backlog-correos:') && k !== this.clave()) localStorage.removeItem(k);   // días anteriores
-      localStorage.setItem(this.clave(), JSON.stringify(t));
-    } catch (e) { /* sin almacenamiento: la edición dura mientras la página siga abierta */ }
-  },
-};
-
-function tarjetaCorreo(g) {
-  const correo = h('input', { class: 'solo', type: 'email', value: g.email || '', placeholder: 'correo@tienda.com', size: 30 });
-  const original = { para: g.email || '', cc: g.cc || '', asunto: g.subject, cuerpo: g.body };
-  const guardado = CORREOS_EDITADOS.leer(g.ship_to);
-  const valor = (k) => (guardado && k in guardado ? guardado[k] : original[k]);
-  const editable = S.me.puede_correos;
-  const para = h('input', { type: 'text', value: valor('para'), placeholder: 'correo@tienda.com; otro@tienda.com', disabled: !editable });
-  const cc = h('input', { type: 'text', value: valor('cc'), placeholder: 'Opcional', disabled: !editable });
-  const asunto = h('input', { type: 'text', value: valor('asunto'), maxlength: 300, disabled: !editable });
-  const cuerpo = h('textarea', { class: 'correo-cuerpo', rows: 16, disabled: !editable });
-  cuerpo.value = valor('cuerpo');
-  const actual = () => ({ para: para.value, cc: cc.value, asunto: asunto.value, cuerpo: cuerpo.value });
-  const editado = () => Object.entries(actual()).some(([k, v]) => v !== original[k]);
-  const marca = h('span', { class: 'sin-guardar', hidden: true }, 'Editado');
-  const restablecer = h('button', { class: 'btn sec', type: 'button', hidden: true, onclick: () => {
-    if (!confirm('¿Volver al texto que generó el sistema? Se pierden los cambios de este correo.')) return;
-    CORREOS_EDITADOS.poner(g.ship_to, null);
-    para.value = original.para; cc.value = original.cc; asunto.value = original.asunto; cuerpo.value = original.cuerpo;
-    refrescar();
-  } }, 'Restablecer texto');
-  const refrescar = () => { const e = editado(); marca.hidden = !e; restablecer.hidden = !e; };
-  [para, cc, asunto, cuerpo].forEach((el) => el.addEventListener('input', () => {
-    CORREOS_EDITADOS.poner(g.ship_to, editado() ? actual() : null); refrescar();
-  }));
-  refrescar();
-  const datos = (extra) => ({ ...actual(), ...extra });
-  const registrar = (formato) => api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}`, datos({ formato }), formato === 'eml');
-  const n = g.conteo;
-  const acciones = editable ? h('div', { class: 'acciones' }, marca, restablecer,
-    h('button', {
-      class: 'btn sec', type: 'button', onclick: intentar(async () => {
-        await navigator.clipboard.writeText(cuerpo.value); await registrar('texto'); aviso('Texto copiado. Fecha comunicada registrada.');
-      }),
-    }, 'Copiar texto'),
-    h('button', {
-      class: `btn${S.me.envio_correo ? ' sec' : ''}`, type: 'button', onclick: intentar(async () => {
-        const resp = await registrar('eml');
-        const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo.eml';
-        descargar(await resp.blob(), nombre); aviso('Borrador descargado. Ábralo con Outlook para enviarlo.');
-      }),
-    }, 'Descargar borrador'),
-    S.me.envio_correo ? h('button', {
-      class: 'btn', type: 'button', onclick: intentar(async (ev) => {
-        if (!para.value.trim()) { aviso('Escriba al menos un destinatario en «Para».', true); return; }
-        if (!confirm(`¿Enviar el correo a ${para.value}${cc.value.trim() ? ` con copia a ${cc.value}` : ''}?`)) return;
-        const boton = ev.currentTarget; boton.disabled = true; boton.textContent = 'Enviando…';
-        try {
-          const r = await api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}/enviar`, datos());
-          CORREOS_EDITADOS.poner(g.ship_to, null);
-          aviso(r.modo === 'pruebas' ? 'Modo pruebas: no se envió; el correo quedó guardado como archivo .eml.'
-            : `Correo enviado a ${r.para}${r.rechazados && r.rechazados.length ? ` (rechazados: ${r.rechazados.join(', ')})` : ''}.`);
-          pintarCorreos();
-        } finally { boton.disabled = false; boton.textContent = 'Enviar correo'; }
-      }),
-    }, 'Enviar correo') : null) : null;
-  return h('article', { class: 'correo' },
-    h('header', {},
-      h('h3', {}, resaltar(g.tienda, S.correoQ)),
-      h('span', { class: 'sub' }, 'Ship-to ', resaltar(g.ship_to, S.correoQ),
-        `: ${n.confirmar || 0} por confirmar con su cliente, ${n.fecha} por despachar, ${n.arribo || 0} esperando arribo, ${n.gestion} en gestión, ${n.despachados} despachados`
-      ),
-      h('span', { class: 'separa' }),
-      g.email ? null : h('span', { class: 'sin-correo' }, 'Sin correo registrado'),
-      editable ? [correo, h('button', {
-        class: 'btn sec',
-        type: 'button',
-        title: 'Guarda el correo en el registro de la tienda (para todos los correos siguientes)',
-        onclick: intentar(async () => {
-          await api('PUT', `/api/shipto/${encodeURIComponent(g.ship_to)}`, { email: correo.value });
-          aviso('Correo de la tienda guardado.');
-          pintarCorreos();
-        }),
-      }, 'Guardar correo')] : null),
-    h('div', { class: 'correo-edicion' },
-      h('label', { class: 'campo' }, 'Para', para),
-      h('label', { class: 'campo' }, 'CC', cc),
-      h('label', { class: 'campo ancho' }, 'Asunto', asunto),
-      h('label', { class: 'campo ancho' }, 'Mensaje', cuerpo),
-      editable ? h('p', { class: 'nota ancho' }, 'Puede editar el texto antes de enviarlo. Los casos y las fechas que se registran como comunicadas son los que generó el sistema, aunque borre una línea.') : null),
-    acciones);
 }
 
 // ------------------------------------------------------------------ indicadores

@@ -194,7 +194,9 @@ def test_flujo_completo(app):
     x = c.get("/api/reporte-cuentas/excel", params={"cuenta": rc[0]["cuenta"]})
     assert x.status_code == 200, x.text
     hojas = pd.read_excel(io.BytesIO(x.content), sheet_name=None)
-    assert len(hojas["Reparaciones"]) == rc[0]["pendientes"] and hojas["Reparaciones"]["EDD"].notna().all()
+    # el adjunto es el Backlog en la plantilla de Apple: las pendientes de la cuenta (y lo ya despachado que Apple aún lista)
+    assert len(hojas["Backlog"]) >= rc[0]["pendientes"] and hojas["Backlog"]["New ETA Ingram"].notna().all()
+    assert hojas["Backlog"]["PO_Number"].isna().all() and hojas["Backlog"]["Missed Reason"].isna().all()
     assert c.get("/api/reporte-cuentas/excel").headers["content-type"] == "application/zip"
     assert c.get("/api/reporte-cuentas/excel", params={"cuenta": "no existe"}).status_code == 404
     cta = {"cuenta": rc[0]["cuenta"]}
