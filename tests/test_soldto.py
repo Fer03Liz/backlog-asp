@@ -88,6 +88,7 @@ def test_la_asignacion_manual_manda_y_el_correo_sale_por_soldto(conn):
     grupos = reporte_cuentas.armar(conn, contexto.Context(conn))
     assert sorted(grupos) == ["CARLOS ANDRES PINILLA MONTOYA", "ISHOP COLOMBIA SAS", "MAC CENTER COLOMBIA SAS"]
     assert grupos["CARLOS ANDRES PINILLA MONTOYA"]["soldto"]["sap_id"] == "231040"
+    assert {f["SAP ID (AR)"] for f in grupos["CARLOS ANDRES PINILLA MONTOYA"]["pendientes"]} == {"231040"}
     assert {t["ship_to"]: t["origen"] for t in soldto.panel(conn)["tiendas"]}["1923003"] == "manual"
 
     correo = reporte_cuentas._correo(conn, contexto.Context(conn), "MAC CENTER COLOMBIA SAS", grupos["MAC CENTER COLOMBIA SAS"], "Equipo")
@@ -124,6 +125,7 @@ def test_excel_del_cliente_trae_su_caso_y_la_eta_estimada_de_despacho(conn):
     esperada = _fecha_tienda(c1, ctx, td, horizonte)[0]
     assert esperada and fila["ETA estimada de despacho"].date().isoformat() == esperada
     assert wb["Backlog"]["AA2"].value.date().isoformat() == esperada
+    assert wb["Backlog"].max_column == 34                              # la plantilla de Apple queda sin nada agregado
     assert g["pendientes"][0]["ETA estimada de despacho"] == esperada
     # sin datos internos: el PO de Apple no sale en ninguna hoja
     assert "PO-INTERNO" not in {c.value for hoja in wb for fila_ in hoja.iter_rows() for c in fila_}
