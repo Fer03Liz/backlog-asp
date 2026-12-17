@@ -242,6 +242,8 @@ function pintarCasos() {
       [['prioridad', 'Prioridad'], ['limite', 'Días al límite (ETA + tolerancia)'], ['eta', 'Días a la ETA'], ['edad', 'Edad (más antiguos)'], ['edadDespacho', 'Edad al despacho (mayor primero)'], ['tienda', 'Tienda']]
         .map(([k, t]) => h('option', { value: k, selected: S.orden === k }, t)))),
     h('span', { class: 'separa' }),
+    puedeEditar() ? h('button', { class: 'btn sec', type: 'button', title: 'Todas las líneas del backlog, sin importar los filtros, en la plantilla de Apple',
+      onclick: intentar(() => descargarBacklogExcel(null)) }, 'Descargar todo (Excel)') : null,
     S.me.ver_precios ? h('a', { class: 'btn sec', href: '/api/export/cases.csv' }, 'Exportar CSV') : null,
   ));
   if (puedeEditar()) v.append(h('div', { class: 'panel lote', id: 'lote', hidden: true }));
@@ -1682,6 +1684,14 @@ async function pintarAvisos() {
 }
 
 // ------------------------------------------------------------------ selección múltiple
+// Daily Backlog en la plantilla de Apple: solo los casos seleccionados (keys) o, sin keys, todo el backlog.
+async function descargarBacklogExcel(keys) {
+  const resp = await api('POST', '/api/backlog-excel', keys ? { keys } : {}, true);
+  const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'Backlog_Ingram.xlsx';
+  descargar(await resp.blob(), nombre);
+  aviso(keys ? `Descargados ${keys.length} casos seleccionados.` : 'Descargado todo el backlog.');
+}
+
 function casillaCaso(c) {
   return h('td', { class: 'sel', onclick: (ev) => ev.stopPropagation() }, h('input', {
     type: 'checkbox', checked: S.selec.has(c.key_notif), 'aria-label': `Seleccionar ${c.key_notif}`,
@@ -1758,6 +1768,8 @@ function pintarLote() {
     }) }, 'Finalizar casos'));
   caja.append(h('div', { class: 'lote-cab' }, h('b', {}, `${S.selec.size} casos seleccionados`),
     h('button', { class: 'btn sec', type: 'button', onclick: () => { S.selec.clear(); pintarTabla(); } }, 'Quitar selección'),
+    h('button', { class: 'btn', type: 'button', title: 'Solo los casos seleccionados, en la plantilla de Apple',
+      onclick: intentar(() => descargarBacklogExcel([...S.selec])) }, `Descargar selección (${S.selec.size})`),
     h('span', { class: 'separa' }), h('button', { class: 'btn sec', type: 'button', onclick: intentar(pintarTandas) }, 'Tandas de hoy')),
   h('p', { class: 'nota' }, 'Solo se aplica lo que llene. Las fechas de recepción y despacho que ya estén registradas no se cambian aquí (requieren solicitud).'),
   h('div', { class: 'form lote-form' }, campo('Estado', f.estado), campo('Responsable', f.responsable), campo('Fecha de recepción', f.fecha_recepcion),
