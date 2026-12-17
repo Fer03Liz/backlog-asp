@@ -37,7 +37,7 @@ def test_el_maestro_trae_los_nueve_soldto_con_su_sap_id(conn):
 
 
 def test_la_tienda_se_asigna_por_su_nombre_y_nunca_se_adivina():
-    maestro = [{"numero": n, "nombre": a, "sap_id": b, "claves": c} for n, a, b, c in regla.MAESTRO]
+    maestro = [{"numero": n, "nombre": a, "sap_id": b, "claves": c} for n, a, b, c, _ in regla.MAESTRO]
     por = lambda nombre, manual=None: regla.resolver([nombre], maestro, manual)
     assert por("ISHOP UNICENTRO") == 2 and por("MAC CENTER NORTE") == 4 and por("MACCENTER SUR") == 4
     assert por("PCMAC BOGOTA") == 7 and por("PC MAC CALLE 80") == 7 and por("NEXUS CENTRO") == 8

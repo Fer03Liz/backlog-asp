@@ -126,7 +126,7 @@ def resumen(conn, ctx) -> list:
         ship_tos = _tiendas(g)
         para, cc = _destinatarios(conn, ctx, ship_tos)
         sold = g["soldto"] or {}
-        out.append({"cuenta": k, "sap_id": sold.get("sap_id"), "sin_soldto": not sold, "tiendas": len(ship_tos),
+        out.append({"cuenta": k, "sap_id": sold.get("sap_id"), "sin_soldto": not sold, "vigilada": bool(sold.get("sin_casos")), "tiendas": len(ship_tos),
                     "pendientes": len(g["pendientes"]), "despachadas": len(g["despachadas"]), "para": para, "cc": cc})
     return out
 
