@@ -23,6 +23,7 @@ import pandas as pd  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backlog_asp import config  # noqa: E402
+from backlog_asp.domain import catalogos  # noqa: E402
 from backlog_asp.application import motivos, reemplazos, sesiones  # noqa: E402
 from backlog_asp.infrastructure import database, esquema  # noqa: E402
 from backlog_asp.presentation.api.app import create_app  # noqa: E402
@@ -170,8 +171,8 @@ def test_flujo_completo(app):
     assert c.get("/api/me").json()["tema"] == "oscuro"
     assert any(x["fecha_resolucion"] for x in casos if x["pendiente"])
     assert c.patch(f"/api/cases/{key}", json={"motivo": "Inventado"}, headers=H).status_code == 422
-    assert c.patch(f"/api/cases/{key}", json={"motivo": "Supply chain"}, headers=H).status_code == 200
-    assert c.get(f"/api/cases/{key}").json()["caso"]["motivo"] == "Supply chain"
+    assert c.patch(f"/api/cases/{key}", json={"motivo": "Logistics / Apple transportation"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{key}").json()["caso"]["motivo"] == "Logistics / Apple transportation"
     assert c.post(f"/api/cases/{key}/comments", json={"text": "Confirmado con bodega <b>ok</b> ñ"}, headers=H).status_code == 200
     det = c.get(f"/api/cases/{key}").json()
     assert det["caso"]["estado"] == "En gestión" and det["comentarios"][0]["text"].endswith("ñ") and det["gestion"]
@@ -246,7 +247,7 @@ def test_flujo_completo(app):
     # Atención gestiona casos (sin el motivo) y carga todos los archivos; el comprador registra el despacho una vez y pide el cambio;
     # el supervisor aprueba (el comprador no) y la administración sigue siendo solo del admin
     cl, hl = entrar(app, "atencion.test", "ClaveAtencion2026")
-    assert cl.patch(f"/api/cases/{key}", json={"motivo": "Pico de demanda"}, headers=hl).status_code == 403
+    assert cl.patch(f"/api/cases/{key}", json={"motivo": "Demand_Increased / TSL < Demand"}, headers=hl).status_code == 403
     assert cl.post("/api/upload/kgb", files={"file": ("kgb.csv", b"a,b\n1,2")}, headers=hl).status_code == 400   # pasa el permiso; el archivo no es un KGB
     assert cl.get("/api/users").status_code == 403
     perfil_a = cl.get("/api/me").json()
@@ -461,14 +462,15 @@ def test_ajustes_sow1(app):
     ca, ha = entrar(app, ua, "ClaveAtencion2028")
     casos = c.get("/api/cases").json()["casos"]
     abierto = next(x for x in casos if not x["fecha_despacho"] and x["source_status"] == "abierto")
-    assert "Crédito (cuenta retenida)" in c.get("/api/me").json()["motivos"]
+    assert c.get("/api/me").json()["motivos"] == catalogos.MOTIVOS and len(catalogos.MOTIVOS) == 7
 
-    # Motivo Crédito: lo acepta el catálogo
+    # El motivo es el «Missed Reason» de Apple: lo acepta el catálogo y rechaza los nombres del catálogo anterior
     k = abierto["key_notif"]
     c.post(f"/api/cases/{k}/liberar", json={"forzar": True}, headers=H)
-    r = c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H)
+    r = c.patch(f"/api/cases/{k}", json={"motivo": "Logistics / DC Apple"}, headers=H)
     assert r.status_code == 200, r.text
-    assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Crédito (cuenta retenida)"
+    assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Logistics / DC Apple"
+    assert c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H).status_code in (400, 422)
 
     # Precios: un archivo con muchas menos partes que la tabla vigente se rechaza y no la reemplaza
     pocos = "Part,Precio de inventario,Precio de intercambio\n661-40000,100000,50000\n"
@@ -552,14 +554,33 @@ def test_decisiones_ferxxo_28nov(app):
     libres = [x for x in c.get("/api/cases").json()["casos"]
               if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta") and not x.get("reserva_sku")]
     k = libres[-3]["key_notif"]
-    miss = "Miss (estaba en el TSL y no se pidió)"
+    miss = "No inventory / No inventory"
+    # El Miss ya no es un motivo propio: lo que se restringe es clasificar un Posible Miss como «No inventory»
+    marcados = (k, libres[-4]["key_notif"])
+    conn = database.connect()
+    try:
+        previo = {r["key_notif"]: r["motivo_auto"] for r in conn.execute(
+            "SELECT key_notif, motivo_auto FROM cases WHERE key_notif IN (?, ?)", marcados)}
+        conn.execute("UPDATE cases SET motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
+        conn.commit()
+    finally:
+        conn.close()
     assert c.patch(f"/api/cases/{k}", json={"motivo": miss}, headers=H).status_code == 200            # admin sí
     uj = _usuario("comprador", "Jose Sow1", "ClaveJose2028")
     cj, HJ = entrar(app, uj, "ClaveJose2028")
     k2 = libres[-4]["key_notif"]
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 403            # no autorizado
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": "Logistics / DC Apple"}, headers=HJ).status_code == 200   # otro motivo, sí
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": ""}, headers=HJ).status_code == 200
     assert c.put("/api/settings", json={"settings": {"miss_usuarios": uj}}, headers=H).status_code == 200
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 200            # ya autorizado
+    conn = database.connect()                  # los casos quedan como estaban para las demás pruebas
+    try:
+        for clave in marcados:
+            conn.execute("UPDATE cases SET motivo=NULL, motivo_auto=? WHERE key_notif=?", (previo[clave], clave))
+        conn.commit()
+    finally:
+        conn.close()
     # logística: confirma la reserva en IWM pero no edita casos
     ul = _usuario("logistica", "Logi Sow1", "ClaveLogi2028")
     cl, HL = entrar(app, ul, "ClaveLogi2028")
@@ -1123,7 +1144,8 @@ def test_motivo_sugerido_lote_y_participacion(app):
     abc = "Part Number,ABCNO Class\n661-40003,O\n661-40004,B\n"
     assert c.post("/api/upload/abcno", files={"file": ("abcno.csv", abc.encode())}, headers=H).status_code == 200
     casos = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
-    esperado = {"661-40001": None, "661-40002": "Supply chain", "661-40003": "Demanda de un obsoleto", "661-40004": "Sin TSL"}
+    esperado = {"661-40001": None, "661-40002": "Logistics / Apple transportation", "661-40003": "Demand_Increased / TSL=0",
+                "661-40004": "Demand_Increased / TSL=0"}
     for x in casos:
         if x["assembly"] in esperado:
             assert x["motivo_sugerido"] == esperado[x["assembly"]], x["assembly"]
@@ -1145,11 +1167,11 @@ def test_motivo_sugerido_lote_y_participacion(app):
         conn.close()
     caso = lambda: next(x for x in c.get("/api/cases").json()["casos"] if x["key_notif"] == miss)  # noqa: E731
     assert caso()["posible_miss"] and not caso()["motivo"] and caso()["motivo_sugerido"] is None
-    # Se congela: aunque después se pida la parte, no pasa solo a Supply chain
+    # Se congela: aunque después se pida la parte, no cambia solo de motivo
     conn = database.connect()
     try:
         conn.execute("UPDATE open_orders SET part_norm='661-99999' WHERE sales_ord='SO1'")
-        assert not motivos.clasificar(conn, None).get("Supply chain")
+        assert not motivos.clasificar(conn, None).get("No inventory / No inventory")
         conn.commit()
     finally:
         conn.close()
@@ -1175,7 +1197,7 @@ def test_motivo_sugerido_lote_y_participacion(app):
     finally:
         conn.close()
     a, Ha = entrar(app, "atencion.motivo", "ClaveAtencion2026")
-    r = a.post("/api/lote/vista-previa", json={"keys": keys[:3], "cambios": {"motivo": "Pico de demanda"}}, headers=Ha).json()
+    r = a.post("/api/lote/vista-previa", json={"keys": keys[:3], "cambios": {"motivo": "Demand_Increased / TSL < Demand"}}, headers=Ha).json()
     assert r["con_cambios"] == 0 and r["omitidos"]
     rep = c.get("/api/reportes/backlog").json()
     assert sum(f["Lines"] for f in rep["resumen"]) == rep["total"] and abs(sum(f["Share"] for f in rep["resumen"]) - 1) < 1e-9
