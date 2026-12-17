@@ -98,3 +98,35 @@ def test_la_asignacion_manual_manda_y_el_correo_sale_por_soldto(conn):
     soldto.quitar(conn, USUARIO, "1923003")
     conn.commit()
     assert sorted(reporte_cuentas.armar(conn, contexto.Context(conn))) == ["ISHOP COLOMBIA SAS", "MAC CENTER COLOMBIA SAS", "MULTIMARCA"]
+
+
+def test_excel_del_cliente_trae_su_caso_y_la_eta_estimada_de_despacho(conn):
+    """La hoja «Casos» del adjunto: la reparación del cliente con la misma fecha de la plantilla de Apple y del correo."""
+    from backlog_asp.application.reportes import _fecha_tienda
+    from backlog_asp.application.correos import parametros_tienda
+    caso(conn, 1, "661-10001", ship_to="1923001", nombre="MAC CENTER NORTE", opcion="Miami", extra={"serial_no": "SER123", "dispatch_id": "G111"})
+    caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER SUR", opcion="Miami", extra={"po_number": "PO-INTERNO"})
+    caso(conn, 3, "661-10003", ship_to="1923001", nombre="MAC CENTER NORTE", opcion="Miami", extra={"finalizado": "2026-12-14"})
+    conn.commit()
+    ctx = contexto.Context(conn)
+    g = reporte_cuentas.armar(conn, ctx)["MAC CENTER COLOMBIA SAS"]
+    wb = libro(reporte_cuentas._excel(g))
+    assert wb.sheetnames == ["Casos", "Backlog", "Despachadas"]
+    ws = wb["Casos"]
+    assert [c.value for c in ws[1]] == ["Soldto", "SAP ID (AR)", "Tienda", "Ship-to", "Notificación", "Línea", "Reparación (GSX)", "Parte",
+                                       "Descripción", "Serial", "Creado", "Días", "Estado", "Reemplazo", "ETA estimada de despacho", "Tipo de fecha"]
+    assert ws.max_row == 3                                           # solo lo pendiente; lo despachado va en su hoja
+    fila = {c.value: ws.cell(row=2, column=n).value for n, c in enumerate(ws[1], start=1)}
+    assert (fila["Soldto"], fila["SAP ID (AR)"], fila["Notificación"], fila["Serial"], fila["Reparación (GSX)"]) == (
+        "MAC CENTER COLOMBIA SAS", "230838", "1", "SER123", "G111")
+    # la misma fecha que se muestra en la página, la del correo y la «New ETA Ingram» de la plantilla
+    td, horizonte = parametros_tienda(ctx)
+    c1 = next(c for c in contexto.load_cases(conn, ctx) if c["notifctn"] == "1")
+    esperada = _fecha_tienda(c1, ctx, td, horizonte)[0]
+    assert esperada and fila["ETA estimada de despacho"].date().isoformat() == esperada
+    assert wb["Backlog"]["AA2"].value.date().isoformat() == esperada
+    assert g["pendientes"][0]["ETA estimada de despacho"] == esperada
+    # sin datos internos: el PO de Apple no sale en ninguna hoja
+    assert "PO-INTERNO" not in {c.value for hoja in wb for fila_ in hoja.iter_rows() for c in fila_}
+    correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER COLOMBIA SAS", g, "Equipo")
+    assert "ETA estimada de despacho" in correo["html"] and "hoja Casos" in correo["body"]
