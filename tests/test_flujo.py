@@ -619,12 +619,19 @@ def test_reportes_sow(app):
         r = c.get(f"/api/reportes/{rid}/excel", params={"desde": desde, "hasta": hasta})
         assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
         wb = openpyxl.load_workbook(io.BytesIO(r.content))
-        assert wb.sheetnames[1] == "Información"
-        assert wb.worksheets[0].max_row == v["total"] + 1
-        assert [x.value for x in wb.worksheets[0][1]] == [x["titulo"] for x in v["columnas"]]
+        if rid == "backlog":                                  # el Daily Backlog sale en la plantilla de Apple
+            assert wb.sheetnames[:2] == ["Summary & Instructions", "Backlog"]
+            hoja = wb["Backlog"]
+        else:
+            assert wb.sheetnames[1] == "Información"
+            hoja = wb.worksheets[0]
+        assert hoja.max_row == v["total"] + 1
+        assert [x.value for x in hoja[1]] == [x["titulo"] for x in v["columnas"]]
     back = c.get("/api/reportes/backlog").json()
-    pend = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
-    assert back["total"] == len(pend) and all(f["Resolution date"] for f in back["filas"])
+    casos = c.get("/api/cases").json()["casos"]
+    abiertos = [x for x in casos if x["pendiente"] or x.get("finalizado")]       # las ya despachadas salen como «Dispatched»
+    assert back["total"] == len(abiertos) and all(f["New ETA Ingram"] for f in back["filas"])
+    assert all(f["Ingram Status"] in __import__("backlog_asp.application.reporte_ingram", fromlist=["x"]).ESTADOS for f in back["filas"])
     assert c.get("/api/reportes/inventario").json()["total"] >= 1          # el inventario de prueba tiene partes
     assert c.get("/api/reportes/faltas", params={"desde": hasta, "hasta": desde}).status_code == 422
     assert c.get("/api/reportes/faltas", params={"desde": "2026-01-01", "hasta": "2026-03-01"}).status_code == 422
@@ -784,7 +791,7 @@ def test_fecha_comprometida_y_finalizar(app):
     assert caso["pendiente"] and caso["despacho_comprometido"] and caso["despacho_posible"] == manana and caso["estado"] == x["estado"]
     filas = c.get("/api/reportes/backlog").json()["filas"]
     fila = next(f for f in filas if f["Key_Notif"] == k)
-    assert fila["Resolution date"] == manana and fila["Resolution date type"] == "Committed dispatch date"
+    assert fila["New ETA Ingram"] == manana and fila["Ingram Status"] != "Dispatched"
     assert c.patch(f"/api/cases/{k}", json={"propuesta": "WUR"}, headers=H).status_code == 200
     assert c.get(f"/api/cases/{k}").json()["caso"]["aprobacion_kam"] == "Pendiente"
     assert c.patch(f"/api/cases/{k}", json={"propuesta": "In Transit"}, headers=H).status_code == 200
@@ -796,7 +803,9 @@ def test_fecha_comprometida_y_finalizar(app):
     caso = c.get(f"/api/cases/{k}").json()["caso"]
     assert not caso["pendiente"] and caso["finalizado"] == HOY.isoformat() and caso["estado"] == "Despachado"
     assert caso["fecha_despacho"] == manana and caso["finalizado_por"]
-    assert k not in {f["Key_Notif"] for f in c.get("/api/reportes/backlog").json()["filas"]}
+    # Apple aún lista la línea: en el reporte de la plantilla sale como «Dispatched» con la fecha en que salió
+    fila = next(f for f in c.get("/api/reportes/backlog").json()["filas"] if f["Key_Notif"] == k)
+    assert fila["Ingram Status"] == "Dispatched" and fila["New ETA Ingram"] == HOY.isoformat()
     assert c.patch(f"/api/cases/{k}", json={"estado": "En gestión"}, headers=H).status_code == 403
     assert c.post(f"/api/cases/{k}/reabrir", headers=H).status_code == 200
     assert c.get(f"/api/cases/{k}").json()["caso"]["pendiente"]
