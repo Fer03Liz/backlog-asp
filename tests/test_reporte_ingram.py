@@ -221,12 +221,12 @@ def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
     assert reporte_cuentas._tiendas(grupos["MAC CENTER COLOMBIA SAS"]) == ["1923001", "1923002"]
 
     wb = libro(reporte_cuentas._excel(grupos["MAC CENTER COLOMBIA SAS"]))
-    assert wb.sheetnames == ["Backlog"] and wb["Backlog"].max_row == 3
+    assert wb.sheetnames == ["Casos", "Backlog"] and wb["Backlog"].max_row == 3
     ws = wb["Backlog"]
     assert [c.value for c in ws[1]] == TITULOS_APPLE
     assert ws["H2"].value is None and ws["AD2"].value is None and ws["AH2"].value is None     # sin PO ni datos internos
     assert ws["AA2"].value is not None and ws["Z2"].value == "New Line in Progress"
-    assert libro(reporte_cuentas._excel(grupos["ISHOP COLOMBIA SAS"])).sheetnames == ["Backlog", "Despachadas"]
+    assert libro(reporte_cuentas._excel(grupos["ISHOP COLOMBIA SAS"])).sheetnames == ["Casos", "Backlog", "Despachadas"]
 
     correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER COLOMBIA SAS", grupos["MAC CENTER COLOMBIA SAS"], "Equipo")
     assert correo["subject"].startswith("Estado de sus reparaciones – MAC CENTER") and "New ETA Ingram" in correo["body"]

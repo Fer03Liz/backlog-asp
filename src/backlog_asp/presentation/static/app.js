@@ -866,7 +866,7 @@ async function panelReporteCuentas() {
         }) }, 'Enviar correo') : null));
   };
   return h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por cuenta'),
-    h('p', {}, 'Un solo correo por cuenta (sold-to) con las reparaciones de todas sus tiendas y la EDD que asignamos; ya no se envía un correo por tienda. Lleva adjunto un Excel en la plantilla de Apple (Backlog_Ingram) con las líneas de la cuenta, sin precios, PO ni datos internos. La cuenta es el soldto de Ingram (con su SAP ID); las tiendas que no se pudieron asignar a uno salen como «sin soldto» y se asignan en Contactos. Revise la lista y los destinatarios antes de enviar.'),
+    h('p', {}, 'Un solo correo por cuenta (sold-to) con las reparaciones de todas sus tiendas y la ETA de despacho que asignamos; ya no se envía un correo por tienda. Lleva adjunto un Excel con la hoja Casos (cada reparación con su ETA estimada de despacho, la misma fecha de la página) y el Backlog en la plantilla de Apple, sin precios, PO ni datos internos. La cuenta es el soldto de Ingram (con su SAP ID); las tiendas que no se pudieron asignar a uno salen como «sin soldto» y se asignan en Contactos. Revise la lista y los destinatarios antes de enviar.'),
     r.cuentas.length ? h('div', {},
       h('div', { class: 'barra' },
         h('p', { class: 'resumen' }, h('b', {}, r.cuentas.length), ' cuentas'),
