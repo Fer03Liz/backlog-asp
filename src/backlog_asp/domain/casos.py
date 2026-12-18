@@ -317,10 +317,14 @@ def enrich(c: dict, ctx) -> dict:
             sol = d(c.get("kam_solicitado"))
             if sol and (t - sol).days > ctx.kam_days:
                 alerts.append(_alert("KAM_PENDIENTE", "ambar", f"Aprobación del Apple Care Manager pendiente desde el {fmt(sol)}."))
-    if shipped and not closed and eta and cal.business_days_between(eta, t) > ctx.grace:
+    if shipped and not closed and (c.get("last_seen") or "")[:10] > (c.get("finalizado") or "")[:10]:
+        # Se finalizó y Apple lo volvió a listar en un backlog posterior: no salió del backlog y hay que revisarlo
+        alerts.append(_alert("NO_SALIO_BACKLOG", "ambar", f"Se finalizó el {fmt(shipped)} pero Apple lo volvió a listar en el backlog del "
+                             f"{fmt(d(c['last_seen']))}: no salió del backlog. Caso a revisar (¿se despachó de verdad? ¿falta el delivery?)."))
+    elif shipped and not closed and eta and cal.business_days_between(eta, t) > ctx.grace:
         alerts.append(_alert("DESPACHADO_SIGUE", "info", "Despachado y sigue en el reporte; confirmar cierre con la tienda."))
     if c.get("reopened") and not closed:
-        alerts.append(_alert("REABIERTO", "ambar", "El caso había salido del reporte y volvió a aparecer."))
+        alerts.append(_alert("REABIERTO", "ambar", "El caso había salido del reporte y volvió a aparecer: no salió del backlog. Caso a revisar."))
     nivel = nivel_de(alerts)
     # Motivo sugerido (la persona lo confirma): primero TSL, ABCNO e inventario; si no, tránsito demorado o en aduana
     eventos = " ".join((r["current_event"] or "") + " " + (r["issue"] or "") for r in mine).lower()
