@@ -197,7 +197,7 @@ const ALERTAS_NOMBRE = {
   OH_DEMORADO: 'OH demorado', ETA_NO_HABIL: 'ETA en día no hábil', GUIA_NO_KGB: 'Guía no aparece en KGB',
   GUIA_SIN_PARTE: 'Guía sin la parte', ETA_ANTES_KGB: 'ETA antes de la llegada KGB', GUIA_RETRASADA: 'Guía retrasada', FUERA_SLA_APPLE: 'Fuera de SLA Apple',
   SIN_RECEPCION: 'Llegada sin recepción', POSIBLE_DOBLE_COMPRA: 'Miami con parte en KGB', KAM_PENDIENTE: 'Esperando a la ACM',
-  DESPACHADO_SIGUE: 'Despachado y sigue en reporte', REABIERTO: 'Reabierto', DESPACHO_VENCIDO: 'Despacho vencido sin finalizar', SIN_GUIA: 'In Transit sin guía',
+  DESPACHADO_SIGUE: 'Despachado y sigue en reporte', REABIERTO: 'Reabierto: no salió del backlog', NO_SALIO_BACKLOG: 'Finalizado y sigue en el backlog: revisar', DESPACHO_VENCIDO: 'Despacho vencido sin finalizar', SIN_GUIA: 'In Transit sin guía',
   COLOR_NO_COINCIDE: 'Reemplazo de otro color', RESERVA_SIN_STOCK: 'Reserva sin stock ni IWM',
   INV_DISPONIBLE: 'Se puede despachar con inventario propio', INV_OH_SIN_STOCK: 'OH sin inventario',
   MIAMI_EVALUAR: 'Miami: Apple lo trae antes', MIAMI_ATRASADA: 'Miami atrasada', MIAMI_SIN_COMPRA: 'Miami sin compra registrada',
@@ -2098,7 +2098,8 @@ async function pintarCargas() {
 }
 
 function resumenCarga(kind, r) {
-  if (kind === 'backlog') return `Backlog del ${fecha(r.fecha)}: ${r.nuevas} nuevas, ${r.actualizadas} siguen, ${r.cerradas} salieron (${r.asignadas} asignadas), ${r.reabiertas} reabiertas, ${r.cambios_eta} cambios de ETA. Abiertas: ${r.abiertas}.`;
+  if (kind === 'backlog') return `Backlog del ${fecha(r.fecha)}: ${r.nuevas} nuevas, ${r.actualizadas} siguen, ${r.cerradas} salieron (${r.asignadas} asignadas), ${r.reabiertas} reabiertas, ${r.cambios_eta} cambios de ETA. Abiertas: ${r.abiertas}.`
+    + (r.revisar && r.revisar.length ? ` ATENCIÓN: ${r.revisar.length} casos que ya se habían cerrado o finalizado volvieron a llegar (no salieron del backlog) y hay que revisarlos: ${r.reabiertas} reabiertos y ${r.finalizadas_siguen || 0} finalizados que Apple sigue listando. Filtre por Alertas.` : '');
   if (kind === 'kgb') return `KGB del ${fecha(r.fecha)}: ${r.filas_cliente} de ${r.filas_archivo} filas del cliente, ${r.guias} guías. Va a Colombia el ${pct1(r.pct_filas_co)} de las líneas${r.pct_filas_co_ant !== undefined && r.pct_filas_co_ant !== null ? ` (${pts1(Math.round((r.pct_filas_co - r.pct_filas_co_ant) * 10) / 10)} frente al ${fecha(r.fecha_ant)})` : ''}.`;
   if (kind === 'ceva') return `ONHAND de CEVA del ${fecha(r.fecha)}: ${r.unidades} unidades disponibles de ${r.partes} partes.`;
   if (kind === 'inventario') return `Inventario del ${fecha(r.fecha)}: ${r.unidades} unidades de ${r.partes} partes (${r.filas} filas). Columnas usadas: ${Object.values(r.columnas).join(', ')}.`;

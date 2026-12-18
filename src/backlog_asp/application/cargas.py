@@ -67,7 +67,7 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
     fotos_antes = [dict(r) for r in conn.execute(
         "SELECT key_notif, option_jenny, eta_jenny FROM snapshots WHERE file_date=?", (file_date,))]
     stats = {"nuevas": 0, "actualizadas": 0, "cambios_eta": 0, "cambios_opcion": 0, "cerradas": 0,
-             "asignadas": 0, "reabiertas": 0, "filas": int(len(df))}
+             "asignadas": 0, "reabiertas": 0, "finalizadas_siguen": 0, "revisar": [], "filas": int(len(df))}
     load_id = register_load(conn, "backlog", name, file_hash, file_date, user, int(len(df)), {})
     seen = set()
     now = now_iso()
@@ -125,7 +125,12 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
             extra.update(aprobacion_kam="No requiere", confirmacion_cliente="No requiere")
             if old["estado"] == "En autorización":
                 extra["estado"] = "En gestión"
+        # Ya se había finalizado (despachado) y Apple lo vuelve a listar: no salió del backlog, es un caso a revisar
+        if old.get("finalizado") and old["finalizado"][:10] < file_date and old["source_status"] != "cerrado":
+            stats["finalizadas_siguen"] += 1
+            stats["revisar"].append(key)
         if old["source_status"] == "cerrado":
+            stats["revisar"].append(key)
             extra.update(source_status="abierto", closed_on=None, close_reason=None, reopened=1)
             conn.defer(_HIST, (key, load_id, file_date, "Estado del reporte", "cerrado", "reabierto"))
             stats["reabiertas"] += 1
