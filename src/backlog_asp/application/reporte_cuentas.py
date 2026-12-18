@@ -5,9 +5,9 @@ iShop...), con la tabla en el cuerpo y un Excel adjunto, ya no uno por ship-to.
 La cuenta es el soldto de Ingram (nombre y SAP ID, domain/soldto.py). La tienda que no se puede asignar a un soldto sin
 adivinar queda en una cuenta por marca y dominio de su correo, marcada «sin soldto» para que se asigne en Contactos.
 
-El Excel adjunto tiene la hoja «Casos» (cada reparación del cliente con su ETA estimada de despacho), el Backlog en la
+El Excel adjunto tiene la hoja «Casos» (cada reparación del cliente con su ETA), el Backlog en la
 plantilla de Apple (application/reporte_ingram.py) con las líneas de la cuenta y una hoja con lo despachado desde el último
-día hábil. La «ETA estimada de despacho» es la misma fecha de la página, del correo y del Backlog a Apple (despacho
+día hábil. La «ETA» es la misma fecha de la página, del correo y del Backlog a Apple (despacho
 confirmado o estimado; nunca la EDD del KGB ni la ETA de Apple tal cual). No lleva precios, PO ni datos internos (motivo,
 comentarios, observaciones).
 """
@@ -31,16 +31,16 @@ from .correos import grupo_tienda, parametros_tienda
 from .reportes import SITUACION, _fecha_tienda, _valor
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-TIPO_EDD = {"comprometida": "Confirmada", "despacho": "Despacho estimado", "apple": "Estimada", "sin_eta": "Estimada"}
 
-# (título, tipo, ancho). «ETA estimada de despacho» es la fecha que mostramos en la página y en el correo (despacho
-# confirmado o estimado); no es la EDD del KGB, que es otra cosa (cuándo llega la guía).
-ETA = "ETA estimada de despacho"
+# (título, tipo, ancho). «ETA» es la fecha de despacho que mostramos en la página y en el correo (confirmada o estimada);
+# no es la EDD del KGB, que es otra cosa (cuándo llega la guía). «Garantía» es el código de cobertura del backlog (LI, OO...)
+# y «Repair Strategy» dice si la línea es Z8.2 (Super ASP) o Z1.1.
+ETA = "ETA"
 _CASO = [("Soldto", "texto", 30), ("SAP ID (AR)", "texto", 14), ("Tienda", "texto", 34), ("Ship-to", "texto", 11),
-         ("Notificación", "texto", 14), ("Línea", "num", 7), ("Reparación (GSX)", "texto", 18), ("Parte", "texto", 13),
-         ("Descripción", "texto", 46), ("Serial", "texto", 16)]
+         ("Notificación", "texto", 14), ("Línea", "num", 7), ("Parte", "texto", 13),
+         ("Descripción", "texto", 46), ("Serial", "texto", 16), ("Garantía", "texto", 10), ("Repair Strategy", "texto", 15)]
 PENDIENTES = _CASO + [("Creado", "fecha", 12), ("Días", "num", 7), ("Estado", "texto", 46), ("Reemplazo", "texto", 14),
-                      (ETA, "fecha", 16), ("Tipo de fecha", "texto", 19)]
+                      (ETA, "fecha", 14)]
 DESPACHADAS = _CASO + [("Parte enviada", "texto", 14), ("Creado", "fecha", 12), ("Despachado", "fecha", 12)]
 
 
@@ -48,8 +48,9 @@ def _base(c, soldto=None) -> dict:
     soldto = soldto or {}
     return {"Soldto": soldto.get("nombre"), "SAP ID (AR)": soldto.get("sap_id"),
             "Tienda": (c.get("list_name") or "").strip() or c.get("ship_to"), "Ship-to": c.get("ship_to"),
-            "Notificación": c.get("notifctn"), "Línea": c.get("line_item"), "Reparación (GSX)": c.get("dispatch_id"),
+            "Notificación": c.get("notifctn"), "Línea": c.get("line_item"),
             "Parte": c.get("assembly"), "Descripción": c.get("description"), "Serial": c.get("serial_no"),
+            "Garantía": c.get("warranty"), "Repair Strategy": c.get("repair_strategy"),
             "Creado": c.get("created_on")}
 
 
@@ -86,11 +87,11 @@ def armar(conn, ctx) -> dict:
                                                    "Despachado": c["finalizado"]})
         elif c["pendiente"]:
             situacion = grupo_tienda(c, ctx, td, horizonte)
-            edd, tipo = _fecha_tienda(c, ctx, td, horizonte)
+            edd, _ = _fecha_tienda(c, ctx, td, horizonte)
             # Un reemplazo que la ACM aún no aprueba no se le muestra a la cuenta
             sku = None if c["reemplazo_pendiente"] and situacion != "confirmar" else c.get("sku_reemplazo")
             out[cuenta]["pendientes"].append({**_base(c, soldto_de.get(cuenta)), "Días": c.get("edad"), "Estado": SITUACION[situacion],
-                                              "Reemplazo": sku, ETA: edd, "Tipo de fecha": TIPO_EDD[tipo],
+                                              "Reemplazo": sku, ETA: edd,
                                               # fecha que queda como comunicada al enviar (igual que en el correo por tienda)
                                               "_key": c["key_notif"], "_comunicar": c["fecha_cliente"] if situacion == "fecha" else None})
     for k, g in out.items():
@@ -156,7 +157,7 @@ def _hoja(ws, cols, filas):
 
 
 def _excel(g: dict) -> bytes:
-    """Excel del cliente: «Casos» (cada reparación con su ETA estimada de despacho, la misma de la página y del correo),
+    """Excel del cliente: «Casos» (cada reparación con su ETA, la misma de la página y del correo),
     «Backlog» (la plantilla de Apple, sin datos internos) y, si hubo despachos recientes, «Despachadas»."""
     from openpyxl import Workbook
 
@@ -203,8 +204,8 @@ def descargar(conn, user, ctx, cuenta: str | None = None) -> tuple:
 
 # ---------------------------------------------------------------- correo y HTML por cuenta
 _CELDA = 'style="border:1px solid #999;padding:3px 8px;text-align:left;vertical-align:top"'
-_EN_CORREO = ("Tienda", "Notificación", "Línea", "Reparación (GSX)", "Parte", "Descripción", "Estado", "Reemplazo", ETA,
-              "Tipo de fecha", "Parte enviada", "Despachado")
+_EN_CORREO = ("Tienda", "Notificación", "Línea", "Parte", "Descripción", "Garantía", "Repair Strategy", "Estado", "Reemplazo", ETA,
+              "Parte enviada", "Despachado")
 
 
 def _texto(v, tipo) -> str:
@@ -228,7 +229,7 @@ def _correo(conn, ctx, cuenta: str, g: dict, firma: str) -> dict:
     para, cc = _destinatarios(conn, ctx, _tiendas(g))
     sap = (g["soldto"] or {}).get("sap_id")
     intro = (f"Buenos días,\n\nEste es el estado de las reparaciones de {cuenta}{f' (SAP ID {sap})' if sap else ''} al {fmt(ctx.today)}. "
-             "En el Excel adjunto, la hoja Casos trae cada reparación con su ETA estimada de despacho; "
+             "En el Excel adjunto, la hoja Casos trae cada reparación con su ETA; "
              "la hoja Backlog es la plantilla de Apple con la misma fecha (New ETA Ingram).")
     if any(f["Estado"] == SITUACION["confirmar"] for f in g["pendientes"]):
         intro += ("\n\nHay reemplazos aprobados por Apple que necesitan la confirmación de su cliente: "
