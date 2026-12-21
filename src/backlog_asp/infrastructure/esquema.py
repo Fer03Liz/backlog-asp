@@ -153,6 +153,9 @@ MIGRACIONES: list = [
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
     ("cases", "css_linea", D),                            # día en que CSS agregó la parte nueva en la orden de GSX
     ("cases", "pns", D),                                  # día en que la parte original se marcó PNS (Part Not Shipped)
+    ("cases", "sap_editado", D),                          # día en que se editó la nota de venta en SAP para despachar
+    ("cases", "justificacion_subs", "NVARCHAR(500)"),     # Template Subs: por qué no es la opción de Apple
+    ("cases", "cotizacion_desde", D),                     # día en que quedó «En cotización» (para el recordatorio)
     ("cases", "iwm_liberar", T),                          # SKU que logística debe liberar en IWM
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),

@@ -18,6 +18,7 @@ Los correos salen como borradores .eml (X-Unsent) para abrir y enviar desde Outl
 import base64
 import html
 import io
+from collections import Counter
 from datetime import date
 from email import message_from_bytes, policy
 from email.message import EmailMessage
@@ -28,18 +29,23 @@ from ..domain.partes import cliente_conforme, norm_part
 from . import contexto
 from .auditoria import audit, now_iso
 
-# Columnas del Template_Subs de Apple: (grupo, título, campo, tipo)
+# Columnas del Template_Subs v3 de la ACM (hoja «Subs»): (grupo, título, campo, tipo)
 COLUMNAS = [
-    ("rep", "Notification", "notification", "texto"), ("rep", "Part", "part", "texto"), ("rep", "Description", "description", "texto"),
-    ("rep", "WC", "wc", "texto"), ("rep", "Stocking price", "stocking", "dinero"), ("rep", "Ship to Name", "ship_to_name", "texto"),
-    ("rep", "Part request", "part_request", "fecha"), ("rep", "AWB", "awb", "texto"), ("rep", "EDD", "edd", "fecha"),
-    ("rep", "Aging SRO with this EDD", "aging_edd", "numero"),
-    ("sub", "Part", "sub_part", "texto"), ("sub", "Description", "sub_description", "texto"),
-    ("sub", "Stocking price", "sub_stocking", "dinero"), ("sub", "Price diff.", "price_diff", "dinero"),
-    ("sub", "ETA Subs", "eta_subs", "fecha"), ("sub", "Aging SRO with subs", "aging_subs", "numero"),
-    ("sub", "Observations", "observations", "texto"),
+    ("rep", "Country", "country", "texto"), ("rep", "Notification", "notification", "texto"), ("rep", "Part", "part", "texto"),
+    ("rep", "Description", "description", "texto"), ("rep", "WC", "wc", "texto"), ("rep", "Stocking Price", "stocking", "dinero"),
+    ("rep", "Ship to Name", "ship_to_name", "texto"), ("rep", "Part Request", "part_request", "fecha"), ("rep", "Option", "option", "texto"),
+    ("rep", "Current ETA", "current_eta", "fecha"), ("rep", "Comments", "comments", "texto"), ("rep", "Aging (EDD)", "aging_edd", "numero"),
+    ("sub", "Apple Option?", "apple_option", "texto"), ("sub", "Subs Part", "sub_part", "texto"),
+    ("sub", "Description", "sub_description", "texto"), ("sub", "Stocking Price", "sub_stocking", "dinero"),
+    ("sub", "Price Diff.", "price_diff", "diferencia"), ("sub", "ETA Subs", "eta_subs", "fecha"), ("sub", "Aging (Subs)", "aging_subs", "numero"),
+    ("sub", "Days Saved", "days_saved", "numero"), ("sub", "Justification (If ≠ Apple option)", "justification", "texto"),
 ]
-AZUL, NARANJA = "CFECF7", "FBE3D6"          # mismos colores del Template_Subs (acento 4 y 2 de Office, aclarados)
+ANCHOS = (8, 16, 13, 30, 6, 14, 22, 12, 12, 12, 22, 11, 12, 14, 30, 14, 13, 12, 12, 11, 44)
+N_REP = sum(1 for g, *_ in COLUMNAS if g == "rep")
+AZUL, VERDE, AZUL_CLARO, VERDE_CLARO = "1E3A5F", "0F766E", "E0ECFF", "D1FAE5"      # los colores de la plantilla
+# Cobertura del backlog -> lista de la plantilla (LP, IW, OOW, AC+, CS). Un código sin equivalencia sale tal cual.
+COBERTURA = {"LP": "LP", "LI": "IW", "OO": "OOW", "CS": "CS"}
+PRIMERA_FILA = 3
 
 
 # ---------------------------------------------------------------- datos de una pieza
@@ -101,27 +107,52 @@ def opcion_texto(c) -> str:
     return c.get("aprobacion_cliente") or "Reemplazo"
 
 
+def opcion_de_apple(c) -> bool:
+    """¿El reemplazo es el que propone Apple? Si sus comentarios nombran piezas, debe ser una de ellas; si no nombran
+    ninguna, debe ser la misma solución que trae en «Option»."""
+    sugeridas = {norm_part(x["parte"]) for x in c.get("subs_clasif") or []}
+    if sugeridas:
+        return norm_part(c.get("sku_reemplazo")) in sugeridas
+    return (c.get("option_short") or c.get("option_jenny")) == c.get("aprobacion_cliente")
+
+
+def justificacion_sugerida(c, origen, eta_sub, edd) -> str:
+    """Solo hechos que la herramienta conoce; la persona puede escribir la suya en el caso."""
+    texto = f"{opcion_texto(c)}: {origen}"
+    if eta_sub and edd and edd > eta_sub:
+        texto += f". Llega {(edd - eta_sub).days} días antes que la pieza original"
+    elif eta_sub and not edd:
+        texto += ". La pieza original no tiene ETA"
+    return texto + "."
+
+
 def fila_template(conn, ctx, c, cache=None) -> dict:
-    """Una fila del Template_Subs para un caso con reemplazo propuesto."""
+    """Una fila del Template_Subs v3 para un caso con reemplazo propuesto."""
     creado = d(c.get("created_on"))
-    edd = d(c.get("kgb_edd")) or d(c.get("eta_jenny"))
+    eta = d(c.get("eta_jenny"))
+    edd = d(c.get("kgb_edd")) or eta
     sku = c.get("sku_reemplazo")
     eta_sub, origen = eta_reemplazo(ctx, sku)
     p_orig, p_sub = _precio(ctx, c.get("assembly")), _precio(ctx, sku)
-    tipo = (c.get("aprobacion_cliente") or "Reemplazo") + (f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") else "")
     if c.get("reserva_sku") and c.get("reserva_iwm"):
         origen = "Unidad reservada en nuestro inventario"
+    de_apple = opcion_de_apple(c)
+    aging_edd = (edd - creado).days if edd and creado else None
+    aging_subs = (eta_sub - creado).days if eta_sub and creado else None
     return {
-        "key": c["key_notif"],
+        "key": c["key_notif"], "country": "CO",
         "notification": f"{c.get('notifctn') or ''}-{int(c.get('line_item') or 0)}",
-        "part": c.get("assembly"), "description": _descripcion_original(ctx, c), "wc": c.get("warranty"),
+        "part": c.get("assembly"), "description": _descripcion_original(ctx, c),
+        "wc": COBERTURA.get((c.get("warranty") or "").upper(), c.get("warranty")),
         "stocking": p_orig, "ship_to_name": c.get("list_name") or c.get("ship_to"), "part_request": creado,
-        "awb": ", ".join(c.get("tracking_list") or []) or None, "edd": edd,
-        "aging_edd": (edd - creado).days if edd and creado else None,
+        "option": c.get("option_jenny"), "current_eta": eta, "comments": c.get("comments_jenny"), "aging_edd": aging_edd,
+        "apple_option": "Yes" if de_apple else "No",
+        "tipo": opcion_texto(c) + (f" ({c['reemplazo_tipo']})" if c.get("reemplazo_tipo") not in (None, "", "Cambio de color") else ""),
         "sub_part": sku, "sub_description": ctx.descripcion(sku) or _descripcion(conn, ctx, sku, cache), "sub_stocking": p_sub,
         "price_diff": p_sub - p_orig if p_sub is not None and p_orig is not None else None,
-        "eta_subs": eta_sub, "aging_subs": (eta_sub - creado).days if eta_sub and creado else None,
-        "observations": f"{tipo}: {origen}",
+        "eta_subs": eta_sub, "aging_subs": aging_subs,
+        "days_saved": aging_edd - aging_subs if aging_edd is not None and aging_subs is not None else None,
+        "justification": c.get("justificacion_subs") or (None if de_apple else justificacion_sugerida(c, origen, eta_sub, edd)),
     }
 
 
@@ -131,58 +162,82 @@ def _valor_texto(v, tipo, moneda):
         return ""
     if tipo == "fecha":
         return fmt(v)
-    if tipo == "dinero":
-        return f"{moneda} {v:,.0f}".replace(",", ".")
+    if tipo in ("dinero", "diferencia"):
+        signo = "+" if tipo == "diferencia" and v > 0 else ""
+        return f"{signo}{moneda} {v:,.0f}".replace(",", ".")
     return str(v)
 
 
+def _titulo(titulo, tipo, moneda) -> str:
+    return f"{titulo} ({moneda})" if tipo in ("dinero", "diferencia") else titulo
+
+
 def xlsx_template(filas: list, moneda: str) -> bytes:
-    """Excel con el mismo diseño del Template_Subs (dos franjas de títulos y encabezados en negro)."""
+    """Excel con el diseño del Template_Subs v3: hoja «Subs», sus listas y las fórmulas de diferencia y días ahorrados."""
     import openpyxl
-    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.datavalidation import DataValidation
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Substitutes"
-    centro = Alignment(horizontal="center", vertical="center")
-    negrita = Font(name="Aptos Narrow", size=12, bold=True)
-    ws.append(["Repair information"] + [None] * 9 + ["Substitute information"] + [None] * 6)
-    ws.merge_cells("A1:J1")
-    ws.merge_cells("K1:Q1")
-    for col in range(1, 18):
-        celda = ws.cell(row=1, column=col)
-        celda.font, celda.alignment = negrita, centro
-        celda.fill = PatternFill("solid", fgColor=AZUL if col <= 10 else NARANJA)
-    ws.append([t if tipo != "dinero" else f"{t} ({moneda})" for _, t, _, tipo in COLUMNAS])
-    ws.row_dimensions[2].height = 34
-    for celda in ws[2]:
-        celda.font = Font(name="Aptos Narrow", size=12, bold=True, color="FFFFFF")
-        celda.fill = PatternFill("solid", fgColor="000000")
-        celda.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
-    for f in filas:
-        ws.append([f[campo] for _, _, campo, _ in COLUMNAS])
-        for (_, _, _, tipo), celda in zip(COLUMNAS, ws[ws.max_row]):
-            celda.font = Font(name="Aptos Narrow", size=12)
-            celda.alignment = centro
+    ws.title = "Subs"
+    centro = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    lado = Side(style="thin", color="CBD5E1")
+    borde = Border(left=lado, right=lado, top=lado, bottom=lado)
+    total = len(COLUMNAS)
+    ws.cell(row=1, column=1, value="Repair Information")
+    ws.cell(row=1, column=N_REP + 1, value="Substitute Information")
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=N_REP)
+    ws.merge_cells(start_row=1, start_column=N_REP + 1, end_row=1, end_column=total)
+    for col, (grupo, titulo, _, tipo) in enumerate(COLUMNAS, start=1):
+        arriba, abajo = ws.cell(row=1, column=col), ws.cell(row=2, column=col, value=_titulo(titulo, tipo, moneda))
+        arriba.font = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+        arriba.fill = PatternFill("solid", fgColor=AZUL if grupo == "rep" else VERDE)
+        abajo.font = Font(name="Calibri", size=10, bold=True, color="1F2937")
+        abajo.fill = PatternFill("solid", fgColor=AZUL_CLARO if grupo == "rep" else VERDE_CLARO)
+        arriba.alignment = abajo.alignment = centro
+        arriba.border = abajo.border = borde
+        ws.column_dimensions[get_column_letter(col)].width = ANCHOS[col - 1]
+    ws.row_dimensions[2].height = 32
+    letra = {campo: get_column_letter(n) for n, (_, _, campo, _) in enumerate(COLUMNAS, start=1)}
+    for n, f in enumerate(filas, start=PRIMERA_FILA):
+        formulas = {
+            "price_diff": f'=IF(AND({letra["stocking"]}{n}<>"",{letra["sub_stocking"]}{n}<>""),{letra["sub_stocking"]}{n}-{letra["stocking"]}{n},"")',
+            "days_saved": f'=IF(AND({letra["aging_edd"]}{n}<>"",{letra["aging_subs"]}{n}<>""),{letra["aging_edd"]}{n}-{letra["aging_subs"]}{n},"")',
+        }
+        for col, (_, _, campo, tipo) in enumerate(COLUMNAS, start=1):
+            valor = formulas.get(campo, f[campo])
+            celda = ws.cell(row=n, column=col, value=valor)
+            if isinstance(valor, str) and campo not in formulas:
+                celda.data_type = "s"           # un comentario que empiece por «=» es texto, no una fórmula
+            celda.font = Font(name="Calibri", size=10, color="111827")
+            celda.alignment, celda.border = centro, borde
             if tipo == "fecha":
-                celda.number_format = "dd/mm/yyyy"
+                celda.number_format = "dd-mmm-yy"
             elif tipo == "dinero":
                 celda.number_format = '"$"#,##0'
-    for letra, ancho in zip("ABCDEFGHIJKLMNOPQ", (16, 14, 34, 6, 15, 26, 13, 14, 12, 13, 14, 34, 15, 14, 12, 13, 40)):
-        ws.column_dimensions[letra].width = ancho
+            elif tipo == "diferencia":
+                celda.number_format = '+"$"#,##0;-"$"#,##0;"$"0'
+    ultima = max(PRIMERA_FILA + len(filas) - 1, 30)
+    for campo, lista in (("wc", '"LP,IW,OOW,AC+,CS"'), ("apple_option", '"Yes,No"')):
+        dv = DataValidation(type="list", formula1=lista, allow_blank=True)
+        dv.add(f"{letra[campo]}{PRIMERA_FILA}:{letra[campo]}{ultima}")
+        ws.add_data_validation(dv)
+    ws.freeze_panes = "C3"
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
 
 
-_TD = 'style="border:1px solid #000;padding:3px 6px;text-align:center;font-family:Calibri,Arial,sans-serif;font-size:11pt"'
+_TD = 'style="border:1px solid #000;padding:3px 6px;text-align:center;font-family:Calibri,Arial,sans-serif;font-size:10pt"'
 
 
 def html_template(filas: list, moneda: str) -> str:
     e = html.escape
-    cab1 = (f'<th colspan="10" {_TD[:-1]};background:#{AZUL}">Repair information</th>'
-            f'<th colspan="7" {_TD[:-1]};background:#{NARANJA}">Substitute information</th>')
-    cab2 = "".join(f'<th {_TD[:-1]};background:#000;color:#fff">{e(t if tipo != "dinero" else f"{t} ({moneda})")}</th>'
-                   for _, t, _, tipo in COLUMNAS)
+    cab1 = (f'<th colspan="{N_REP}" {_TD[:-1]};background:#{AZUL};color:#fff">Repair Information</th>'
+            f'<th colspan="{len(COLUMNAS) - N_REP}" {_TD[:-1]};background:#{VERDE};color:#fff">Substitute Information</th>')
+    cab2 = "".join(f'<th {_TD[:-1]};background:#{AZUL_CLARO if g == "rep" else VERDE_CLARO}">{e(_titulo(t, tipo, moneda))}</th>'
+                   for g, t, _, tipo in COLUMNAS)
     cuerpo = "".join("<tr>" + "".join(f"<td {_TD}>{e(_valor_texto(f[campo], tipo, moneda))}</td>" for _, _, campo, tipo in COLUMNAS)
                      + "</tr>" for f in filas)
     return f'<table style="border-collapse:collapse"><tr>{cab1}</tr><tr>{cab2}</tr>{cuerpo}</table>'
@@ -194,9 +249,10 @@ def texto_template(filas: list, moneda: str) -> str:
         v = {campo: _valor_texto(f[campo], tipo, moneda) for _, _, campo, tipo in COLUMNAS}
         lineas.append(
             f"- {v['notification']} | {v['ship_to_name']} | Parte {v['part']} ({v['wc']}) {v['stocking']} | "
-            f"Guía {v['awb'] or '—'}, EDD {v['edd'] or '—'}, aging {v['aging_edd'] or '—'} días\n"
-            f"  Reemplazo {v['sub_part'] or 'por definir'} {v['sub_description']} {v['sub_stocking']} "
-            f"(diferencia {v['price_diff'] or '—'}) | ETA {v['eta_subs'] or '—'}, aging {v['aging_subs'] or '—'} días | {v['observations']}")
+            f"ETA {v['current_eta'] or '—'}, aging {v['aging_edd'] or '—'} días\n"
+            f"  {f['tipo']}: {v['sub_part'] or 'por definir'} {v['sub_description']} {v['sub_stocking']} "
+            f"(diferencia {v['price_diff'] or '—'}) | ETA {v['eta_subs'] or '—'}, aging {v['aging_subs'] or '—'} días"
+            + (f" | {v['justification']}" if v["justification"] else ""))
     return "\n".join(lineas)
 
 
@@ -209,17 +265,19 @@ def _parrafos(texto: str) -> str:
 
 
 # ---------------------------------------------------------------- 1. aprobación de la ACM
-def solicitud_acm(conn, ctx, casos: list, para: str, firma: str) -> dict:
+def solicitud_acm(conn, ctx, casos: list, para: str, firma: str, intro: str = None, asunto: str = None) -> dict:
     """Correo a la ACM con los reemplazos por aprobar en el formato de Apple."""
     cache = {}
     casos = sorted(casos, key=lambda c: (c["notifctn"] or "", c["line_item"] or 0))
     filas = [fila_template(conn, ctx, c, cache) for c in casos]
-    intro = ("Hola,\n\nSolicitamos su aprobación para los siguientes reemplazos (WUR, Upgrade y FG). Va la información de la "
-             "reparación y del reemplazo; el mismo detalle está en el Excel adjunto.")
+    intro = intro or ("Hola,\n\nSolicitamos su aprobación para los siguientes reemplazos. Va la información de la reparación y "
+                      "del reemplazo; el mismo detalle está en el Excel adjunto.")
+    tipos = Counter(f["tipo"] for f in filas)
+    intro += "\n\n" + " · ".join(f"{t}: {n}" for t, n in sorted(tipos.items()))
     cierre = f"Quedamos atentos a su respuesta.\n\nSaludos,\n{firma}"
     return {
         "para": para, "casos": [c["key_notif"] for c in casos], "filas": len(filas),
-        "subject": f"Solicitud de aprobación de reemplazos – {fmt(ctx.today)}",
+        "subject": asunto or f"Solicitud de aprobación de reemplazos – {fmt(ctx.today)}",
         "body": f"{intro}\n\n{texto_template(filas, ctx.currency)}\n\n{cierre}",
         "html": _html_doc(_parrafos(intro) + html_template(filas, ctx.currency) + _parrafos(cierre)),
         "_filas": filas,

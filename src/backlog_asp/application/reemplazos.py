@@ -13,7 +13,7 @@ from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt, today as ctx_hoy
 from ..domain.errores import GestionError
-from ..domain.partes import APRUEBA_CLIENTE, REQUIERE_CSS, cliente_conforme, norm_part, solucion_con_aprobacion
+from ..domain.partes import APRUEBA_CLIENTE, REQUIERE_CSS, cliente_conforme, es_unidad_completa, norm_part, solucion_con_aprobacion
 from . import bloqueos, contexto, correos_apple
 from .auditoria import audit, now_iso
 from .correos import _lista
@@ -113,17 +113,19 @@ A_LIBERAR = "iwm_liberar=CASE WHEN reserva_iwm IS NOT NULL THEN reserva_sku ELSE
 def aprobado(c) -> bool:
     """La ACM aprobó y el cliente está conforme (si había que preguntarle): la pieza reservada ya se puede despachar."""
     return bool(c.get("aprobacion_cliente") and c.get("aprobacion_kam") == "Aprobada"
-                and cliente_conforme(c["aprobacion_cliente"], c.get("confirmacion_cliente")))
+                and (c.get("apple_enviado") or cliente_conforme(c["aprobacion_cliente"], c.get("confirmacion_cliente"))))
 
 
 def falta_gsx(c):
-    """Pasos en GSX que faltan antes de despachar un WUR o Upgrade (None si no falta ninguno)."""
+    """Pasos que faltan, después del correo a ALAC, antes de despachar un reemplazo (None si no falta ninguno)."""
     if solucion_con_aprobacion(c.get("option_jenny"), c.get("propuesta")) not in REQUIERE_CSS:
         return None
     if not c.get("css_linea"):
-        return "falta que CSS agregue la parte nueva en la orden de GSX"
+        return "falta la respuesta de ALAC (línea nueva en GSX)"
     if not c.get("pns"):
-        return "falta marcar la parte original como PNS"
+        return "falta enviar el PNS de la línea anterior"
+    if not c.get("sap_editado"):
+        return "falta editar la nota de venta en SAP"
     return None
 
 
@@ -150,7 +152,7 @@ def abrir_aprobaciones(conn, user, casos: list) -> list:
             cambios = {"aprobacion_kam": "Pendiente", "kam_solicitado": hoy}
             if c.get("estado") in ("Nuevo", "En gestión"):
                 cambios["estado"] = "En autorización"
-            if sol == "Upgrade" and (c.get("confirmacion_cliente") or "No requiere") == "No requiere":
+            if (c.get("confirmacion_cliente") or "No requiere") == "No requiere" and not c.get("apple_enviado"):
                 cambios["confirmacion_cliente"] = "Pendiente"
             conn.defer(f"UPDATE cases SET {', '.join(f'{k}=?' for k in cambios)}, updated_at=? WHERE key_notif=?",
                        [*cambios.values(), now_iso(), c["key_notif"]])
@@ -289,6 +291,9 @@ def falta_para_acm(ctx, c):
     debe estar reservada en IWM, para que otra orden no la consuma mientras aprueban."""
     if c.get("color_no_coincide"):
         return "el color no coincide con el del cliente"
+    if c.get("reemplazo_tipo") == "Cambio de color" and not es_unidad_completa(
+            ctx.descripcion(c["sku_reemplazo"]) or (ctx.fg.get(c["sku_reemplazo"].strip().upper()) or {}).get("descripcion")):
+        return "un cambio de color solo aplica a una unidad completa y el SKU no lo es"
     if c.get("reserva_sku"):
         return None if c.get("reserva_iwm") else "falta reservarla en IWM"
     if ctx.inv_por_parte.get(norm_part(c["sku_reemplazo"]), 0) > 0:

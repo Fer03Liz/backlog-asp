@@ -57,9 +57,11 @@ def normalizar(changes: dict) -> dict:
         raise GestionError("Valor de confirmación no válido.", 422)
     if "sku_reemplazo" in out:
         out["sku_reemplazo"] = (out["sku_reemplazo"] or "").strip().upper()[:60] or None
-    for f in ("css_linea", "pns"):
+    for f in ("css_linea", "pns", "sap_editado"):
         if f in out:
             out[f] = fecha(out[f], f)
+    if "justificacion_subs" in out:
+        out["justificacion_subs"] = (out["justificacion_subs"] or "").strip()[:500] or None
     if "dispatch_id" in out:
         out["dispatch_id"] = (out["dispatch_id"] or "").strip().upper()[:40] or None
     return out
@@ -94,13 +96,13 @@ def calcular(old: dict, changes: dict) -> dict:
             changes["aprobacion_kam"] = "Pendiente"
         if changes.get("estado", old["estado"]) in ("Nuevo", "En gestión"):
             changes["estado"] = "En autorización"
-        if nueva == "Upgrade" and "confirmacion_cliente" not in changes and (old.get("confirmacion_cliente") or "No requiere") == "No requiere":
+        if "confirmacion_cliente" not in changes and (old.get("confirmacion_cliente") or "No requiere") in ("No requiere", "Rechazada"):
             changes["confirmacion_cliente"] = "Pendiente"      # el cliente de la tienda también debe aceptarlo
     if "propuesta" in changes and nueva != old["propuesta"]:
         antes = solucion_con_aprobacion(old.get("option_jenny"), old["propuesta"])
         ahora = solucion_con_aprobacion(old.get("option_jenny"), nueva)
-        if antes != ahora and antes in ("Upgrade", "FG") and ahora != "Upgrade" and "confirmacion_cliente" not in changes:
-            changes["confirmacion_cliente"] = "No requiere"     # lo que dijo el cliente era sobre la solución anterior
+        if antes != ahora and "confirmacion_cliente" not in changes and (ahora or old.get("confirmacion_cliente")):
+            changes["confirmacion_cliente"] = "Pendiente" if ahora else "No requiere"   # lo que dijo era sobre la anterior
         if antes and not ahora:        # la solución ya no necesita aprobación (p. ej. sustituto oficial o Miami)
             if changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente":
                 changes["aprobacion_kam"] = "No requiere"
@@ -117,9 +119,17 @@ def calcular(old: dict, changes: dict) -> dict:
     if ("sku_reemplazo" in changes and changes["sku_reemplazo"] != old.get("sku_reemplazo")
             and changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente"):
         changes["kam_enviado"] = None
-    # Otro SKU u otra solución: lo hecho en GSX era para el reemplazo anterior
+    # Otro SKU después de aprobado: la ACM y el cliente aprobaron otra pieza, hay que pedirlo de nuevo
+    if old.get("sku_reemplazo") and "sku_reemplazo" in changes and changes["sku_reemplazo"] != old["sku_reemplazo"]:
+        if (changes.get("propuesta", old.get("propuesta")) in REEMPLAZOS and old["aprobacion_kam"] == "Aprobada"
+                and changes.get("aprobacion_kam", "Aprobada") == "Aprobada"):
+            changes.update(aprobacion_kam="Pendiente", kam_solicitado=hoy, kam_respuesta=None, kam_enviado=None,
+                           confirmacion_cliente="Pendiente")
+    if changes.get("estado") == "En cotización" and old["estado"] != "En cotización":
+        changes["cotizacion_desde"] = hoy
+    # Otro SKU u otra solución: lo enviado a ALAC, lo hecho en GSX y en SAP era para el reemplazo anterior
     if any(k in changes and changes[k] != old.get(k) for k in ("sku_reemplazo", "propuesta")):
-        for f in ("css_linea", "pns"):
+        for f in ("apple_enviado", "css_linea", "pns", "sap_editado"):
             if old.get(f):
                 changes[f] = None
     return {k: {"antes": old.get(k), "ahora": v} for k, v in changes.items() if old.get(k) != v}

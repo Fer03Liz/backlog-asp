@@ -20,15 +20,19 @@ APRUEBA_CLIENTE = ("WUR", "Upgrade", "FG")     # soluciones que necesitan aproba
 
 
 def cliente_conforme(solucion, confirmacion_cliente) -> bool:
-    """El Upgrade exige que el cliente confirme; en FG (y WUR) solo si el equipo se lo pidió."""
-    return confirmacion_cliente == "Aprobada" or (solucion != "Upgrade" and confirmacion_cliente in (None, "", "No requiere"))
+    """Todo reemplazo (WUR, Upgrade, cambio de color y FG) lo confirma el cliente, después de la ACM (flujo del 21-dic-2026)."""
+    return confirmacion_cliente == "Aprobada"
 
 
-def reemplazo_en_aprobacion(propuesta, aprobacion_kam, confirmacion_cliente) -> bool:
+def reemplazo_en_aprobacion(propuesta, aprobacion_kam, confirmacion_cliente, enviado_apple=None) -> bool:
     """Reemplazo (WUR, Upgrade o FG) que aún espera a la ACM o a la confirmación del cliente: no se despacha ni se promete fecha."""
-    return propuesta in APRUEBA_CLIENTE and (aprobacion_kam in ("Pendiente", "Rechazada")
-                                             or confirmacion_cliente in ("Pendiente", "Rechazada")
-                                             or (aprobacion_kam == "Aprobada" and not cliente_conforme(propuesta, confirmacion_cliente)))
+    if propuesta not in APRUEBA_CLIENTE:
+        return False
+    if aprobacion_kam in ("Pendiente", "Rechazada") or confirmacion_cliente == "Rechazada":
+        return True
+    if enviado_apple:                  # ya se le envió a ALAC con las reglas anteriores: no vuelve a quedar en espera
+        return False
+    return confirmacion_cliente == "Pendiente" or (aprobacion_kam == "Aprobada" and not cliente_conforme(propuesta, confirmacion_cliente))
 
 
 def solucion_con_aprobacion(option_jenny, propuesta):
@@ -116,7 +120,32 @@ def mismo_equipo_otro_color(pedido, otro, precio_pedido=None, precio_otro=None) 
 
 
 # ---------------------------------------------------------------- reglas de la ACM para los reemplazos (11-dic-2026)
-REQUIERE_CSS = ("WUR", "Upgrade")      # CSS agrega la línea nueva en GSX y la original se marca PNS antes de despachar
+# Después del correo a ALAC: respuesta (línea nueva en GSX), PNS de la línea anterior y nota de venta en SAP
+REQUIERE_CSS = ("WUR", "Upgrade", "FG")
+
+_EQUIPO = re.compile(r"iphone|ipad|watch|macbook|mac\s?mini|mac\s?pro|mac\s?studio|imac|airpods", re.I)
+_PIEZA = re.compile(r"logic\s?board|display|battery|camera|rear\s?system|enclosure|housing|top\s?case|bottom\s?case|keyboard|trackpad|"
+                    r"cable|flex|speaker|receptacle|\bport\b|adapter|charger|glass|antenna|sensor|button|screw|mid\s?system|"
+                    r"taptic|\bcard\b|\bfan\b|hinge|microphone|\bboard\b|earbud|\bcase\b|\bleft\b|\bright\b", re.I)
+_CAPACIDAD = re.compile(r"\d+\s?(gb|tb)\b", re.I)
+
+
+def es_unidad_completa(descripcion):
+    """True si la descripción es de un equipo completo, False si es de una pieza y None si no se puede saber."""
+    texto = (descripcion or "").strip()
+    if not texto:
+        return None
+    if _PIEZA.search(texto):
+        return False
+    equipo = _EQUIPO.search(texto)
+    if not equipo:
+        return False
+    nombre = equipo.group(0).lower()
+    if nombre == "airpods":
+        return True
+    if nombre == "watch":
+        return bool(re.search(r"\d+\s?mm", texto, re.I))
+    return bool(_CAPACIDAD.search(texto))
 
 
 def es_logic_board(*descripciones) -> bool:

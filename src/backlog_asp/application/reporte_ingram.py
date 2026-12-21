@@ -74,10 +74,10 @@ def estado_ingram(c) -> str:
         if reemplazo == "FG":
             if not aprobado:
                 return "Quoting"
-            return "Waiting Customer Confirmation" if c.get("confirmacion_cliente") == "Pendiente" else "FG in Transit"
+            return "FG in Transit" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
         if not aprobado:
             return "Other"                                        # espera a la ACM
-        return "Waiting Customer Confirmation" if c.get("confirmacion_cliente") == "Pendiente" else "Prepare to Ship"
+        return "Prepare to Ship" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
     if c.get("llegada_fuente") in ("Recibido", "En inventario", "Inventario propio"):
         return "Prepare to Ship"
     compra = c.get("compra_miami")
