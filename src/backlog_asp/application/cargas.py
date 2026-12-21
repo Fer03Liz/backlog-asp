@@ -9,6 +9,7 @@ import json
 from datetime import date
 
 from ..domain.abastecimiento import date_from_name
+from ..domain import sustitutos as sustitutos_apple
 from ..domain.errores import LoadError
 from ..domain.partes import norm_part, parse_parts, parse_tracking, solucion_con_aprobacion
 from . import deshacer_carga, soldto
@@ -260,7 +261,10 @@ def load_sustitutos(conn, data: bytes, name: str, user) -> dict:
     conn.executemany(
         "INSERT INTO sustitutos(part_norm, sustituto, sustituto_norm, prioridad, programa, descripcion, origen, updated_at) VALUES(?,?,?,?,?,?,?,?)",
         [(*v, now) for v in pares.values()])
-    stats = {"partes": len({k[0] for k in pares}), "sustitutos": len(pares), "ignoradas": ignoradas}
+    familias = sustitutos_apple.grupos(sustitutos_apple.vecinos((v[0], v[1], v[2], v[3]) for v in pares.values()))
+    # Los sustitutos se encadenan: «familia» = partes que se sustituyen entre sí. Una muy grande avisa de una cadena de más
+    stats = {"partes": len({k[0] for k in pares}), "sustitutos": len(pares), "ignoradas": ignoradas,
+             "familias": len(familias), "familia_mayor": familias[0] if familias else 0}
     register_load(conn, "sustitutos", name, hashlib.sha256(data).hexdigest() + now, date.today().isoformat(), user, len(pares), stats)
     audit(conn, user, "load_sustitutos", name, stats)
     return stats

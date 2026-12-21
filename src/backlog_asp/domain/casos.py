@@ -164,7 +164,7 @@ def enrich(c: dict, ctx) -> dict:
     for x in oficiales:
         n = x["norm"]
         kgb_x = ctx.kgb_by_part.get(n)
-        fila = {"parte": x["parte"], "prioridad": x["prioridad"], "inventario": int(libre.get(n, 0) or 0) + (1 if n == propia else 0),
+        fila = {"parte": x["parte"], "prioridad": x["prioridad"], "via": x["via"], "inventario": int(libre.get(n, 0) or 0) + (1 if n == propia else 0),
                 "transito": int(kgb_x["qty"]) if kgb_x else 0, "transito_edd": kgb_x["edd"] if kgb_x else None,
                 "open_orders": ctx.oo_llegada.get(n), "ceva": int(getattr(ctx, "ceva_por_parte", {}).get(n, 0) or 0)}
         if fila["inventario"] or fila["transito"] or fila["open_orders"] or fila["ceva"]:
@@ -444,6 +444,7 @@ def enrich(c: dict, ctx) -> dict:
         "edad_despacho": (despacho - d(c["created_on"])).days if despacho and c.get("created_on") else None,
         "sustituto_pd": sustituto,
         "sustitutos_oficiales": [x["parte"] for x in oficiales],
+        "sustitutos_encadenados": {x["parte"]: x["via"] for x in oficiales if x["nivel"] > 1},   # parte -> por cuál se llega
         "sustitutos_disponibles": sust_disp,
         "sustituto_disponible": bool(sust_disp),
         "sustituto_asignado": sust_asignado,
