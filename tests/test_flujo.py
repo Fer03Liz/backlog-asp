@@ -1311,6 +1311,49 @@ def test_vpn_de_finished_good(app):
     assert not r["opciones"] and "no está en la lista" in r["motivo"]
 
 
+def test_recordatorios_y_reporte_de_aprobaciones(app):
+    """Lo que no responde a tiempo sale como recordatorio (borrador) y la ACM puede pedir el Excel de lo pendiente."""
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    libres = [x["key_notif"] for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
+    acm, cliente, cotiza = libres[-3:]
+    conn = database.connect()
+    try:
+        for k in (acm, cliente, cotiza):
+            conn.execute("UPDATE cases SET propuesta=NULL, sku_reemplazo=NULL, aprobacion_kam='No requiere', confirmacion_cliente=NULL, "
+                         "estado='Nuevo', reserva_sku=NULL, apple_enviado=NULL, option_jenny='In Transit', description='Parte de prueba' "
+                         "WHERE key_notif=?", (k,))
+        conn.commit()
+    finally:
+        conn.close()
+    for k in (acm, cliente):
+        assert c.patch(f"/api/cases/{k}", json={"propuesta": "FG", "sku_reemplazo": "661-40009"}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{cliente}", json={"aprobacion_kam": "Aprobada"}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{cotiza}", json={"estado": "En cotización"}, headers=H).status_code == 200
+    viejo = (HOY - timedelta(days=15)).isoformat()
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET kam_enviado=? WHERE key_notif=?", (viejo, acm))
+        conn.execute("UPDATE cases SET kam_respuesta=? WHERE key_notif=?", (viejo, cliente))
+        conn.execute("UPDATE cases SET cotizacion_desde=? WHERE key_notif=?", (viejo, cotiza))
+        conn.commit()
+    finally:
+        conn.close()
+    grupos = c.get("/api/recordatorios").json()
+    por_tipo = {t: {x["key"] for g in grupos if g["tipo"] == t for x in g["casos"]} for t in ("acm", "cotizacion", "cliente")}
+    assert acm in por_tipo["acm"] and cliente in por_tipo["cliente"] and cotiza in por_tipo["cotizacion"]
+    for g in grupos:
+        r = c.post("/api/recordatorios", json={"tipo": g["tipo"], "cuenta": g["cuenta"]}, headers=H)
+        assert r.status_code == 200 and "Copiar correo" in r.text, r.text
+        if g["tipo"] == "cliente":
+            assert "Stocking" not in r.text and "COP" not in r.text        # al cliente no le llegan precios
+    r = c.get("/api/aprobaciones-acm.xlsx")
+    assert r.status_code == 200
+    ws = openpyxl.load_workbook(io.BytesIO(r.content))["Subs"]
+    assert any(acm.split("|")[0] == str(f[1]).split("-")[0] for f in ws.iter_rows(min_row=3, values_only=True))
+    assert c.get("/api/compras-ceva").status_code == 200
+
+
 def test_golive_una_sola_vez(app, tmp_path, monkeypatch):
     """Va de último: archiva y vacía lo operativo, conserva maestros y usuarios, y no se repite."""
     import zipfile

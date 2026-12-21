@@ -429,10 +429,10 @@ async function insigniaCorreos() {
   const b = document.querySelector('#tabs button[data-tab=correos]');
   if (!b || !S.me.puede_correos) return;
   try {
-    const [r, ap] = await Promise.all([api('GET', '/api/emails-internos'), api('GET', '/api/emails-apple')]);
-    const n = (r.acm ? r.acm.casos.length : 0) + (r.logistica ? r.logistica.casos.length : 0) + ap.correos.length;
+    const [r, ap, rec] = await Promise.all([api('GET', '/api/emails-internos'), api('GET', '/api/emails-apple'), api('GET', '/api/recordatorios')]);
+    const n = (r.acm ? r.acm.casos.length : 0) + (r.logistica ? r.logistica.casos.length : 0) + ap.correos.length + rec.length;
     b.querySelector('.cuenta-tab')?.remove();
-    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Correos por enviar a la ACM, a logística y a Apple' }, n));
+    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Correos por enviar (ACM, logística, ALAC) y recordatorios' }, n));
   } catch (e) { /* la insignia no es esencial */ }
 }
 const dato = (label, ...val) => [h('dt', {}, label), h('dd', {}, ...val)];
@@ -442,7 +442,7 @@ const CAMPOS = {
   kam_solicitado: 'ACM solicitado', kam_respuesta: 'ACM respondió', sku_reemplazo: 'SKU de reemplazo',
   reemplazo_tipo: 'Motivo del Upgrade', motivo: 'Motivo del backlog', confirmacion_cliente: 'Confirmación del cliente', kam_enviado: 'Correo a la ACM',
   reserva_sku: 'Pieza reservada', reserva_at: 'Reservada el', reserva_por: 'Reservó', reserva_correo: 'Correo a logística',
-  dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', css_linea: 'Línea nueva en GSX (CSS)', pns: 'Original marcada PNS',
+  dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', css_linea: 'Respuesta de ALAC (línea nueva en GSX)', pns: 'PNS de la línea anterior', sap_editado: 'Nota de venta en SAP', justificacion_subs: 'Justificación para la ACM', cotizacion_desde: 'En cotización desde',
 };
 
 // Bloqueo: mientras un caso está abierto en pantalla, nadie más lo cambia; el servidor lo vence a los 2 minutos sin señal.
@@ -590,6 +590,8 @@ async function abrirDetalle(key) {
   g.dispatch_id = h('input', { value: c.dispatch_id || '', maxlength: 40, placeholder: 'Ej. G695280826' });
   g.css_linea = h('input', { type: 'date', value: c.css_linea || '', max: S.hoy });
   g.pns = h('input', { type: 'date', value: c.pns || '', max: S.hoy });
+  g.sap_editado = h('input', { type: 'date', value: c.sap_editado || '', max: S.hoy });
+  g.justificacion_subs = h('textarea', { maxlength: 500, rows: 2, value: c.justificacion_subs || '', placeholder: 'Vacío: el sistema la redacta si no es la opción de Apple' });
   const editable = puedeEditar() && !ocupado;
   Object.values(g).forEach((el) => { el.disabled = !editable; });
   g.responsable.disabled = true; g.responsable.title = 'Queda a nombre de quien edita el caso.';
@@ -643,10 +645,12 @@ async function abrirDetalle(key) {
       c.motivo && c.motivo === c.motivo_auto ? h('p', { class: 'nota ancho' }, `Puesto automáticamente el ${fechaLarga(c.motivo_auto_at.slice(0, 10))}. ${c.motivo_auto_razon || ''}`) : null,
       campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
-      campo('Confirmación del cliente (Upgrade; opcional en FG)', g.confirmacion_cliente),
+      campo('Confirmación del cliente (después de la ACM)', g.confirmacion_cliente),
       campo('Dispatch ID (reparación en GSX; va en el correo a Apple)', g.dispatch_id),
-      campo('CSS agregó la parte nueva en GSX (WUR y Upgrade)', g.css_linea),
-      campo('Parte original marcada PNS en GSX', g.pns),
+      campo('Respuesta de ALAC: línea nueva en GSX', g.css_linea),
+      campo('PNS de la línea anterior enviado', g.pns),
+      campo('Nota de venta editada en SAP (despacho de la reparación)', g.sap_editado),
+      campo('Justificación para la ACM (si no es la opción de Apple)', g.justificacion_subs, true),
       campo('Novedad en despacho', g.novedad_despacho, true),
       c.kam_solicitado ? h('p', { class: 'nota ancho' }, `Solicitada ${fechaLarga(c.kam_solicitado)}${c.kam_respuesta ? `, respondida ${fechaLarga(c.kam_respuesta)}` : ''}.`) : null),
     bloqueSolicitud(c, det, key),
@@ -834,6 +838,7 @@ async function pintarCorreos() {
   // El correo diario a los clientes sale por cuenta (sold-to): uno para Mac Center, uno para iShop... con el Excel adjunto.
   // El correo por tienda (ship-to) ya no se usa; sus endpoints (/api/emails) siguen en el servidor.
   const v = vaciar($('#v-correos'));
+  if (S.me.puede_correos) v.append(await panelAprobaciones());
   if (S.me.puede_correos) v.append(await panelReporteCuentas());
   const internos = await panelCorreosInternos();
   if (internos) v.append(internos);
@@ -841,6 +846,27 @@ async function pintarCorreos() {
   if (guardados) v.append(guardados);
   if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
   if (!v.children.length) v.append(h('div', { class: 'vacio' }, 'No hay correos para mostrar con su rol.'));
+}
+
+// Reporte de aprobaciones a pedido de la ACM y recordatorios de lo que sigue sin respuesta.
+async function panelAprobaciones() {
+  const r = await api('GET', '/api/recordatorios');
+  const bajar = async (resp, porDefecto) => descargar(await resp.blob(), (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || porDefecto);
+  return h('div', { class: 'panel' }, h('h2', {}, 'Aprobaciones y recordatorios'),
+    h('p', {}, 'El Excel trae todo lo que espera a la ACM (FG, Upgrade, WUR y cambios de color) en la plantilla Template_Subs. Abajo aparecen los recordatorios de lo que ya pasó el plazo (se ajusta en Administración). Son borradores: el tablero no envía nada.'),
+    h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
+      await bajar(await api('GET', '/api/aprobaciones-acm.xlsx', undefined, true), 'Template_Subs.xlsx');
+    }) }, 'Descargar aprobaciones pendientes (Excel)')),
+    r.length ? r.map((g) => h('article', { class: 'correo' },
+      h('header', {}, h('h3', {}, `Recordatorio · ${g.titulo}`), h('span', { class: 'sub' }, `${g.casos.length} caso${g.casos.length > 1 ? 's' : ''}`), h('span', { class: 'separa' }),
+        g.para ? null : h('span', { class: 'sin-correo' }, 'Falta el correo')),
+      h('p', { class: 'nota' }, g.casos.slice(0, 15).map((x) => `${x.notificacion}${x.dias === null ? '' : ` (${x.dias} d)`}`).join(', ') + (g.casos.length > 15 ? '…' : '')),
+      h('details', {}, h('summary', {}, 'Ver el texto'), h('pre', {}, `Para: ${g.para || '—'}${g.cc ? `\nCC: ${g.cc}` : ''}\nAsunto: ${g.subject}\n\n${g.body}`)),
+      h('div', { class: 'acciones' }, h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+        await bajar(await api('POST', '/api/recordatorios', { tipo: g.tipo, cuenta: g.cuenta }, true), 'recordatorio.html');
+        aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.');
+      }) }, 'Descargar recordatorio'))))
+      : h('p', { class: 'nota' }, 'No hay recordatorios pendientes hoy.'));
 }
 
 // Reporte diario por cuenta: un correo por cliente con las reparaciones de todas sus tiendas y la EDD asignada.
@@ -1278,6 +1304,15 @@ async function pintarCeva() {
     v.append(h('p', { class: 'alerta ambar' }, 'El KGB cargado no trae tránsito a CEVA (Anovo Colombia). Si debería traerlo, revise «Clientes del KGB que son de CEVA» en Administración y vuelva a cargar el archivo.'));
   }
   if (avisoCeva()) v.append(h('p', { class: 'alerta rojo' }, avisoCeva()));
+  if ((r.reemplazos || []).length) {
+    v.append(h('div', { class: 'panel' }, h('h2', {}, `Reemplazos aprobados por comprar (${r.reemplazos.length})`),
+      h('p', {}, 'Ya aprobaron la ACM y el cliente y no hay unidad propia: se compran a CEVA en paralelo al correo a ALAC. Abra el caso para registrar la compra.'),
+      h('div', { class: 'marco' }, h('table', { class: 'mini' },
+        h('thead', {}, h('tr', {}, ['SKU a comprar', 'Solución', 'Caso', 'Tienda', 'Pieza original', 'Correo a ALAC'].map((t) => h('th', {}, t)))),
+        h('tbody', {}, r.reemplazos.map((x) => h('tr', { title: 'Abrir el caso', onclick: () => abrirDetalle(x.key) },
+          h('td', {}, h('b', {}, x.sku)), h('td', {}, x.solucion), h('td', {}, x.key), h('td', {}, x.tienda), h('td', {}, x.parte || '—'),
+          h('td', {}, x.enviado_alac ? fecha(x.enviado_alac) : 'Pendiente'))))))));
+  }
   v.append(h('div', { class: 'tira' },
     cifra(unid(res.unidades_ceva), `unidades a comprar a CEVA (${res.partes_ceva} partes): ${unid(res.unidades_stock) || 0} en su bodega y ${unid(res.unidades_transito) || 0} en tránsito`),
     cifra(unid(res.comprar_hoy), 'unidades que ya se pueden comprar hoy', res.comprar_hoy ? 'alerta-cifra' : ''),
@@ -1391,24 +1426,34 @@ function bloqueSoluciones(c, key, editable) {
       pasos.push(pasoReserva());
       pasos.push(paso(acm === 'Aprobada' ? 'hecho' : acm === 'Rechazada' ? 'mal' : 'actual', 'ACM',
         acm === 'Pendiente' ? (c.kam_enviado ? `Pedida el ${fecha(c.kam_enviado)}` : 'Falta enviar el correo') : acm));
-      if (solucion === 'Upgrade' || (c.confirmacion_cliente && c.confirmacion_cliente !== 'No requiere')) {
-        const cl = c.confirmacion_cliente;
-        pasos.push(paso(cl === 'Aprobada' ? 'hecho' : cl === 'Rechazada' ? 'mal' : acm === 'Aprobada' ? 'actual' : 'espera', 'Cliente',
-          cl === 'Pendiente' ? (acm === 'Aprobada' ? 'La tienda debe confirmar' : 'Después de la ACM') : cl));
-      }
+      const cl = c.confirmacion_cliente;
+      pasos.push(paso(cl === 'Aprobada' ? 'hecho' : cl === 'Rechazada' ? 'mal' : c.apple_enviado ? 'hecho' : acm === 'Aprobada' ? 'actual' : 'espera', 'Cliente',
+        cl === 'Aprobada' ? 'Aprobó' : cl === 'Rechazada' ? 'Rechazó' : c.apple_enviado ? 'Enviado antes a ALAC' : acm === 'Aprobada' ? 'Falta que confirme' : 'Después de la ACM'));
     }
     if (enReemplazo) {
-      const sinCliente = solucion !== 'Upgrade' && (!c.confirmacion_cliente || c.confirmacion_cliente === 'No requiere');
-      const aprobado = acm === 'Aprobada' && (sinCliente || c.confirmacion_cliente === 'Aprobada');
-      pasos.push(paso(c.apple_enviado ? 'hecho' : aprobado ? 'actual' : 'espera', 'Apple',
-        c.apple_enviado ? `Correo a alac_upgrades el ${fecha(c.apple_enviado)}` : aprobado ? `Falta el correo a alac_upgrades${c.dispatch_id ? '' : ' (y el Dispatch ID)'}` : 'Después de las aprobaciones'));
-    }
-    if (['WUR', 'Upgrade'].includes(solucion)) {
-      pasos.push(paso(c.css_linea ? 'hecho' : c.apple_enviado ? 'actual' : 'espera', 'CSS en GSX', c.css_linea ? `Línea nueva el ${fecha(c.css_linea)}` : 'CSS debe agregar la parte nueva'));
-      pasos.push(paso(c.pns ? 'hecho' : c.css_linea ? 'actual' : 'espera', 'PNS', c.pns ? `Original en PNS el ${fecha(c.pns)}` : 'Marcar la original antes de despachar'));
+      const aprobado = !!c.apple_enviado || (acm === 'Aprobada' && c.confirmacion_cliente === 'Aprobada');
+      pasos.push(paso(c.apple_enviado ? 'hecho' : aprobado ? 'actual' : 'espera', 'Información a ALAC',
+        c.apple_enviado ? `Enviada el ${fecha(c.apple_enviado)}` : aprobado ? `Falta el correo a alac_upgrades${c.dispatch_id ? '' : ' (y el Dispatch ID)'}` : 'Después de las aprobaciones'));
+      // En paralelo al correo a ALAC: comprar a CEVA si la pieza no está en el inventario propio
+      const compra = c.compra_miami;
+      if (compra || (c.sku_reemplazo && !c.reserva_sku && !c.sku_propio)) {
+        pasos.push(paso(compra ? 'hecho' : aprobado && c.sku_ceva ? 'actual' : 'espera', 'Compra (en paralelo)',
+          compra ? `Comprada a ${compra.proveedor || 'Miami'} el ${fecha(compra.fecha_compra)}` : c.sku_ceva ? `CEVA tiene ${c.sku_ceva}` : 'CEVA no tiene unidades'));
+      }
+      pasos.push(paso(c.css_linea ? 'hecho' : c.apple_enviado ? 'actual' : 'espera', 'Respuesta de ALAC', c.css_linea ? `Línea nueva el ${fecha(c.css_linea)}` : 'Línea nueva en GSX'));
+      pasos.push(paso(c.pns ? 'hecho' : c.css_linea ? 'actual' : 'espera', 'PNS', c.pns ? `Línea anterior el ${fecha(c.pns)}` : 'Enviar el PNS de la línea anterior'));
+      pasos.push(paso(c.sap_editado ? 'hecho' : c.pns ? 'actual' : 'espera', 'Nota de venta SAP', c.sap_editado ? `Editada el ${fecha(c.sap_editado)}` : 'Editar para despachar'));
     }
     pasos.push(paso(enBodega ? 'hecho' : 'espera', 'En bodega', enBodega ? (c.reemplazo_pendiente ? 'Apartada; falta aprobación' : 'Lista para despachar') : (c.kgb_match === 'guia_parte' || c.kgb_match === 'guia_sustituto' ? 'En tránsito' : 'Pendiente')));
     caja.append(h('ol', { class: 'pasos' }, pasos));
+    const listo = enReemplazo && (c.apple_enviado || (acm === 'Aprobada' && c.confirmacion_cliente === 'Aprobada'));
+    if (editable && listo && !c.compra_miami && !c.reserva_sku && !c.sku_propio && c.sku_ceva && S.me.puede_comprar) {
+      caja.append(h('div', { class: 'acciones' }, h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+        if (!confirm(`¿Registrar la compra de ${c.sku_reemplazo} a CEVA Colombia con fecha de hoy?`)) return;
+        await api('POST', `${url}/miami`, { proveedor: 'CEVA Colombia', part: c.sku_reemplazo, fecha_compra: hoyISO() });
+        await recargar('Compra a CEVA registrada.');
+      }) }, `Registrar compra a CEVA de ${c.sku_reemplazo}`)));
+    }
   }
 
   const lista = h('div', { class: 'candidatas' }, h('p', { class: 'nota' }, 'Consultando inventario y tránsito…'));
@@ -1416,9 +1461,7 @@ function bloqueSoluciones(c, key, editable) {
   const tipo = h('select', { 'aria-label': 'Tipo de reemplazo' }, SOL_APRUEBA.map((t) => h('option', { value: t, selected: t === (solucion || 'WUR') }, t)));
   const motivo = h('select', { 'aria-label': 'Motivo del Upgrade' }, S.me.tipos_upgrade.map((t) => h('option', { value: t, selected: t === c.reemplazo_tipo }, t)));
   const campoMotivo = h('label', { class: 'campo' }, 'Motivo del Upgrade', motivo);
-  const pedirCliente = h('input', { type: 'checkbox', checked: solucion === 'FG' && !!c.confirmacion_cliente && c.confirmacion_cliente !== 'No requiere' });
-  const campoCliente = h('label', { class: 'nota ancho' }, pedirCliente, ' Pedir confirmación del cliente (opcional; por ejemplo, un modelo de línea superior)');
-  const verMotivo = () => { campoMotivo.hidden = tipo.value !== 'Upgrade'; campoCliente.hidden = tipo.value !== 'FG'; };
+  const verMotivo = () => { campoMotivo.hidden = tipo.value !== 'Upgrade'; };
   tipo.addEventListener('change', verMotivo); verMotivo();
 
   const pintar = (sug) => {
@@ -1458,20 +1501,16 @@ function bloqueSoluciones(c, key, editable) {
   if (editable) {
     caja.append(h('div', { class: 'proponer' },
       h('div', { class: 'form' },
-        h('label', { class: 'campo ancho' }, 'SKU de reemplazo', sku), h('label', { class: 'campo' }, 'Tipo', tipo), campoMotivo, campoCliente),
+        h('label', { class: 'campo ancho' }, 'SKU de reemplazo', sku), h('label', { class: 'campo' }, 'Tipo', tipo), campoMotivo),
       h('div', { class: 'acciones' },
         h('button', { class: 'btn sec', type: 'button', onclick: () => { if (sku.value.trim()) cargar(sku.value.trim()); else aviso('Escriba un SKU para consultarlo.', true); } }, 'Consultar SKU'),
         h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
           if (!sku.value.trim()) { aviso('Escriba o elija el SKU de reemplazo.', true); return; }
           const body = { propuesta: tipo.value, sku_reemplazo: sku.value, reemplazo_tipo: tipo.value === 'Upgrade' ? motivo.value : '' };
-          if (tipo.value === 'FG') {
-            const yaConfirmo = c.confirmacion_cliente === 'Aprobada' && solucion === 'FG' && sku.value.trim().toUpperCase() === c.sku_reemplazo;
-            if (!yaConfirmo) body.confirmacion_cliente = pedirCliente.checked ? 'Pendiente' : 'No requiere';
-          }
           await api('PATCH', url, body);
           await recargar('Reemplazo propuesto. Queda pendiente de la ACM: el correo está en Correos.');
         }) }, 'Proponer reemplazo')),
-      h('p', { class: 'nota' }, 'La ACM aprueba WUR, Upgrade y FG. El Upgrade (color, almacenamiento o modelo superior) además lo confirma el cliente de la tienda; en FG esa confirmación es opcional. Reservar aparta la pieza mientras llegan las aprobaciones. Con las aprobaciones, el correo a Apple (alac_upgrades) queda en Correos; necesita el Dispatch ID del caso.')));
+      h('p', { class: 'nota' }, 'Flujo de WUR, Upgrade, cambio de color y FG: aprueba la ACM, confirma el cliente, se envía la información a ALAC (y en paralelo se compra a CEVA si hace falta), con su respuesta se envía el PNS de la línea anterior y se edita la nota de venta en SAP para despachar. Un cambio de color solo aplica a una unidad completa. El correo a ALAC queda en Correos y necesita el Dispatch ID del caso.')));
   }
   return caja;
 }
@@ -2121,6 +2160,8 @@ async function pintarAdmin() {
     oo_transit_days: 'Open Orders: días de Apple a Colombia después de la salida (Recovery ETA)',
     miami_lead_days: 'Miami: días desde la compra hasta la llegada (por defecto)',
     ceva_lead_days: 'CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)',
+    recordatorio_acm_dias: 'Recordatorio a la ACM: días hábiles sin respuesta', recordatorio_cliente_dias: 'Recordatorio al cliente: días calendario sin confirmar',
+    recordatorio_cotizacion_dias: 'Recordatorio de cotización: días hábiles en «En cotización»', cotizacion_email: 'Correo para recordar las cotizaciones pendientes',
     ceva_cust_ids: 'Clientes del KGB que son de CEVA (código; lo que les llega se le compra a CEVA)',
     apple_soporte_email: 'Correo del equipo de soporte de Apple que procesa los reemplazos (alac_upgrades)',
     apple_soporte_cc: 'Copia del correo a Apple (ALAC Field Service; varios separados por ;)',

@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import administracion, contexto, correos, correos_apple, correos_guardados, reemplazos, reporte_cuentas
+from ....application import administracion, contexto, correos, correos_apple, correos_guardados, recordatorios, reemplazos, reporte_cuentas
 from ....infrastructure import correo_smtp
 from ..dependencias import CORREOS, get_db
 
@@ -66,6 +66,31 @@ def internal_email_register(tipo: str, user=Depends(CORREOS), conn=Depends(get_d
         correos_guardados.guardar(conn, user, tipo, grupo, data)
     conn.commit()
     return _descarga(tipo, data, f"correo_{tipo}")
+
+
+@router.get("/api/recordatorios")
+def reminders(user=Depends(CORREOS), conn=Depends(get_db)):
+    """Lo que está esperando a la ACM, una cotización o al cliente y ya pasó el plazo."""
+    return recordatorios.listar(conn, contexto.Context(conn), correos.signature(conn, user))
+
+
+class RecordatorioIn(BaseModel):
+    tipo: str = Field(max_length=20)
+    cuenta: str | None = Field(None, max_length=200)
+
+
+@router.post("/api/recordatorios")
+def reminder_draft(body: RecordatorioIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    data, nombre = recordatorios.borrador(conn, contexto.Context(conn), user, body.tipo, body.cuenta, correos.signature(conn, user))
+    conn.commit()
+    ascii_ = nombre.encode("ascii", "ignore").decode()
+    return Response(data, media_type="text/html; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{ascii_}"'})
+
+
+@router.get("/api/aprobaciones-acm.xlsx")
+def approvals_report(user=Depends(CORREOS), conn=Depends(get_db)):
+    data, nombre = recordatorios.aprobaciones(conn, contexto.Context(conn))
+    return Response(data, media_type=correos_apple.XLSX, headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
 @router.get("/api/emails-apple")
