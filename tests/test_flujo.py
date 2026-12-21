@@ -647,6 +647,34 @@ def test_reportes_sow(app):
         conn.close()
 
 
+def test_descargar_backlog_seleccionado_y_todo(app):
+    """Casos: «Descargar selección» y «Descargar todo» entregan el Backlog en la plantilla de Apple (solo editores)."""
+    import io
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    casos = c.get("/api/cases").json()["casos"]
+    abiertos = [x for x in casos if x["pendiente"] or x.get("finalizado")]
+    todo = c.post("/api/backlog-excel", json={}, headers=H)
+    assert todo.status_code == 200 and todo.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert 'filename="Backlog_Ingram_' in todo.headers["content-disposition"]
+    hoja = openpyxl.load_workbook(io.BytesIO(todo.content))["Backlog"]
+    assert hoja.max_row == len(abiertos) + 1
+    elegidos = [x["key_notif"] for x in abiertos[:2]]
+    sel = c.post("/api/backlog-excel", json={"keys": elegidos}, headers=H)
+    hoja = openpyxl.load_workbook(io.BytesIO(sel.content))["Backlog"]
+    assert sel.status_code == 200 and sorted(r[0].value for r in hoja.iter_rows(min_row=2, min_col=4, max_col=4)) == sorted(elegidos)
+    assert c.post("/api/backlog-excel", json={"keys": []}, headers=H).status_code == 404            # nada seleccionado: no entrega todo
+    assert c.post("/api/backlog-excel", json={"keys": ["no-existe|01"]}, headers=H).status_code == 404
+    assert c.post("/api/backlog-excel", json={}).status_code in (401, 403)                           # sin sesión / sin CSRF
+    cl, HL = entrar(app, _usuario("logistica", "Logística Descarga", "ClaveLogist2031"), "ClaveLogist2031")   # logística no edita casos
+    assert cl.post("/api/backlog-excel", json={}, headers=HL).status_code == 403
+    conn = database.connect()
+    try:
+        assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE action='reporte_ingram'").fetchone()["n"] >= 2
+    finally:
+        conn.close()
+
+
 
 def _ceva_xlsx(filas) -> bytes:
     import openpyxl
