@@ -22,6 +22,10 @@ DEFAULT_SETTINGS = {
     "recepcion_hasta": "2026-12-28",   # último día que se recibe en bodega; avisa lo que llega después (hasta el 31/12 de ese año)
     "currency": "COP",
     "email_signature": "Equipo de Planeación ASP\nIngram Micro",
+    "recordatorio_acm_dias": "2",      # días hábiles sin respuesta de la ACM antes de recordarle
+    "recordatorio_cotizacion_dias": "2",   # días hábiles «En cotización» antes del recordatorio
+    "recordatorio_cliente_dias": "2",  # días calendario sin confirmación del cliente antes de recordarle
+    "cotizacion_email": "",            # a quién se le recuerdan las cotizaciones pendientes (varios separados por ;)
     "acm_email": "",                   # correo de la ACM para pedir aprobación de reemplazos (varios separados por ;)
     "logistica_email": "",             # jefe de logística: reserva en IWM el SKU de los reemplazos
     # Equipo de soporte de Apple que procesa los reemplazos (WUR, Upgrade, cambio de color y FG); Mariana va en copia
@@ -30,7 +34,8 @@ DEFAULT_SETTINGS = {
 }
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
                     "email_transit_days", "oo_transit_days", "miami_lead_days", "ceva_lead_days", "precios_caida_max_pct",
-                    "reserva_vence_dias", "eta_sin_fecha_dias", "cambio_solucion_dias"}
+                    "reserva_vence_dias", "eta_sin_fecha_dias", "cambio_solucion_dias",
+                    "recordatorio_acm_dias", "recordatorio_cotizacion_dias", "recordatorio_cliente_dias"}
 
 ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "En tránsito por Miami",
            "Recibido", "Despachado", "Entregado", "Sin solución"]

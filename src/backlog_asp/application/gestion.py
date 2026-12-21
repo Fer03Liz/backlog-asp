@@ -14,8 +14,8 @@ from ..domain.casos import POSIBLE_MISS
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain import sustitutos as sustitutos_oficiales
-from ..domain.partes import PART_RE, color_distinto, es_logic_board, leer_equipo, norm_part, solucion_con_aprobacion
-from . import bloqueos, contexto, guias_reportar, reemplazos
+from ..domain.partes import PART_RE, color_distinto, es_logic_board, es_unidad_completa, leer_equipo, norm_part, solucion_con_aprobacion
+from . import bloqueos, contexto, correos_apple, guias_reportar, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
@@ -92,7 +92,7 @@ def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
 
 def _exigir_reemplazo_valido(conn, old: dict, changes: dict) -> None:
     """Reglas de la ACM sobre el SKU elegido: FG no es una parte de servicio y, en Logic Board, el WUR es del mismo color."""
-    if not any(k in changes and changes[k] != old.get(k) for k in ("sku_reemplazo", "propuesta")):
+    if not any(k in changes and changes[k] != old.get(k) for k in ("sku_reemplazo", "propuesta", "reemplazo_tipo")):
         return
     nuevo = {**old, **changes}
     sku = nuevo.get("sku_reemplazo")
@@ -100,15 +100,20 @@ def _exigir_reemplazo_valido(conn, old: dict, changes: dict) -> None:
     if not sku or not solucion:
         return
     ctx = contexto.Context(conn)
+    cliente = next((e for e in (leer_equipo(old.get(k), cortable=k == "material_desc")
+                                for k in ("product_description", "material_desc", "description")) if e), None)
+    desc_sku = correos_apple._descripcion(conn, ctx, sku) or (ctx.fg.get(sku.strip().upper()) or {}).get("descripcion")
+    mal = color_distinto(cliente, leer_equipo(desc_sku))
+    cambia_color = (solucion == "Upgrade" and nuevo.get("reemplazo_tipo") == "Cambio de color") or bool(mal and solucion != "FG")
+    if cambia_color and not es_unidad_completa(desc_sku):
+        detalle = f"«{desc_sku}» es una pieza" if desc_sku else "no hay descripción para confirmarlo"
+        raise GestionError(f"Un cambio de color solo aplica a una unidad completa, y en {sku} {detalle}.", 422)
     if not es_logic_board(ctx.descripcion(old.get("assembly")), old.get("description")):
         return
     if solucion == "FG" and PART_RE.fullmatch(sku):
         raise GestionError(f"{sku} es una parte de servicio, no un FG: propóngalo como WUR.", 422)
     if solucion == "FG":
         return
-    cliente = next((e for e in (leer_equipo(old.get(k), cortable=k == "material_desc")
-                                for k in ("product_description", "material_desc", "description")) if e), None)
-    mal = color_distinto(cliente, leer_equipo(ctx.descripcion(sku)))
     if mal:
         raise GestionError(f"El equipo del cliente es {mal[0]} y {sku} es {mal[1]}. En Logic Board el WUR debe ser "
                            "del mismo color.", 422)

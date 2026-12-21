@@ -41,7 +41,7 @@ def eta_estimada(c, ctx) -> tuple:
 def grupo_tienda(c, ctx, transit_days: int, horizon) -> str:
     """Bloque del correo a la tienda para un caso pendiente: confirmar, fecha (por despachar), arribo o gestión."""
     if c["reemplazo_pendiente"]:       
-        aprobado = c.get("aprobacion_kam") == "Aprobada" and c.get("confirmacion_cliente") == "Pendiente"
+        aprobado = c.get("aprobacion_kam") == "Aprobada" and c.get("confirmacion_cliente") not in ("Aprobada", "Rechazada")
         return "confirmar" if aprobado else "gestion"
     if c.get("despacho_comprometido"):
         return "fecha"

@@ -47,6 +47,8 @@ class CaseUpdate(BaseModel):
     dispatch_id: str | None = Field(None, max_length=40)
     css_linea: str | None = None
     pns: str | None = None
+    sap_editado: str | None = None
+    justificacion_subs: str | None = Field(None, max_length=500)
 
 
 @router.patch("/api/cases/{key}")

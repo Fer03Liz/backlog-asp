@@ -23,6 +23,7 @@ from ..domain.calendario import d, fmt, iso
 from ..domain.casos import alertas_transito
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
 from . import contexto
+from .reemplazos import aprobado
 
 SIN_RECIBIR = ("Recibido", "En inventario", "Inventario propio")
 COLUMNAS = "tracking, poso, poso_item, prod_id, prod_norm, prod_desc, status, current_event, edd, qty, cust_id"
@@ -41,6 +42,27 @@ def _lotes(conn, tabla, grupo) -> tuple:
         if n > 0:
             lotes.append({**r, "grupo": grupo, "libres": n})
     return lotes, otras
+
+
+def reemplazos_por_comprar(ctx, casos: list) -> list:
+    """Reemplazos ya aprobados (ACM y cliente) cuyo SKU no está en el inventario propio, no tienen compra y CEVA lo tiene.
+    Las unidades del ONHAND se reparten de la más antigua a la más reciente, sin contar las ya asignadas a otros casos."""
+    usadas = defaultdict(int)
+    for c in casos:
+        if c.get("ceva"):
+            usadas[norm_part(c["ceva"]["parte"])] += 1
+    out = []
+    for c in sorted(casos, key=lambda c: (c.get("created_on") or "9999", c["key_notif"])):
+        sku = c.get("sku_reemplazo")
+        if not (sku and aprobado(c)) or c.get("reserva_sku") or c.get("sku_propio") or c.get("compra_miami"):
+            continue
+        n = norm_part(sku)
+        if (c.get("sku_ceva") or 0) <= usadas[n]:
+            continue
+        usadas[n] += 1
+        out.append({"key": c["key_notif"], "tienda": c.get("list_name") or c.get("ship_to"), "parte": c.get("assembly"),
+                    "sku": sku, "solucion": c.get("aprobacion_cliente"), "enviado_alac": c.get("apple_enviado")})
+    return out
 
 
 def calcular(conn, ctx) -> dict:
@@ -174,6 +196,7 @@ def calcular(conn, ctx) -> dict:
         "hoy": iso(hoy), "kgb_fecha": ctx.kgb_date, "ceva_fecha": ctx.ceva_fecha, "cierre": iso(ctx.recepcion_hasta),
         "lead_dias": lead, "cambio_dias": ctx.dias_cambio,
         "lineas": out, "ingram": ingram_l, "sin_transito": sin_l,
+        "reemplazos": reemplazos_por_comprar(ctx, casos),
         "resumen": {
             "unidades_ceva": unid(lambda x: True), "partes_ceva": len({x["parte_norm"] for x in out}),
             "unidades_stock": unid(lambda x: x["origen"] == "stock_ceva"),

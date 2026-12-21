@@ -7,7 +7,7 @@ import json
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
-from .partes import APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color, es_logic_board, color_distinto
+from .partes import es_unidad_completa, APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color, es_logic_board, color_distinto
 
 
 def _alert(code, level, text):
@@ -197,6 +197,7 @@ def enrich(c: dict, ctx) -> dict:
         mio = precio((c.get("assembly") or "").upper(), pnorm)
         cambio_color = sorted((x for x in ctx.equipos_libres
                                if x["parte"].removesuffix(x["norm"]) == prefijo
+                               and es_unidad_completa(x["descripcion"])     # el color solo se cambia con la unidad completa
                                and mismo_equipo_otro_color(equipo, x["equipo"], mio, precio(x["parte"], x["norm"]))),
                               key=lambda x: (-x["libres"], x["parte"]))
 
@@ -423,7 +424,10 @@ def enrich(c: dict, ctx) -> dict:
         "option_short": OPTION_SHORT.get(opt, opt or "—"),
         "aprobacion_cliente": solucion_con_aprobacion(opt, c.get("propuesta")),
         "reemplazo_pendiente": reemplazo_en_aprobacion(solucion_con_aprobacion(opt, c.get("propuesta")), c.get("aprobacion_kam"),
-                                                        c.get("confirmacion_cliente")),
+                                                        c.get("confirmacion_cliente"), c.get("apple_enviado")),
+        # Compra en paralelo al correo a ALAC: unidades del SKU de reemplazo en el inventario propio y en el ONHAND de CEVA
+        "sku_propio": int(ctx.inv_por_parte.get(norm_part(c.get("sku_reemplazo")), 0) or 0) if c.get("sku_reemplazo") else 0,
+        "sku_ceva": int(getattr(ctx, "ceva_por_parte", {}).get(norm_part(c.get("sku_reemplazo")), 0) or 0) if c.get("sku_reemplazo") else 0,
         "tracking_list": tokens,
         "subs_list": json.loads(c.get("subs") or "[]"),
         "super_asp": super_asp,
