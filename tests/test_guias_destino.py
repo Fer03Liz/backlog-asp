@@ -21,16 +21,16 @@ def conn(monkeypatch):
     c.close()
 
 
-def kgb(conn, trk, parte, cust, edd, tabla="kgb", evento=None):
-    conn.execute(f"""INSERT INTO {tabla}(tracking, poso, poso_item, prod_id, prod_norm, status, current_event, edd, qty, cust_id, ship_country)
-                     VALUES(?,?,?,?,?,?,?,?,?,?,?)""", (trk, "AFK1", "10", parte, parte, "In Transit", evento, edd, 1, cust, "CO"))
+def kgb(conn, trk, parte, cust, edd, tabla="kgb", evento=None, status="In Transit", sla=None):
+    conn.execute(f"""INSERT INTO {tabla}(tracking, poso, poso_item, prod_id, prod_norm, status, current_event, edd, qty, cust_id, ship_country, sla_ind)
+                     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""", (trk, "AFK1", "10", parte, parte, status, evento, edd, 1, cust, "CO", sla))
 
 
-def caso(conn, n, parte, guias, eta="2026-12-22"):
+def caso(conn, n, parte, guias, eta="2026-12-22", extra=None):
     c = {"key_notif": f"{n:08d}|01", "notifctn": str(n), "line_item": 1, "assembly": parte, "created_on": "2026-12-10", "ship_to": "1923001",
          "list_name": "TIENDA UNO", "option_jenny": "In Transit", "eta_jenny": eta, "tracking": json.dumps(guias), "subs": "[]",
          "first_seen": "2026-12-14", "last_seen": "2026-12-14", "source_status": "abierto", "estado": "Nuevo",
-         "aprobacion_kam": "No requiere", "warranty": "LP"}
+         "aprobacion_kam": "No requiere", "warranty": "LP", **(extra or {})}
     conn.execute(f"INSERT INTO cases({','.join(c)}) VALUES({','.join('?' * len(c))})", list(c.values()))
 
 
@@ -59,3 +59,21 @@ def test_si_la_guia_esta_en_los_dos_gana_ingram(conn):
     kgb(conn, "ACSP1", "661-10001", "0000460241", "2026-12-21", tabla="kgb_ceva")
     conn.commit()
     assert por_guia(conn)["ACSP1"]["destino"] == "Ingram" and por_guia(conn)["ACSP1"]["kgb_edd"] == "2026-12-18"
+
+
+def test_guia_con_edd_y_estado_no_oportuno_se_reporta(conn):
+    for n, trk in enumerate(["OK1", "NOPICK", "FUERASLA", "SINEDD", "CEVAOUT", "CERRADA"], start=1):
+        caso(conn, n, f"661-1000{n}", [trk], extra={"finalizado": "2026-12-14"} if trk == "CERRADA" else None)
+    kgb(conn, "OK1", "661-10001", "0001919847", "2026-12-18", sla="In SLA")
+    kgb(conn, "NOPICK", "661-10002", "0001919847", "2026-12-18", status="Ship No Pickup")
+    kgb(conn, "FUERASLA", "661-10003", "0001919847", "2026-12-18", sla="Out of SLA")
+    kgb(conn, "SINEDD", "661-10004", "0001919847", None, status="Ship No Pickup")            # sin EDD: no se reporta
+    kgb(conn, "CEVAOUT", "661-10005", "0000460241", "2026-12-19", tabla="kgb_ceva", status="Ship No Pickup")
+    kgb(conn, "CERRADA", "661-10006", "0001919847", "2026-12-18", status="Ship No Pickup")  # ya no hay casos esperándola
+    conn.commit()
+    r = casos.guias(conn)
+    g = {x["guia"]: x for x in r["guias"]}
+    assert {k: v["reportar"] for k, v in g.items()} == {"OK1": None, "NOPICK": "Ship No Pickup", "FUERASLA": "Fuera de SLA",
+                                                         "SINEDD": None, "CEVAOUT": "Ship No Pickup", "CERRADA": None}
+    assert g["CEVAOUT"]["destino"] == "CEVA" and g["NOPICK"]["destino"] == "Ingram" and g["NOPICK"]["kgb_estado"] == "Ship No Pickup"
+    assert r["por_reportar"] == 3

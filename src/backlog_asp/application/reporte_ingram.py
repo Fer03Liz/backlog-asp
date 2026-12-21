@@ -1,6 +1,6 @@
 """Backlog en la plantilla «KGB Parts Backlog — Ingram Update Template» de Apple (la que llena Ingram cada día).
 
-34 columnas, como el archivo de Apple:
+34 columnas, exactamente las del archivo de Apple (no se agrega ni se mueve nada):
 - A–X: datos de Apple (no se cambian). Lo que la herramienta no guarda se arma así: Soldto = primer cliente del KGB
   (`kgb_cust_ids`), Country = Colombia, Age = días desde la creación hasta hoy y Aging = ETA de Apple - creación.
 - Y, AB, AE, AF: fórmulas de Excel (bandera inicial, diferencia de ETA, aging de reparación de Ingram y su bandera).
@@ -14,6 +14,7 @@ import io
 from datetime import date
 
 from ..domain.calendario import d, iso
+from ..domain.catalogos import MOTIVOS
 from ..domain.casos import CEVA
 from . import contexto
 from .correos import parametros_tienda
@@ -46,12 +47,7 @@ ESTADOS = ["Quoting", "Waiting Customer Confirmation", "FG in Transit", "New Lin
            "Waiting Intransit AWB", "Purchasing AC", "In Transit to Miami", "Other", "Dispatched"]
 RAZONES_RETRASO = ["Delay Execution Ingram", "Delay Shipping Ingram", "Delay Shipping Apple", "Delay Quote",
                    "Delay Customer Confirmation", "No Inventory", "Customs / Import Delay", "Other (See Observations)"]
-RAZONES_PERDIDA = ["Demand_Increased / TSL < Demand", "Demand_Increased / TSL=0", "Logistics / Apple transportation",
-                   "Logistics / DC Apple", "No inventory / No inventory", "Systems / Parts substitution",
-                   "Systems / Shipment pending"]
-# Motivo de la herramienta -> «Missed Reason» de Apple. Supply chain depende de si ya hay una guía en camino.
-MOTIVO_A_APPLE = {"Pico de demanda": "Demand_Increased / TSL < Demand", "Demanda de un obsoleto": "Demand_Increased / TSL=0",
-                  "Sin TSL": "Demand_Increased / TSL=0", "Miss (estaba en el TSL y no se pidió)": "No inventory / No inventory"}
+RAZONES_PERDIDA = MOTIVOS          # «Missed Reason»: es el mismo catálogo de motivos del backlog, sin traducción
 # Lo que no sale en el Excel que va a la tienda
 INTERNAS = {"PO_Number", "Comments", "Notes", "ETA Delay Reason", "Missed Reason", "Observations / Action Plan"}
 DIAS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
@@ -95,14 +91,9 @@ def estado_ingram(c) -> str:
 
 
 def razon_perdida(c) -> str | None:
-    """Missed Reason de Apple a partir del motivo que confirmó la persona; sin motivo (o PNS) queda en blanco."""
+    """Missed Reason de Apple: el motivo que confirmó la persona (es la misma lista); sin motivo, queda en blanco."""
     motivo = c.get("motivo")
-    if not motivo:
-        return None
-    if motivo == "Supply chain":
-        en_camino = c.get("option_jenny") == "In Transit" or c.get("kgb_match") in ("guia_parte", "guia_sustituto")
-        return "Logistics / Apple transportation" if en_camino else "No inventory / No inventory"
-    return MOTIVO_A_APPLE.get(motivo)
+    return motivo if motivo in RAZONES_PERDIDA else None
 
 
 def razon_retraso(c, estado, nueva, inicial) -> str | None:
@@ -237,7 +228,7 @@ def _formulas(r: int) -> dict:
     }
 
 
-def _hoja_backlog(ws, rows: list):
+def hoja_backlog(ws, rows: list):
     from openpyxl.formatting.rule import CellIsRule
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
@@ -380,7 +371,7 @@ def excel(rows: list, *, resumen: bool = True, participacion_motivos: list | Non
     else:
         ws = wb.active
         ws.title = "Backlog"
-    _hoja_backlog(ws, rows)
+    hoja_backlog(ws, rows)
     if participacion_motivos:
         pm = wb.create_sheet("Participación por motivo")
         pm.append(["Reason", "Reason detail", "Lines", "Share"])

@@ -3,7 +3,9 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 
 from ..domain.calendario import Calendar, d, iso, today
+from ..domain import soldto as regla_soldto
 from ..domain.casos import enrich
+from ..domain import sustitutos
 from ..domain.partes import norm_part, leer_equipo
 from . import ceva, inventario
 
@@ -12,6 +14,7 @@ _CONSULTAS = [
     ("festivos", "SELECT day FROM holidays_extra"),
     ("kgb", "SELECT * FROM kgb"),
     ("backlog_primera", "SELECT MIN(file_date) m FROM loads WHERE kind='backlog'"),
+    ("kgb_ceva", "SELECT tracking, edd, current_event, sla_ind, issue, status FROM kgb_ceva WHERE tracking IS NOT NULL"),
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
@@ -20,6 +23,8 @@ _CONSULTAS = [
     ("arrivals", "SELECT tracking, arrived_on FROM guide_arrivals"),
     ("shipto", "SELECT * FROM shipto"),
     ("alias", "SELECT ship_to, ship_to_archivo FROM shipto_alias"),
+    ("soldto", "SELECT numero, nombre, sap_id, claves, sin_casos FROM soldto ORDER BY numero"),
+    ("soldto_tienda", "SELECT ship_to, soldto FROM shipto_soldto"),
     ("miami", "SELECT * FROM miami_purchases WHERE estado='Comprada' ORDER BY id"),
     ("oo_llegada", "SELECT part_norm, MIN(llegada_est) m FROM open_orders WHERE llegada_est IS NOT NULL GROUP BY part_norm"),
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
@@ -38,11 +43,24 @@ _CONSULTAS = [
 
 class Context:
     def sustitutos(self, pnorm: str) -> list:
-        """Sustitutos oficiales de una parte (norm), en orden de prioridad: [{parte, norm, prioridad}].
+        """Sustitutos oficiales de una parte (norm), encadenados: [{parte, norm, prioridad, nivel, via}].
 
         Solo salen del listado oficial de Apple (SOW 6.1.8): sin listado cargado no hay sustitutos, y el sustituto
-        del Parts Data no se usa nunca."""
-        return self.sust_por_parte.get(pnorm, [])
+        del Parts Data no se usa nunca. El listado vale en los dos sentidos y se encadena (ver domain/sustitutos):
+        todos los sustitutos de un primario se sustituyen entre sí y a los sustitutos de cada uno."""
+        cadenas = self.__dict__.setdefault("_cadenas", {})
+        if pnorm not in cadenas:
+            cadenas[pnorm] = sustitutos.encadenar(self.sust_por_parte, pnorm)
+        return cadenas[pnorm]
+
+    def soldto_de(self, ship_to, nombre=None) -> dict | None:
+        """{numero, nombre, sap_id} del soldto de la tienda, o None si no se puede decidir sin adivinar."""
+        clave = (ship_to, nombre)
+        if clave not in self._soldto_cache:
+            nombres = [n for n in (nombre, (self.shipto.get(ship_to) or {}).get("name")) if n]
+            numero = regla_soldto.resolver(nombres, list(self.soldtos.values()), self.soldto_manual.get(ship_to))
+            self._soldto_cache[clave] = self.soldtos.get(numero)
+        return self._soldto_cache[clave]
 
     def descripcion(self, parte):
         """Descripción del número de parte según los maestros: primero el número exacto (con su prefijo) y luego sin él."""
@@ -83,6 +101,10 @@ class Context:
                 p["edd"] = r["edd"]
             if r["tracking"]:
                 p["guides"].add(r["tracking"])
+        # Guías que viajan con cliente CEVA Colombia (Anovo): no entran al cruce de partes, solo a «guía por reportar»
+        self.kgb_ceva_by_trk = defaultdict(list)
+        for r in f["kgb_ceva"]:
+            self.kgb_ceva_by_trk[r["tracking"]].append(dict(r))
         self.kgb_desc = {}
         for r in f["kgb"]:
             if r["prod_desc"]:
@@ -105,14 +127,9 @@ class Context:
         for p in self.parts.values():
             self.parts_norm.setdefault(p["part_norm"], p)
         # Listado oficial de sustitutos (R1, R2...): única fuente de sustitutos (SOW 6.1.8)
-        self.sust_por_parte = defaultdict(list)
-        for r in f["sustitutos"]:
-            self.sust_por_parte[r["part_norm"]].append({"parte": r["sustituto"], "norm": r["sustituto_norm"], "prioridad": r["prioridad"]})
-        # Vale en los dos sentidos: el primario también sirve cuando el caso pide el sustituto. Van después de los directos
-        for r in f["sustitutos"]:
-            inversos = self.sust_por_parte[r["sustituto_norm"]]
-            if all(x["norm"] != r["part_norm"] for x in inversos):
-                inversos.append({"parte": r["part_norm"], "norm": r["part_norm"], "prioridad": r["prioridad"]})
+        self._cadenas = {}
+        self.sust_por_parte = sustitutos.vecinos((r["part_norm"], r["sustituto"], r["sustituto_norm"], r["prioridad"])
+                                                 for r in f["sustitutos"])
         self.lista_oficial = bool(f["sustitutos"])
         self.arrivals = {r["tracking"]: r["arrived_on"] for r in f["arrivals"]}
 
@@ -122,6 +139,11 @@ class Context:
             if r["ship_to"] not in self.shipto and r["ship_to_archivo"] in self.shipto:
                 self.shipto[r["ship_to"]] = {**self.shipto[r["ship_to_archivo"]], "ship_to": r["ship_to"],
                                              "asociada_a": r["ship_to_archivo"]}
+
+        # Soldto (cliente de Ingram y su SAP ID): la asignación manual manda; si no, el nombre de la tienda decide
+        self.soldtos = {r["numero"]: dict(r) for r in f["soldto"]}
+        self.soldto_manual = {r["ship_to"]: r["soldto"] for r in f["soldto_tienda"]}
+        self._soldto_cache = {}
 
         self.inv_desc = {}
         for r in f["inv"]:

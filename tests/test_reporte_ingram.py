@@ -7,8 +7,9 @@ from datetime import date
 import pytest
 
 from backlog_asp import config
-from backlog_asp.application import contexto, reporte_ingram, reportes
+from backlog_asp.application import contexto, reporte_cuentas, reporte_ingram, reportes
 from backlog_asp.domain.calendario import Calendar
+from backlog_asp.domain import catalogos
 from backlog_asp.infrastructure import database, esquema
 
 pytestmark = pytest.mark.skipif(config.DB_ENGINE != "sqlite", reason="Crea y borra su propio esquema: solo en una base de prueba")
@@ -46,7 +47,7 @@ def libro(data):
 
 
 def test_columnas_son_las_de_la_plantilla_de_apple():
-    assert reporte_ingram.TITULOS == TITULOS_APPLE
+    assert reporte_ingram.TITULOS == TITULOS_APPLE and len(TITULOS_APPLE) == 34
     assert [reporte_ingram._letra(t) for t in ("Option", "Aging", "FLAG Resolution (Initial)", "New ETA Ingram", "Diff ETA (Days)",
                                                "Aging Repair (Ingram)", "FLAG Resolution (Ingram)", "Observations / Action Plan")] \
         == ["T", "W", "Y", "AA", "AB", "AE", "AF", "AH"]
@@ -76,15 +77,14 @@ def test_estado_de_ingram():
     assert e({"option_jenny": "In Transit", "kgb_match": "guia_parte"}) == "New Line in Progress"
 
 
-def test_missed_reason_desde_el_motivo():
+def test_missed_reason_es_el_motivo_del_backlog():
+    """El motivo del backlog es la lista de Missed Reason de Apple: sale tal cual, sin traducir."""
     r = reporte_ingram.razon_perdida
+    assert reporte_ingram.RAZONES_PERDIDA == catalogos.MOTIVOS and len(catalogos.MOTIVOS) == 7
     assert r({"motivo": None}) is None
-    assert r({"motivo": "Pico de demanda"}) == "Demand_Increased / TSL < Demand"
-    assert r({"motivo": "Sin TSL"}) == r({"motivo": "Demanda de un obsoleto"}) == "Demand_Increased / TSL=0"
-    assert r({"motivo": "Supply chain", "option_jenny": "In Transit"}) == "Logistics / Apple transportation"
-    assert r({"motivo": "Supply chain", "option_jenny": "Miami", "kgb_match": "sin_guia"}) == "No inventory / No inventory"
-    assert r({"motivo": "Novedad de recepción"}) is None                      # sin equivalente en la lista de Apple
-    assert set(filter(None, (r({"motivo": m, "option_jenny": "OH"}) for m in reporte_ingram.MOTIVO_A_APPLE))) <= set(reporte_ingram.RAZONES_PERDIDA)
+    for m in catalogos.MOTIVOS:
+        assert r({"motivo": m, "option_jenny": "OH"}) == m
+    assert r({"motivo": "Pico de demanda"}) is None                           # un nombre del catálogo anterior no sale en el reporte
 
 
 def test_razon_del_retraso_solo_si_pasa_la_eta_de_apple():
@@ -155,7 +155,7 @@ def test_filas_y_excel_de_la_plantilla(conn):
 
 
 def test_excel_para_el_cliente_sin_datos_internos(conn):
-    caso(conn, 1, "661-10001", extra={"motivo": "Pico de demanda", "notes_jenny": "nota de Apple"})
+    caso(conn, 1, "661-10001", extra={"motivo": "Demand_Increased / TSL < Demand", "notes_jenny": "nota de Apple"})
     conn.commit()
     ctx = contexto.Context(conn)
     interno = reporte_ingram.filas(conn, ctx)[0]
@@ -175,7 +175,7 @@ def test_texto_con_formula_no_se_ejecuta(conn):
 
 
 def test_reporte_backlog_de_la_pagina_es_la_plantilla(conn):
-    caso(conn, 1, "661-10001", extra={"motivo": "Supply chain"})
+    caso(conn, 1, "661-10001", extra={"motivo": "Logistics / Apple transportation"})
     caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER DOS", extra={"finalizado": "2026-12-14"})
     conn.commit()
     rep = reportes.generar(conn, "backlog")
@@ -202,3 +202,38 @@ def test_descargar_solo_lo_seleccionado(conn):
     with pytest.raises(ErrorNegocio):
         reporte_ingram.descargar(conn, USUARIO, ctx, keys=["no-existe"])
     assert len(libro(reporte_ingram.descargar(conn, USUARIO, ctx)[0])["Backlog"]["D"]) == 4
+
+
+def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
+    """Un solo correo para Mac Center y uno para iShop (no uno por ship-to); el adjunto es la plantilla de Apple de esa cuenta."""
+    caso(conn, 1, "661-10001", ship_to="1923001", nombre="MAC CENTER NORTE", opcion="Miami", extra={"motivo": "Sin TSL"})
+    caso(conn, 2, "661-10002", ship_to="1923002", nombre="MAC CENTER SUR", opcion="Miami")
+    caso(conn, 3, "661-10003", ship_to="1923003", nombre="ISHOP UNICENTRO", opcion="Miami")
+    caso(conn, 4, "661-10004", ship_to="1923003", nombre="ISHOP UNICENTRO", opcion="Miami", extra={"finalizado": "2026-12-14"})
+    conn.commit()
+    ctx = contexto.Context(conn)
+    grupos = reporte_cuentas.armar(conn, ctx)
+    assert list(grupos) == ["ISHOP COLOMBIA SAS", "MAC CENTER COLOMBIA SAS"]
+    assert [f["Notifctn"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1", "2"]
+    assert [f["Ship_to"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1923001", "1923002"]
+    assert {f["Ship_to"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]} == {"1923003"}
+    assert [f["Ingram Status"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]] == ["New Line in Progress", "Dispatched"]
+    assert reporte_cuentas._tiendas(grupos["MAC CENTER COLOMBIA SAS"]) == ["1923001", "1923002"]
+
+    wb = libro(reporte_cuentas._excel(grupos["MAC CENTER COLOMBIA SAS"]))
+    assert wb.sheetnames == ["Casos", "Backlog"] and wb["Backlog"].max_row == 3
+    ws = wb["Backlog"]
+    assert [c.value for c in ws[1]] == TITULOS_APPLE
+    assert ws["H2"].value is None and ws["AD2"].value is None and ws["AH2"].value is None     # sin PO ni datos internos
+    assert ws["AA2"].value is not None and ws["Z2"].value == "New Line in Progress"
+    assert libro(reporte_cuentas._excel(grupos["ISHOP COLOMBIA SAS"])).sheetnames == ["Casos", "Backlog", "Despachadas"]
+
+    correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER COLOMBIA SAS", grupos["MAC CENTER COLOMBIA SAS"], "Equipo")
+    assert correo["subject"].startswith("Estado de sus reparaciones – MAC CENTER") and "New ETA Ingram" in correo["body"]
+    assert reporte_cuentas._archivo("MAC CENTER COLOMBIA SAS", "2026-12-15") == "Backlog_Ingram_MAC_CENTER_COLOMBIA_SAS_2026_12_15.xlsx"
+    data, nombre, tipo = reporte_cuentas.descargar(conn, USUARIO, ctx, "ISHOP COLOMBIA SAS")
+    assert nombre == "Backlog_Ingram_ISHOP_COLOMBIA_SAS_2026_12_15.xlsx" and tipo == reporte_cuentas.XLSX
+    import zipfile
+    todas, nombre, tipo = reporte_cuentas.descargar(conn, USUARIO, ctx)
+    assert tipo == "application/zip" and sorted(zipfile.ZipFile(io.BytesIO(todas)).namelist()) == [
+        "Backlog_Ingram_ISHOP_COLOMBIA_SAS_2026_12_15.xlsx", "Backlog_Ingram_MAC_CENTER_COLOMBIA_SAS_2026_12_15.xlsx"]

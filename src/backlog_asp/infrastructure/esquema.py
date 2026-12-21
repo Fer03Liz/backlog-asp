@@ -4,6 +4,8 @@ Tipos: las fechas se guardan como texto ISO (AAAA-MM-DD o AAAA-MM-DDTHH:MM:SS), 
 para que las comparaciones y el JSON de la API no cambien. La bitácora y los comentarios no se pueden editar ni
 borrar (triggers INSTEAD OF).
 """
+from datetime import datetime
+
 from .. import config
 from ..domain.calendario import today
 from ..domain.catalogos import DEFAULT_SETTINGS, ESTADOS_RENOMBRADOS, ROLES, ROLES_DESACTIVADOS, ROLES_RENOMBRADOS
@@ -86,6 +88,8 @@ TABLAS = {
         user_id INT, username NVARCHAR(64), created_at {D} NOT NULL, updated_at {D}""",
     "shipto_alias": f"""ship_to {K} PRIMARY KEY, ship_to_archivo {K} NOT NULL, origen NVARCHAR(60) NOT NULL,
         username NVARCHAR(64), at {D} NOT NULL""",
+    "soldto": f"""numero INT NOT NULL PRIMARY KEY, nombre {T} NOT NULL, sap_id {T}, claves {T}, updated_at {D}""",
+    "shipto_soldto": f"""ship_to {K} PRIMARY KEY, soldto INT NOT NULL, username NVARCHAR(64), at {D} NOT NULL""",
     "user_shipto": f"""user_id INT NOT NULL REFERENCES [{{s}}].[users](id), ship_to {K} NOT NULL,
         PRIMARY KEY(user_id, ship_to)""",
     "solicitudes_fecha": f"""id INT IDENTITY(1,1) PRIMARY KEY, key_notif {K} NOT NULL,
@@ -153,6 +157,7 @@ MIGRACIONES: list = [
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),
     ("caso_calculado", "finalizado", D),
+    ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
 
@@ -202,6 +207,26 @@ def _migrar_roles(conn, s: str) -> None:
     conn.commit()
 
 
+def migrar_motivos(ejecutar, ahora: str) -> None:
+    """El motivo del backlog pasa a ser el «Missed Reason» de Apple (catalogos.MOTIVOS). Lo que se había clasificado con el
+    catálogo anterior se traduce; lo que no tiene equivalente queda sin clasificar y el valor viejo en la bitácora.
+    Supply chain: «Logistics / Apple transportation» si el caso era In Transit y «No inventory / No inventory» si no.
+    Idempotente: solo toca los nombres del catálogo anterior."""
+    import json
+    from ..domain.catalogos import MOTIVOS_ANTERIORES, SUPPLY_CHAIN_ANTERIOR
+    for viejo, nuevo in MOTIVOS_ANTERIORES.items():
+        if nuevo is None:
+            ejecutar("INSERT INTO audit_log(at, username, action, target, detail) SELECT ?, 'sistema', 'motivo_migrado', key_notif, ? "
+                     "FROM cases WHERE motivo=?", (ahora, json.dumps({"antes": viejo, "ahora": None}, ensure_ascii=False), viejo))
+            ejecutar("UPDATE cases SET motivo=NULL WHERE motivo=?", (viejo,))
+        else:
+            ejecutar("UPDATE cases SET motivo=? WHERE motivo=?", (nuevo, viejo))
+            ejecutar("UPDATE cases SET motivo_auto=? WHERE motivo_auto=?", (nuevo, viejo))
+    for columna in ("motivo", "motivo_auto"):
+        ejecutar(f"UPDATE cases SET {columna}=CASE WHEN option_jenny='In Transit' THEN 'Logistics / Apple transportation' "
+                 f"ELSE 'No inventory / No inventory' END WHERE {columna}=?", (SUPPLY_CHAIN_ANTERIOR,))
+
+
 def migrar_finalizados(ejecutar, hoy: str) -> None:
     """Antes, tener fecha de despacho cerraba el caso. Ahora cierra «finalizado»: lo que ya figuraba como despachado o
     entregado con una fecha cumplida queda finalizado; un «Despachado» con fecha futura no había salido y se reabre.
@@ -210,6 +235,16 @@ def migrar_finalizados(ejecutar, hoy: str) -> None:
              "AND estado IN ('Despachado','Entregado')", (hoy,))
     ejecutar("UPDATE cases SET estado=CASE WHEN fecha_recepcion IS NULL THEN ? ELSE ? END "
              "WHERE finalizado IS NULL AND estado IN ('Despachado','Entregado')", ("En gestión", "Recibido"))
+
+
+def sembrar_soldto(ejecutar, hoy: str) -> None:
+    """Los soldto de Ingram (con su SAP ID) que aún no estén: lo que se edite en la pantalla no se pisa. Idempotente."""
+    from ..domain.soldto import MAESTRO
+    for numero, nombre, sap_id, claves, sin_casos in MAESTRO:
+        ejecutar("INSERT INTO soldto(numero, nombre, sap_id, claves, updated_at) SELECT ?, ?, ?, ?, ? "
+                 "WHERE NOT EXISTS (SELECT 1 FROM soldto WHERE numero=?)", (numero, nombre, sap_id, claves, hoy, numero))
+        # Solo si nadie lo decidió todavía (NULL): lo que el admin ponga en la pantalla, incluso 0, no se pisa
+        ejecutar("UPDATE soldto SET sin_casos=? WHERE numero=? AND sin_casos IS NULL", (sin_casos, numero))
 
 
 def init_db(conn) -> None:
@@ -224,7 +259,9 @@ def init_db(conn) -> None:
     _migrar_roles(conn, s)
     for antes, ahora in ESTADOS_RENOMBRADOS.items():      # estados con nombre nuevo: idempotente
         conn.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
+    migrar_motivos(conn.execute, datetime.now().isoformat(timespec="seconds"))
     migrar_finalizados(conn.execute, today().isoformat())
+    sembrar_soldto(conn.execute, today().isoformat())
     conn.commit()
     for sql in _triggers(s):
         conn.execute(sql)

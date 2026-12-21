@@ -16,7 +16,7 @@ DEFAULT_SETTINGS = {
     "ceva_cust_ids": "460241",         # clientes del KGB que son de CEVA (Anovo Colombia): lo que les llega hay que comprárselo a CEVA
     "reserva_vence_dias": "15",        # días calendario tras los que una reserva sin aprobación de la ACM se libera sola
     "eta_sin_fecha_dias": "10",        # cuando Apple no da ETA, la fecha estimada son N días hábiles desde hoy
-    "miss_usuarios": "",               # usuarios (además del admin) que pueden clasificar el motivo «Miss», separados por ;
+    "miss_usuarios": "",               # usuarios (además del admin) que pueden clasificar un Posible Miss como «No inventory», separados por ;
     "acm_envio_automatico": "0",       # 1 = el sistema envía solo el correo a la ACM (requiere que TI habilite el envío)
     "cambio_solucion_dias": "10",      # en tránsito: con más de estos días hábiles de edad hay que cambiar de solución (0 = no avisa)
     "recepcion_hasta": "2026-12-28",   # último día que se recibe en bodega; avisa lo que llega después (hasta el 31/12 de ese año)
@@ -46,9 +46,16 @@ LOCK_SEGUNDOS = 120
 # Reemplazos (solo WUR, Upgrade y FG): primero los aprueba la ACM; el Upgrade, además, lo confirma el cliente.
 TIPOS_UPGRADE = ["Cambio de color", "Mayor almacenamiento", "Modelo superior"]
 # Motivo por el que un caso entró (o sigue) en el backlog; lo confirma una persona, el sistema solo sugiere.
-# Supply chain incluye el retraso de Apple y la aduana. La aprobación pendiente de la ACM no es un motivo: es un estado.
-MOTIVOS = ["Pico de demanda", "Demanda de un obsoleto", "Miss (estaba en el TSL y no se pidió)", "Sin TSL",
-           "Supply chain", "Novedad de recepción", "Crédito (cuenta retenida)"]
+# Es exactamente la lista «Missed Reason» de la plantilla de Apple (columna AD del reporte de Jenny): así el reporte sale
+# sin traducciones. La aprobación pendiente de la ACM no es un motivo: es un estado.
+MOTIVOS = ["Demand_Increased / TSL < Demand", "Demand_Increased / TSL=0", "Logistics / Apple transportation",
+           "Logistics / DC Apple", "No inventory / No inventory", "Systems / Parts substitution", "Systems / Shipment pending"]
+# Motivos del catálogo anterior -> Missed Reason de Apple. Supply chain depende de si la parte ya viene en camino
+# (se resuelve al migrar). Los dos últimos no tienen equivalente: el caso queda por clasificar y el valor viejo en la bitácora.
+MOTIVOS_ANTERIORES = {"Pico de demanda": "Demand_Increased / TSL < Demand", "Demanda de un obsoleto": "Demand_Increased / TSL=0",
+                      "Sin TSL": "Demand_Increased / TSL=0", "Miss (estaba en el TSL y no se pidió)": "No inventory / No inventory",
+                      "Novedad de recepción": None, "Crédito (cuenta retenida)": None}
+SUPPLY_CHAIN_ANTERIOR = "Supply chain"
 TEMAS = ["claro", "oscuro", "morado", "rosado"]
 ROLES = ["admin", "supervisor", "comprador", "atencion", "logistica"]
 # Roles de versiones anteriores: editor/lector pasan al rol de menor alcance; acm y tienda salen de la app (se desactivan).

@@ -14,6 +14,29 @@ def _alert(code, level, text):
     return {"code": code, "level": level, "text": text}
 
 
+def motivo_reporte(rows) -> str | None:
+    """Por qué hay que reportar una guía, o None. Aplica a una guía con EDD cuyo estado en el KGB no es oportuno:
+    «Ship No Pickup» (Apple la despachó y nadie la recogió) o fuera del SLA (IN_OUT_SLA_IND). Sin EDD no se reporta."""
+    con_edd = [r for r in rows if r["edd"]]
+    if any((r["status"] or "").strip().lower() == "ship no pickup" for r in con_edd):
+        return "Ship No Pickup"
+    if any("out" in (r["sla_ind"] or "").lower() for r in con_edd):
+        return "Fuera de SLA"
+    return None
+
+
+def guia_a_reportar(tokens, ctx) -> dict | None:
+    """La primera guía del caso que hay que reportar: {guia, destino (Ingram o CEVA), motivo, edd}. La guía viaja con
+    cliente Ingram (tabla kgb) o con CEVA Colombia (kgb_ceva); se reporta a quien la lleva."""
+    for tk in tokens:
+        destino, rows = ("Ingram", ctx.kgb_by_trk.get(tk)) if ctx.kgb_by_trk.get(tk) else ("CEVA", ctx.kgb_ceva_by_trk.get(tk))
+        motivo = motivo_reporte(rows or [])
+        if motivo:
+            return {"guia": tk, "destino": destino, "motivo": motivo,
+                    "edd": min(r["edd"] for r in rows if r["edd"])}
+    return None
+
+
 def nivel_de(alerts) -> str:
     levels = {a["level"] for a in alerts}
     return "rojo" if "rojo" in levels else "ambar" if "ambar" in levels else "info" if "info" in levels else "ok"
@@ -141,7 +164,7 @@ def enrich(c: dict, ctx) -> dict:
     for x in oficiales:
         n = x["norm"]
         kgb_x = ctx.kgb_by_part.get(n)
-        fila = {"parte": x["parte"], "prioridad": x["prioridad"], "inventario": int(libre.get(n, 0) or 0) + (1 if n == propia else 0),
+        fila = {"parte": x["parte"], "prioridad": x["prioridad"], "via": x["via"], "inventario": int(libre.get(n, 0) or 0) + (1 if n == propia else 0),
                 "transito": int(kgb_x["qty"]) if kgb_x else 0, "transito_edd": kgb_x["edd"] if kgb_x else None,
                 "open_orders": ctx.oo_llegada.get(n), "ceva": int(getattr(ctx, "ceva_por_parte", {}).get(n, 0) or 0)}
         if fila["inventario"] or fila["transito"] or fila["open_orders"] or fila["ceva"]:
@@ -238,6 +261,7 @@ def enrich(c: dict, ctx) -> dict:
 
     # --- Alertas
     alerts = []
+    guia_reportar = None
     if pending and comprometida and comprometida < t:
         alerts.append(_alert("DESPACHO_VENCIDO", "rojo", f"La fecha de despacho ({fmt(comprometida)}) ya pasó y el caso no se ha "
                              "finalizado: finalícelo si ya salió o cambie la fecha."))
@@ -272,6 +296,10 @@ def enrich(c: dict, ctx) -> dict:
             alerts.append(_alert("FUERA_SLA_APPLE", "info", f"Apple marca la guía {kgb_fuera_sla['tracking']} fuera de su SLA, pero la EDD ({fmt(kgb_edd)}) no pasa la ETA."))
         elif opt == "In Transit" and "delayed" in notes_l and (not tokens or any(tk.lower() in notes_l for tk in tokens)):
             alerts.append(_alert("GUIA_RETRASADA", "ambar", "Apple reporta la guía como retrasada (Notes)."))
+        guia_reportar = guia_a_reportar(tokens, ctx)
+        if guia_reportar:
+            alerts.append(_alert("GUIA_POR_REPORTAR", "ambar", f"Reportar la guía {guia_reportar['guia']} a {guia_reportar['destino']}: "
+                                 f"{guia_reportar['motivo']} (EDD {fmt(d(guia_reportar['edd']))})."))
         if llegada and fuente in ("KGB (guía)", "ETA Apple") and opt in ("In Transit", "Miami") and llegada < t:
             alerts.append(_alert("SIN_RECEPCION", "ambar", f"Debió llegar el {fmt(llegada)} y no hay recepción registrada."))
         if opt == "Miami" and not compra and part_ref and part_ref["qty"] > 0:
@@ -344,15 +372,17 @@ def enrich(c: dict, ctx) -> dict:
                 posible_miss = True
                 motivo_razon = f"Posible Miss: {datos}, sin unidades y no aparece en Open Orders ni en tránsito."
             else:
-                motivo_sugerido = "Supply chain"
+                # Si ya viene en camino (guía o KGB) el faltante es de transporte de Apple; si no, Apple no tiene inventario
+                en_camino = opt == "In Transit" or match in ("guia_parte", "guia_sustituto") or any(n in ctx.kgb_by_part for n in grupo)
+                motivo_sugerido = "Logistics / Apple transportation" if en_camino else "No inventory / No inventory"
                 motivo_razon = (f"Sin unidades y {datos}; " + ("viene en Open Orders o en tránsito." if pedida
                                 else "falta cargar Open Orders o KGB para descartar un Miss."))
         elif ctx.tsl and ctx.inv_fecha:
-            motivo_sugerido = "Demanda de un obsoleto" if clase == "O" else "Sin TSL"
+            motivo_sugerido = "Demand_Increased / TSL=0"
             motivo_razon = f"Sin unidades y {datos}."
         elif (any(a["code"] == "GUIA_RETRASADA" for a in alerts)
               or any(x in eventos for x in ("customs", "aduana", "clearance"))):
-            motivo_sugerido, motivo_razon = "Supply chain", "Tránsito demorado o en aduana."
+            motivo_sugerido, motivo_razon = "Logistics / Apple transportation", "Tránsito demorado o en aduana."
         # Lo decidido el día en que entró el caso manda sobre los datos de hoy
         auto = c.get("motivo_auto")
         if auto and auto != SIN_FALTANTE:
@@ -414,6 +444,7 @@ def enrich(c: dict, ctx) -> dict:
         "edad_despacho": (despacho - d(c["created_on"])).days if despacho and c.get("created_on") else None,
         "sustituto_pd": sustituto,
         "sustitutos_oficiales": [x["parte"] for x in oficiales],
+        "sustitutos_encadenados": {x["parte"]: x["via"] for x in oficiales if x["nivel"] > 1},   # parte -> por cuál se llega
         "sustitutos_disponibles": sust_disp,
         "sustituto_disponible": bool(sust_disp),
         "sustituto_asignado": sust_asignado,
@@ -443,6 +474,7 @@ def enrich(c: dict, ctx) -> dict:
         "precios_especiales": precios_especiales,
         "moneda": ctx.currency,
         "alerts": alerts,
+        "guia_reportar": guia_reportar,
         "nivel": nivel,
         "prioridad": prioridad,
         "tienda_email": (ctx.shipto.get(c.get("ship_to")) or {}).get("email"),

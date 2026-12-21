@@ -204,6 +204,7 @@ const ALERTAS_NOMBRE = {
   CEVA_DISPONIBLE: 'CEVA Colombia lo tiene', CEVA_ATRASADA: 'Compra a CEVA atrasada', CEVA_SIN_COMPRA: 'CEVA sin compra registrada',
   SUSTITUTO_EN_TRANSITO: 'Sustituto oficial en tránsito', CAMBIO_COLOR: 'Posible cambio de color',
   CAMBIAR_SOLUCION: 'En tránsito: cambiar de solución', LLEGA_TRAS_CIERRE: 'Llega después del cierre de recepción',
+  GUIA_POR_REPORTAR: 'Guía por reportar (Ship No Pickup o fuera de SLA)',
 };
 
 function pintarCasos() {
@@ -242,6 +243,8 @@ function pintarCasos() {
       [['prioridad', 'Prioridad'], ['limite', 'Días al límite (ETA + tolerancia)'], ['eta', 'Días a la ETA'], ['edad', 'Edad (más antiguos)'], ['edadDespacho', 'Edad al despacho (mayor primero)'], ['tienda', 'Tienda']]
         .map(([k, t]) => h('option', { value: k, selected: S.orden === k }, t)))),
     h('span', { class: 'separa' }),
+    puedeEditar() ? h('button', { class: 'btn sec', type: 'button', title: 'Todas las líneas del backlog, sin importar los filtros, en la plantilla de Apple',
+      onclick: intentar(() => descargarBacklogExcel(null)) }, 'Descargar todo (Excel)') : null,
     S.me.ver_precios ? h('a', { class: 'btn sec', href: '/api/export/cases.csv' }, 'Exportar CSV') : null,
   ));
   if (puedeEditar()) v.append(h('div', { class: 'panel lote', id: 'lote', hidden: true }));
@@ -291,7 +294,7 @@ function letreros(c) {
   const sust = c.sustitutos_disponibles || [];
   const asignado = !!(c.inventario && c.inventario.via === 'sustituto');     // su unidad de inventario es de un sustituto
   if ((!c.inventario || asignado) && sust.length) {
-    out.push({ tipo: 'sustituto', titulo: LETREROS.sustituto, detalle: (asignado ? `Unidad de inventario propio asignada a este caso: ${c.sustituto_asignado}. ` : '') + sust.map((x) => `${x.parte}: ${[
+    out.push({ tipo: 'sustituto', titulo: LETREROS.sustituto, detalle: (asignado ? `Unidad de inventario propio asignada a este caso: ${c.sustituto_asignado}. ` : '') + sust.map((x) => `${nombreSustituto(c, x.parte)}: ${[
       x.inventario ? `${x.inventario} en inventario` : null,
       x.transito ? `${x.transito} en tránsito (llega ${fecha(x.transito_edd)})` : null,
       x.ceva ? `${x.ceva} en CEVA` : null,
@@ -553,7 +556,7 @@ async function abrirDetalle(key) {
     dato('Notas', c.notes_jenny || '—'),
     c.subs_clasif.length ? dato('Partes en los comentarios', c.subs_clasif.map((x) => `${x.parte} (${x.tipo === 'sustituto' ? 'sustituto oficial' : 'reemplazo: requiere aprobación de la ACM'})`).join('; ')) : null,
     dato('Parte', `${c.assembly} ${c.description || ''}`),
-    dato('Sustitutos oficiales', c.sustitutos_oficiales.length ? c.sustitutos_oficiales.join(', ') : 'No tiene en el listado'),
+    dato('Sustitutos oficiales', c.sustitutos_oficiales.length ? c.sustitutos_oficiales.map((p) => nombreSustituto(c, p)).join(', ') : 'No tiene en el listado'),
     dato('Equipo', c.product_description || c.material_desc || '—'),
     dato('Garantía', `${c.warranty || '—'} (${c.tipo_precio})`),
     S.me.ver_precios ? dato('Valor (stocking)', dinero(c.precio, c.moneda)) : null,
@@ -757,18 +760,21 @@ async function pintarGuias() {
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Guías de Apple'),
     h('p', {}, 'Cada guía agrupa los casos que viajan en el mismo envío. Cuando llegue, registre la llegada una sola vez y se marcan todos sus casos como recibidos. ',
       `El cruce usa el número de guía de los comentarios del Apple Care Manager contra el KGB del ${r.kgb_fecha ? fecha(r.kgb_fecha) : '(sin cargar)'}.`),
-    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Buscar', buscar))));
+    r.por_reportar ? h('div', { class: 'alerta ambar' }, h('b', {}, `${r.por_reportar} ${r.por_reportar === 1 ? 'guía' : 'guías'} por reportar: `),
+      'tienen EDD pero su estado en el KGB no es oportuno (Ship No Pickup o fuera de SLA). Repórtelas a Ingram o a CEVA según su destino.') : null,
+    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Buscar', buscar),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!S.guiaReportar, onchange: (ev) => { S.guiaReportar = ev.target.checked; pintarFilasGuias(r.guias, cuerpo, resumen); } }), 'Solo por reportar'))));
   v.append(resumen);
   if (!r.guias.length) { v.append(h('div', { class: 'vacio' }, 'No hay guías en los casos abiertos.')); return; }
   v.append(h('div', { class: 'marco' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['Guía', 'Casos pendientes', 'Partes', 'Tiendas', 'Destino', 'En KGB', 'Llegada KGB', 'Evento KGB', 'ETA Apple más cercana', 'Retraso', 'Llegada registrada', ''].map((t) => h('th', {}, t)))),
+    h('thead', {}, h('tr', {}, ['Guía', 'Casos pendientes', 'Partes', 'Tiendas', 'Destino', 'En KGB', 'Llegada KGB', 'Evento KGB', 'ETA Apple más cercana', 'Retraso', 'Reportar', 'Llegada registrada', ''].map((t) => h('th', {}, t)))),
     cuerpo)));
   pintarFilasGuias(r.guias, cuerpo, resumen);
 }
 
 function pintarFilasGuias(guias, cuerpo, resumen) {
   const q = (S.guiaQ || '').trim().toLowerCase();
-  const lista = q ? guias.filter((g) => g.buscar.includes(q)) : guias;
+  const lista = guias.filter((g) => (!q || g.buscar.includes(q)) && (!S.guiaReportar || g.reportar));
   vaciar(resumen).append(h('b', {}, lista.length), ` de ${guias.length} guías`);
   vaciar(cuerpo).append(...lista.map((g) => {
     const f = h('input', { type: 'date', class: 'solo', value: hoyISO() });
@@ -784,6 +790,8 @@ function pintarFilasGuias(guias, cuerpo, resumen) {
       h('td', { class: 'fecha' }, fecha(g.eta_min)),
       h('td', {}, g.retrasada ? h('span', { class: 'badge-no', title: 'La EDD del KGB pasa la ETA de Apple o Apple reporta demora' }, 'Retrasada')
         : g.fuera_sla ? h('span', { class: 'sub', title: 'Apple la marca Out of SLA en el KGB, pero llega antes de la ETA' }, 'Fuera de SLA Apple') : '—'),
+      h('td', {}, g.reportar ? h('span', { class: 'badge-no', title: `Tiene EDD (${fecha(g.kgb_edd)}), pero su estado en el KGB no es oportuno: ${g.reportar}. Repórtela a ${g.destino || 'quien corresponda'}.` },
+        `${g.reportar}${g.destino ? ` → ${g.destino}` : ''}`) : '—'),
       h('td', { class: 'fecha' }, g.llegada ? fecha(g.llegada) : '—'),
       h('td', {}, puedeEditar() && g.pendientes ? h('div', { class: 'acciones' }, f, h('button', {
         class: 'btn', type: 'button', onclick: intentar(async () => {
@@ -793,7 +801,7 @@ function pintarFilasGuias(guias, cuerpo, resumen) {
         }),
       }, 'Registrar llegada')) : null));
   }));
-  if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 12, class: 'vacio' }, 'Ninguna guía coincide con la búsqueda.')));
+  if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 13, class: 'vacio' }, 'Ninguna guía coincide con la búsqueda.')));
 }
 
 // ------------------------------------------------------------------ correos
@@ -823,46 +831,16 @@ function resaltar(texto, busqueda) {
 }
 
 async function pintarCorreos() {
+  // El correo diario a los clientes sale por cuenta (sold-to): uno para Mac Center, uno para iShop... con el Excel adjunto.
+  // El correo por tienda (ship-to) ya no se usa; sus endpoints (/api/emails) siguen en el servidor.
   const v = vaciar($('#v-correos'));
-  const r = await api('GET', '/api/emails');
-  const conCorreo = r.grupos.filter((g) => g.email).length;
-  const porTienda = h('details', {}, h('summary', {}, 'Correos por tienda'));
-  porTienda.append(h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por tienda'),
-    h('p', {}, 'Un correo por tienda con cinco bloques: confirme con su cliente (reemplazo aprobado por la ACM que la tienda debe validar), por despachar (con fecha, solo repuestos ya en bodega), en espera de arribo de la pieza a Colombia (ya viene en tránsito), en gestión (sin fecha; incluye los reemplazos que aún espera la ACM) y despachados desde el último correo. Al copiar o descargar, la app guarda la fecha comunicada. Los destinatarios son el correo de la tienda más sus contactos (pestaña Contactos); la firma es la suya (pestaña Mi usuario). Para asociar tiendas del backlog con el archivo de tiendas use la pestaña Contactos.'),
-    r.grupos.length > conCorreo ? h('p', { class: 'nota' }, `${r.grupos.length - conCorreo} tiendas no tienen correo: asócielas con el archivo de tiendas en el panel «Correos de las tiendas», más abajo.`) : null,
-    h('div', { class: 'barra' },
-      h('p', { class: 'resumen' }, h('b', {}, r.grupos.length), ' tiendas, ', h('b', {}, conCorreo), ' con correo registrado.'),
-      h('span', { class: 'separa' }),
-      S.me.puede_correos && conCorreo ? h('button', {
-        class: 'btn', type: 'button', onclick: intentar(async () => {
-          const resp = await api('POST', '/api/emails-lote', undefined, true);
-          descargar(await resp.blob(), `correos_${r.fecha}.zip`);
-          aviso(`Se descargaron ${conCorreo} borradores. Descomprima y ábralos con Outlook para enviarlos.`);
-        }),
-      }, 'Descargar todos (.zip)') : null)));
   if (S.me.puede_correos) v.append(await panelReporteCuentas());
   const internos = await panelCorreosInternos();
   if (internos) v.append(internos);
   const guardados = await panelCorreosGuardados();
   if (guardados) v.append(guardados);
   if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
-  v.append(porTienda);
-  if (!r.grupos.length) { porTienda.append(h('div', { class: 'vacio' }, 'No hay casos pendientes ni despachos recientes.')); return; }
-  const lista = h('div', {});
-  const conteo = h('p', { class: 'resumen' });
-  const pintarLista = () => {
-    const q = normalizarBusqueda(S.correoQ);
-    const vistas = r.grupos.filter((g) => !q || normalizarBusqueda(
-      `${g.tienda} ${g.ship_to} ${g.email} ${g.cc} ${(g.casos || []).join(' ')} ${(g.partes || []).join(' ')} ${g.body || ''}`).includes(q));
-    vaciar(lista);
-    vistas.forEach((g) => lista.append(tarjetaCorreo(g)));
-    if (!vistas.length) lista.append(h('div', { class: 'vacio' }, 'Ninguna tienda coincide con la búsqueda.'));
-    conteo.textContent = q ? `${vistas.length} de ${r.grupos.length} tiendas` : '';
-  };
-  const buscar = h('input', { type: 'search', placeholder: 'Buscar por tienda, ship-to, correo, caso o parte', value: S.correoQ || '', 'aria-label': 'Buscar tienda, correo, caso o parte' });
-  buscar.addEventListener('input', () => { S.correoQ = buscar.value; pintarLista(); });
-  porTienda.append(h('div', { class: 'barra correos-buscar' }, h('label', { class: 'campo' }, 'Buscar', buscar), conteo), lista);
-  pintarLista();
+  if (!v.children.length) v.append(h('div', { class: 'vacio' }, 'No hay correos para mostrar con su rol.'));
 }
 
 // Reporte diario por cuenta: un correo por cliente con las reparaciones de todas sus tiendas y la EDD asignada.
@@ -879,7 +857,7 @@ async function panelReporteCuentas() {
     const cc = h('input', { type: 'text', value: c.cc || '', placeholder: 'Opcional' });
     const datos = () => ({ cuenta: c.cuenta, para: para.value, cc: cc.value });
     return h('details', {},
-      h('summary', {}, h('b', {}, c.cuenta), ` | ${c.tiendas} tiendas | ${c.pendientes} líneas pendientes | ${c.despachadas} despachadas${c.para ? '' : ' | sin correo'}`),
+      h('summary', {}, h('b', {}, c.cuenta), c.sap_id ? ` | SAP ${c.sap_id}` : '', c.sin_soldto ? h('span', { class: 'badge', title: 'No se pudo asignar a un soldto por el nombre de la tienda: asígnelo en Contactos' }, 'sin soldto') : null, c.vigilada ? h('span', { class: 'badge-no', title: 'Este soldto no debe tener tiendas con casos: revise las tiendas en Contactos' }, ' no debe tener casos') : null, ` | ${c.tiendas} tiendas | ${c.pendientes} líneas pendientes | ${c.despachadas} despachadas${c.para ? '' : ' | sin correo'}`),
       h('label', { class: 'campo' }, 'Para', para),
       h('label', { class: 'campo' }, 'CC', cc),
       h('div', { class: 'acciones' },
@@ -902,7 +880,7 @@ async function panelReporteCuentas() {
         }) }, 'Enviar correo') : null));
   };
   return h('div', { class: 'panel' }, h('h2', {}, 'Correo diario por cuenta'),
-    h('p', {}, 'Un correo por cuenta con las reparaciones de todas sus tiendas y la EDD que asignamos, con el Excel adjunto. Sin precios ni PO. La cuenta se toma del dominio del correo de la tienda: revise la lista y los destinatarios antes de enviar.'),
+    h('p', {}, 'Un solo correo por cuenta (sold-to) con las reparaciones de todas sus tiendas y la ETA de despacho que asignamos; ya no se envía un correo por tienda. Lleva adjunto un Excel con la hoja Casos (cada reparación con su ETA estimada de despacho, la misma fecha de la página) y el Backlog en la plantilla de Apple, sin precios, PO ni datos internos. La cuenta es el soldto de Ingram (con su SAP ID); las tiendas que no se pudieron asignar a uno salen como «sin soldto» y se asignan en Contactos. Revise la lista y los destinatarios antes de enviar.'),
     r.cuentas.length ? h('div', {},
       h('div', { class: 'barra' },
         h('p', { class: 'resumen' }, h('b', {}, r.cuentas.length), ' cuentas'),
@@ -1021,103 +999,6 @@ async function panelCorreosApple() {
             descargar(await resp.blob(), nombre); aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.'); insigniaCorreos(); pintarCorreos();
           }) }, 'Descargar borrador')));
     }));
-}
-
-// Correo editable: lo que se cambia queda en este navegador (por usuario, tienda y día) hasta enviarlo o restablecerlo.
-const CORREOS_EDITADOS = {
-  clave: () => `backlog-correos:${S.me ? S.me.username : ''}:${hoyISO()}`,
-  todos() { try { return JSON.parse(localStorage.getItem(this.clave()) || '{}') || {}; } catch (e) { return {}; } },
-  leer(ship) { return this.todos()[ship] || null; },
-  poner(ship, v) {
-    const t = this.todos();
-    if (v) t[ship] = v; else delete t[ship];
-    try {
-      for (const k of Object.keys(localStorage)) if (k.startsWith('backlog-correos:') && k !== this.clave()) localStorage.removeItem(k);   // días anteriores
-      localStorage.setItem(this.clave(), JSON.stringify(t));
-    } catch (e) { /* sin almacenamiento: la edición dura mientras la página siga abierta */ }
-  },
-};
-
-function tarjetaCorreo(g) {
-  const correo = h('input', { class: 'solo', type: 'email', value: g.email || '', placeholder: 'correo@tienda.com', size: 30 });
-  const original = { para: g.email || '', cc: g.cc || '', asunto: g.subject, cuerpo: g.body };
-  const guardado = CORREOS_EDITADOS.leer(g.ship_to);
-  const valor = (k) => (guardado && k in guardado ? guardado[k] : original[k]);
-  const editable = S.me.puede_correos;
-  const para = h('input', { type: 'text', value: valor('para'), placeholder: 'correo@tienda.com; otro@tienda.com', disabled: !editable });
-  const cc = h('input', { type: 'text', value: valor('cc'), placeholder: 'Opcional', disabled: !editable });
-  const asunto = h('input', { type: 'text', value: valor('asunto'), maxlength: 300, disabled: !editable });
-  const cuerpo = h('textarea', { class: 'correo-cuerpo', rows: 16, disabled: !editable });
-  cuerpo.value = valor('cuerpo');
-  const actual = () => ({ para: para.value, cc: cc.value, asunto: asunto.value, cuerpo: cuerpo.value });
-  const editado = () => Object.entries(actual()).some(([k, v]) => v !== original[k]);
-  const marca = h('span', { class: 'sin-guardar', hidden: true }, 'Editado');
-  const restablecer = h('button', { class: 'btn sec', type: 'button', hidden: true, onclick: () => {
-    if (!confirm('¿Volver al texto que generó el sistema? Se pierden los cambios de este correo.')) return;
-    CORREOS_EDITADOS.poner(g.ship_to, null);
-    para.value = original.para; cc.value = original.cc; asunto.value = original.asunto; cuerpo.value = original.cuerpo;
-    refrescar();
-  } }, 'Restablecer texto');
-  const refrescar = () => { const e = editado(); marca.hidden = !e; restablecer.hidden = !e; };
-  [para, cc, asunto, cuerpo].forEach((el) => el.addEventListener('input', () => {
-    CORREOS_EDITADOS.poner(g.ship_to, editado() ? actual() : null); refrescar();
-  }));
-  refrescar();
-  const datos = (extra) => ({ ...actual(), ...extra });
-  const registrar = (formato) => api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}`, datos({ formato }), formato === 'eml');
-  const n = g.conteo;
-  const acciones = editable ? h('div', { class: 'acciones' }, marca, restablecer,
-    h('button', {
-      class: 'btn sec', type: 'button', onclick: intentar(async () => {
-        await navigator.clipboard.writeText(cuerpo.value); await registrar('texto'); aviso('Texto copiado. Fecha comunicada registrada.');
-      }),
-    }, 'Copiar texto'),
-    h('button', {
-      class: `btn${S.me.envio_correo ? ' sec' : ''}`, type: 'button', onclick: intentar(async () => {
-        const resp = await registrar('eml');
-        const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo.eml';
-        descargar(await resp.blob(), nombre); aviso('Borrador descargado. Ábralo con Outlook para enviarlo.');
-      }),
-    }, 'Descargar borrador'),
-    S.me.envio_correo ? h('button', {
-      class: 'btn', type: 'button', onclick: intentar(async (ev) => {
-        if (!para.value.trim()) { aviso('Escriba al menos un destinatario en «Para».', true); return; }
-        if (!confirm(`¿Enviar el correo a ${para.value}${cc.value.trim() ? ` con copia a ${cc.value}` : ''}?`)) return;
-        const boton = ev.currentTarget; boton.disabled = true; boton.textContent = 'Enviando…';
-        try {
-          const r = await api('POST', `/api/emails/${encodeURIComponent(g.ship_to)}/enviar`, datos());
-          CORREOS_EDITADOS.poner(g.ship_to, null);
-          aviso(r.modo === 'pruebas' ? 'Modo pruebas: no se envió; el correo quedó guardado como archivo .eml.'
-            : `Correo enviado a ${r.para}${r.rechazados && r.rechazados.length ? ` (rechazados: ${r.rechazados.join(', ')})` : ''}.`);
-          pintarCorreos();
-        } finally { boton.disabled = false; boton.textContent = 'Enviar correo'; }
-      }),
-    }, 'Enviar correo') : null) : null;
-  return h('article', { class: 'correo' },
-    h('header', {},
-      h('h3', {}, resaltar(g.tienda, S.correoQ)),
-      h('span', { class: 'sub' }, 'Ship-to ', resaltar(g.ship_to, S.correoQ),
-        `: ${n.confirmar || 0} por confirmar con su cliente, ${n.fecha} por despachar, ${n.arribo || 0} esperando arribo, ${n.gestion} en gestión, ${n.despachados} despachados`
-      ),
-      h('span', { class: 'separa' }),
-      g.email ? null : h('span', { class: 'sin-correo' }, 'Sin correo registrado'),
-      editable ? [correo, h('button', {
-        class: 'btn sec',
-        type: 'button',
-        title: 'Guarda el correo en el registro de la tienda (para todos los correos siguientes)',
-        onclick: intentar(async () => {
-          await api('PUT', `/api/shipto/${encodeURIComponent(g.ship_to)}`, { email: correo.value });
-          aviso('Correo de la tienda guardado.');
-          pintarCorreos();
-        }),
-      }, 'Guardar correo')] : null),
-    h('div', { class: 'correo-edicion' },
-      h('label', { class: 'campo' }, 'Para', para),
-      h('label', { class: 'campo' }, 'CC', cc),
-      h('label', { class: 'campo ancho' }, 'Asunto', asunto),
-      h('label', { class: 'campo ancho' }, 'Mensaje', cuerpo),
-      editable ? h('p', { class: 'nota ancho' }, 'Puede editar el texto antes de enviarlo. Los casos y las fechas que se registran como comunicadas son los que generó el sistema, aunque borre una línea.') : null),
-    acciones);
 }
 
 // ------------------------------------------------------------------ indicadores
@@ -1595,6 +1476,12 @@ function bloqueSoluciones(c, key, editable) {
   return caja;
 }
 
+// Un sustituto que se alcanza a través de otro (cadena del listado de Apple) se muestra con esa parte: «P (vía Q)».
+function nombreSustituto(c, p) {
+  const via = (c.sustitutos_encadenados || {})[p];
+  return via ? `${p} (vía ${via})` : p;
+}
+
 // Sustitutos oficiales: misma parte, fit y función, otro número de parte. No los aprueba Apple (a diferencia de los reemplazos).
 function bloqueSustitutos(c, key, editable) {
   const disp = Object.fromEntries((c.sustitutos_disponibles || []).map((x) => [x.parte, x]));
@@ -1602,7 +1489,7 @@ function bloqueSustitutos(c, key, editable) {
   const filas = c.sustitutos_oficiales.map((p) => {
     const x = disp[p] || { inventario: 0, transito: 0, ceva: 0, open_orders: null };
     return h('tr', { class: elegido === p ? 'elegido' : '' },
-      h('td', {}, h('b', {}, p)), h('td', { class: 'num' }, x.inventario), h('td', { class: 'num' }, x.transito ? `${x.transito} (llega ${fecha(x.transito_edd)})` : 0),
+      h('td', {}, h('b', {}, p), (c.sustitutos_encadenados || {})[p] ? h('span', { class: 'sub' }, ` vía ${c.sustitutos_encadenados[p]}`) : null), h('td', { class: 'num' }, x.inventario), h('td', { class: 'num' }, x.transito ? `${x.transito} (llega ${fecha(x.transito_edd)})` : 0),
       h('td', { class: 'num' }, x.ceva), h('td', {}, x.open_orders ? fecha(x.open_orders) : '—'),
       h('td', {}, editable && elegido !== p ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => {
         await api('PATCH', `/api/cases/${encodeURIComponent(key)}`, { propuesta: 'Sustituto', sku_reemplazo: p });
@@ -1807,14 +1694,36 @@ async function pintarAvisos() {
     a.solicitudes.length ? h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('solicitudes'); } }, 'Revisar y resolver') : null),
   a.solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.solicitado_por} · ${s.key_notif}`),
     h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'}: ${fechaLarga(s.valor_actual)} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}. ${s.motivo}`)))] : null;
-  vaciar(panel).append(h('div', {}, cab,
+  // Guías con EDD cuyo estado en el KGB no es oportuno: se reportan a Ingram o a CEVA según quién las lleva
+  const guias = a.guias_reportar || [];
+  const porReportar = guias.length ? [h('div', { class: 'avisos-cab' }, h('b', {}, `Guías por reportar (${guias.length})`),
+    h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; S.f.alerta = 'code:GUIA_POR_REPORTAR'; mostrar('casos'); } }, 'Ver los casos'),
+    h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; S.guiaReportar = true; mostrar('guias'); } }, 'Ver en Guías')),
+  guias.map((g) => h('div', { class: 'aviso-item' }, h('small', {}, `${g.guia} · para ${g.destino}`),
+    h('p', {}, `${g.motivo} · EDD ${fechaLarga(g.edd)} · ${g.casos} ${g.casos === 1 ? 'caso' : 'casos'} (${g.partes.join(', ')})`)))] : null;
+  vaciar(panel).append(h('div', {}, porReportar, cab,
     a.mis_solicitudes.length ? [h('div', { class: 'avisos-cab' }, h('b', {}, 'Mis solicitudes resueltas (7 días)')),
       a.mis_solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.key_notif} · ${s.estado} por ${s.resuelto_por}`),
         h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}${s.respuesta ? `. ${s.respuesta}` : ''}`)))] : null,
     !a.total && !a.mis_solicitudes.length ? h('p', { class: 'nota' }, 'No hay avisos.') : null));
+  // Validación diaria: no debe haber tiendas con casos abiertos en un soldto vigilado (PCMAC)
+  if ((a.soldto || []).length) {
+    panel.append(h('div', { class: 'avisos-cab' }, h('b', {}, `Soldto que no debe tener casos (${a.soldto.length})`),
+      h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('contactos'); } }, 'Revisar en Contactos')),
+    a.soldto.map((t) => h('div', { class: 'aviso-item' }, h('small', {}, `${t.soldto_nombre} · ${t.fuente}`),
+      h('p', {}, `${t.nombre || t.ship_to} (ship-to ${t.ship_to}): ${t.abiertos} ${t.abiertos === 1 ? 'caso abierto' : 'casos abiertos'}. Asigne la tienda a su soldto o corrija el nombre.`))));
+  }
 }
 
 // ------------------------------------------------------------------ selección múltiple
+// Daily Backlog en la plantilla de Apple: solo los casos seleccionados (keys) o, sin keys, todo el backlog.
+async function descargarBacklogExcel(keys) {
+  const resp = await api('POST', '/api/backlog-excel', keys ? { keys } : {}, true);
+  const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'Backlog_Ingram.xlsx';
+  descargar(await resp.blob(), nombre);
+  aviso(keys ? `Descargados ${keys.length} casos seleccionados.` : 'Descargado todo el backlog.');
+}
+
 function casillaCaso(c) {
   return h('td', { class: 'sel', onclick: (ev) => ev.stopPropagation() }, h('input', {
     type: 'checkbox', checked: S.selec.has(c.key_notif), 'aria-label': `Seleccionar ${c.key_notif}`,
@@ -1891,6 +1800,8 @@ function pintarLote() {
     }) }, 'Finalizar casos'));
   caja.append(h('div', { class: 'lote-cab' }, h('b', {}, `${S.selec.size} casos seleccionados`),
     h('button', { class: 'btn sec', type: 'button', onclick: () => { S.selec.clear(); pintarTabla(); } }, 'Quitar selección'),
+    h('button', { class: 'btn', type: 'button', title: 'Solo los casos seleccionados, en la plantilla de Apple',
+      onclick: intentar(() => descargarBacklogExcel([...S.selec])) }, `Descargar selección (${S.selec.size})`),
     h('span', { class: 'separa' }), h('button', { class: 'btn sec', type: 'button', onclick: intentar(pintarTandas) }, 'Tandas de hoy')),
   h('p', { class: 'nota' }, 'Solo se aplica lo que llene. Las fechas de recepción y despacho que ya estén registradas no se cambian aquí (requieren solicitud).'),
   h('div', { class: 'form lote-form' }, campo('Estado', f.estado), campo('Responsable', f.responsable), campo('Fecha de recepción', f.fecha_recepcion),
@@ -2040,6 +1951,47 @@ async function panelAliasTiendas() {
   return caja;
 }
 
+// Soldto de cada tienda: el cliente de Ingram con su SAP ID. El correo y el reporte salen por soldto.
+async function panelSoldto() {
+  const r = await api('GET', '/api/soldto');
+  const caja = h('div', { class: 'panel' });
+  const repintar = async (msg) => { if (msg) aviso(msg); caja.replaceWith(await panelSoldto()); };
+  const esAdmin = S.me.role === 'admin';
+  const ORIGEN = { manual: 'Asignada a mano', nombre: 'Por el nombre', ambiguo: 'El nombre calza con varios', sin: 'Sin soldto' };
+  caja.append(h('h2', {}, 'Soldto de las tiendas'),
+    h('p', {}, 'El soldto es el cliente de Ingram (con su SAP ID de cuentas por cobrar) al que pertenece cada ship-to. El correo diario sale uno por soldto, con su nombre y SAP ID; el reporte de Apple (plantilla de Jenny) no se modifica. La tienda se asigna sola cuando su nombre trae las palabras clave de un solo soldto; si no, se asigna aquí. Nunca se adivina: una tienda sin soldto sale aparte.'),
+    r.sin_soldto ? h('p', { class: 'nota' }, `${r.sin_soldto} tiendas sin soldto.`) : null,
+    r.validacion.length ? h('p', { class: 'alerta rojo' }, `Validación diaria: ${r.validacion.length} tienda(s) en un soldto que no debe tener casos (${r.validacion.map((t) => `${t.nombre || t.ship_to} → ${t.soldto_nombre}`).join('; ')}).`) : null,
+    h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, ['No.', 'Soldto', 'SAP ID (AR)', 'Palabras clave del nombre de la tienda', 'No debe tener casos', 'Tiendas', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, [...r.soldtos, { numero: '', nombre: '', sap_id: '', claves: '', sin_casos: false, tiendas: '' }].map((x) => {
+        const f = { numero: h('input', { type: 'number', min: 1, value: x.numero, size: 4, disabled: !esAdmin || x.numero !== '' }),
+          nombre: h('input', { value: x.nombre, maxlength: 200, size: 34, disabled: !esAdmin }),
+          sap: h('input', { value: x.sap_id || '', maxlength: 60, size: 14, disabled: !esAdmin }),
+          claves: h('input', { value: x.claves || '', maxlength: 300, size: 30, disabled: !esAdmin, placeholder: 'MAC CENTER|MACCENTER' }),
+          vigilado: h('input', { type: 'checkbox', checked: !!x.sin_casos, disabled: !esAdmin, title: 'Si aparece una tienda con casos abiertos en este soldto, se avisa' }) };
+        return h('tr', {}, h('td', {}, f.numero), h('td', {}, f.nombre), h('td', {}, f.sap), h('td', {}, f.claves), h('td', {}, f.vigilado),
+          h('td', { class: 'num' }, x.tiendas), h('td', {}, esAdmin ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
+            if (!f.numero.value) throw new Error('Escriba el número del soldto.');
+            await api('PUT', `/api/soldto/${f.numero.value}`, { nombre: f.nombre.value, sap_id: f.sap.value, claves: f.claves.value, sin_casos: f.vigilado.checked });
+            await repintar('Soldto guardado.');
+          }) }, x.numero === '' ? 'Agregar' : 'Guardar') : null));
+      }))),
+    h('h2', { class: 'separado' }, `Tiendas del backlog (${r.tiendas.length})`),
+    h('div', { class: 'marco' }, h('table', { class: 'mini' },
+      h('thead', {}, h('tr', {}, ['Tienda', 'Ship-to', 'Abiertos', 'Soldto', 'Cómo salió', ''].map((t) => h('th', {}, t)))),
+      h('tbody', {}, r.tiendas.map((t) => {
+        const sel = h('select', { class: 'solo', onchange: intentar(async (ev) => {
+          if (ev.target.value) { await api('POST', '/api/soldto/asignar', { ship_to: t.ship_to, soldto: Number(ev.target.value) }); await repintar('Soldto asignado.'); }
+          else { await api('DELETE', `/api/soldto/asignar/${encodeURIComponent(t.ship_to)}`); await repintar('Asignación manual quitada.'); }
+        }) }, h('option', { value: '' }, t.origen === 'manual' ? '— Volver a decidir por el nombre —' : '— Sin soldto —'),
+        r.soldtos.map((s) => h('option', { value: s.numero, selected: s.numero === t.soldto }, `${s.nombre} (${s.sap_id || 's/ SAP'})`)));
+        return h('tr', {}, h('td', {}, t.nombre || '—'), h('td', {}, t.ship_to), h('td', { class: 'num' }, t.abiertos), h('td', {}, sel),
+          h('td', {}, t.soldto ? ORIGEN[t.origen] : h('span', { class: 'badge' }, ORIGEN[t.origen])), h('td', {}));
+      })))));
+  return caja;
+}
+
 // ------------------------------------------------------------------ cargas
 async function pintarCargas() {
   const v = vaciar($('#v-cargas'));
@@ -2055,7 +2007,11 @@ async function pintarCargas() {
         btn.disabled = true; res.hidden = true;
         try {
           const r = await api('POST', `/api/upload/${kind}`, fd);
-          res.className = 'resultado'; res.textContent = resumenCarga(kind, r.resultado) + (r.resultado.tiendas_asociadas ? ` ${r.resultado.tiendas_asociadas} tiendas del backlog quedaron con correo (mismo nombre en el archivo de tiendas).` : ''); res.hidden = false;
+          const vigiladas = r.resultado.soldto_vigilados || [];
+          res.className = vigiladas.length ? 'resultado error' : 'resultado';
+          res.textContent = resumenCarga(kind, r.resultado) + (r.resultado.tiendas_asociadas ? ` ${r.resultado.tiendas_asociadas} tiendas del backlog quedaron con correo (mismo nombre en el archivo de tiendas).` : '')
+            + (vigiladas.length ? ` ATENCIÓN: ${vigiladas.length} tienda(s) con casos abiertos en un soldto que no debe tener ninguno: ${vigiladas.map((t) => `${t.nombre || t.ship_to} (${t.soldto_nombre})`).join('; ')}.` : '');
+          res.hidden = false;
           S.me = await api('GET', '/api/me'); pintarFuentes(); await cargarCasos(); pintarHistorial();
         } catch (e) { res.className = 'resultado error'; res.textContent = e.message; res.hidden = false; }
         btn.disabled = false; archivo.value = '';
@@ -2227,6 +2183,7 @@ async function pintarContactos() {
     h('p', {}, 'Cada contacto es un correo de una tienda, en Para o en CC. El correo diario de la tienda (pestaña Correos) suma estos contactos al correo que ya viene del archivo de tiendas. Un contacto inactivo no recibe correos.'),
     sinContacto ? h('p', { class: 'nota' }, `${sinContacto} tiendas con casos abiertos todavía no tienen contactos aquí.`) : null));
   if (puede) v.append(await panelAliasTiendas());
+  if (puede) v.append(await panelSoldto());
   if (puede) {
     const f = {
       tienda: h('input', { list: 'tiendas-contactos', placeholder: 'Escriba para buscar la tienda', size: 34, autocomplete: 'off' }),

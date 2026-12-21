@@ -4,7 +4,7 @@ import io
 import json
 from collections import defaultdict
 
-from ..domain.casos import enrich
+from ..domain.casos import enrich, motivo_reporte
 from ..domain.errores import ErrorNegocio
 from ..domain.gestion import recepcion
 from ..domain.partes import norm_part
@@ -59,9 +59,7 @@ def guias(conn) -> dict:
     """Las guías de los casos abiertos, con su destino: Ingram (viaja con cliente Ingram en el KGB) o CEVA (cliente CEVA
     Colombia en el KGB, tabla kgb_ceva). Una guía que no aparece en ninguna de las dos queda sin destino."""
     ctx = contexto.Context(conn)
-    ceva_por_guia = defaultdict(list)
-    for r in conn.execute("SELECT tracking, edd, current_event, sla_ind, issue FROM kgb_ceva WHERE tracking IS NOT NULL").fetchall():
-        ceva_por_guia[r["tracking"]].append(r)
+    ceva_por_guia = ctx.kgb_ceva_by_trk
     agg = {}
     for c in contexto.load_cases(conn, ctx):
         for tk in c["tracking_list"]:
@@ -85,18 +83,20 @@ def guias(conn) -> dict:
         elif tk in ceva_por_guia:
             rows, destino = ceva_por_guia[tk], "CEVA"
         edds = sorted(r["edd"] for r in rows if r["edd"])
+        # Solo importa si aún hay casos esperándola; se reporta a quien va la guía (Ingram o CEVA)
+        g["reportar"] = motivo_reporte(rows) if g["pendientes"] else None
         g["retrasada"] |= any((r["current_event"] or "").lower().startswith("shipment delay") or r["issue"] for r in rows)
         g["fuera_sla"] = any("out" in (r["sla_ind"] or "").lower() for r in rows)
         if edds and g["eta_min"] and edds[0] > g["eta_min"]:
             g["retrasada"] = True             # la llegada del KGB pasa la ETA de Apple más cercana
         texto = " ".join([tk, *g["claves"], *g["partes"], *(x or "" for x in g["tiendas"]), destino or ""]).lower()
         out.append({**g, "partes": len(g["partes"]), "tiendas": len(g["tiendas"]), "buscar": texto, "en_kgb": bool(rows),
-                    "destino": destino,
+                    "destino": destino, "kgb_estado": next((r["status"] for r in rows if r["status"]), None),
                     "kgb_lineas": len(rows), "kgb_edd": edds[0] if edds else None,
                     "kgb_evento": next((r["current_event"] for r in rows if r["current_event"]), None),
                     "llegada": ctx.arrivals.get(tk)})
     out.sort(key=lambda g: (g["llegada"] is not None, g["kgb_edd"] or g["eta_min"] or "9999"))
-    return {"kgb_fecha": ctx.kgb_date, "guias": out}
+    return {"kgb_fecha": ctx.kgb_date, "por_reportar": sum(1 for g in out if g["reportar"]), "guias": out}
 
 
 def llegada_guia(conn, user, tracking: str, fecha: str) -> dict:

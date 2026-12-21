@@ -23,6 +23,7 @@ import pandas as pd  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from backlog_asp import config  # noqa: E402
+from backlog_asp.domain import catalogos  # noqa: E402
 from backlog_asp.application import motivos, reemplazos, sesiones  # noqa: E402
 from backlog_asp.infrastructure import database, esquema  # noqa: E402
 from backlog_asp.presentation.api.app import create_app  # noqa: E402
@@ -128,7 +129,7 @@ def test_flujo_completo(app):
     assert c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}).status_code == 403
     r = c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}, headers=H)
     assert r.status_code == 200, r.text
-    assert r.json()["resultado"]["nuevas"] > 0
+    assert r.json()["resultado"]["nuevas"] > 0 and r.json()["resultado"]["soldto_vigilados"] == []     # validación diaria: nada de PCMAC
     assert c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}, headers=H).status_code == 409
     r = c.post("/api/upload/kgb", files={"file": (nombre_k, data_k)}, headers=H)
     assert r.status_code == 200, r.text
@@ -170,8 +171,8 @@ def test_flujo_completo(app):
     assert c.get("/api/me").json()["tema"] == "oscuro"
     assert any(x["fecha_resolucion"] for x in casos if x["pendiente"])
     assert c.patch(f"/api/cases/{key}", json={"motivo": "Inventado"}, headers=H).status_code == 422
-    assert c.patch(f"/api/cases/{key}", json={"motivo": "Supply chain"}, headers=H).status_code == 200
-    assert c.get(f"/api/cases/{key}").json()["caso"]["motivo"] == "Supply chain"
+    assert c.patch(f"/api/cases/{key}", json={"motivo": "Logistics / Apple transportation"}, headers=H).status_code == 200
+    assert c.get(f"/api/cases/{key}").json()["caso"]["motivo"] == "Logistics / Apple transportation"
     assert c.post(f"/api/cases/{key}/comments", json={"text": "Confirmado con bodega <b>ok</b> ñ"}, headers=H).status_code == 200
     det = c.get(f"/api/cases/{key}").json()
     assert det["caso"]["estado"] == "En gestión" and det["comentarios"][0]["text"].endswith("ñ") and det["gestion"]
@@ -194,7 +195,9 @@ def test_flujo_completo(app):
     x = c.get("/api/reporte-cuentas/excel", params={"cuenta": rc[0]["cuenta"]})
     assert x.status_code == 200, x.text
     hojas = pd.read_excel(io.BytesIO(x.content), sheet_name=None)
-    assert len(hojas["Reparaciones"]) == rc[0]["pendientes"] and hojas["Reparaciones"]["EDD"].notna().all()
+    # el adjunto es el Backlog en la plantilla de Apple: las pendientes de la cuenta (y lo ya despachado que Apple aún lista)
+    assert len(hojas["Backlog"]) >= rc[0]["pendientes"] and hojas["Backlog"]["New ETA Ingram"].notna().all()
+    assert hojas["Backlog"]["PO_Number"].isna().all() and hojas["Backlog"]["Missed Reason"].isna().all()
     assert c.get("/api/reporte-cuentas/excel").headers["content-type"] == "application/zip"
     assert c.get("/api/reporte-cuentas/excel", params={"cuenta": "no existe"}).status_code == 404
     cta = {"cuenta": rc[0]["cuenta"]}
@@ -246,7 +249,7 @@ def test_flujo_completo(app):
     # Atención gestiona casos (sin el motivo) y carga todos los archivos; el comprador registra el despacho una vez y pide el cambio;
     # el supervisor aprueba (el comprador no) y la administración sigue siendo solo del admin
     cl, hl = entrar(app, "atencion.test", "ClaveAtencion2026")
-    assert cl.patch(f"/api/cases/{key}", json={"motivo": "Pico de demanda"}, headers=hl).status_code == 403
+    assert cl.patch(f"/api/cases/{key}", json={"motivo": "Demand_Increased / TSL < Demand"}, headers=hl).status_code == 403
     assert cl.post("/api/upload/kgb", files={"file": ("kgb.csv", b"a,b\n1,2")}, headers=hl).status_code == 400   # pasa el permiso; el archivo no es un KGB
     assert cl.get("/api/users").status_code == 403
     perfil_a = cl.get("/api/me").json()
@@ -461,14 +464,15 @@ def test_ajustes_sow1(app):
     ca, ha = entrar(app, ua, "ClaveAtencion2028")
     casos = c.get("/api/cases").json()["casos"]
     abierto = next(x for x in casos if not x["fecha_despacho"] and x["source_status"] == "abierto")
-    assert "Crédito (cuenta retenida)" in c.get("/api/me").json()["motivos"]
+    assert c.get("/api/me").json()["motivos"] == catalogos.MOTIVOS and len(catalogos.MOTIVOS) == 7
 
-    # Motivo Crédito: lo acepta el catálogo
+    # El motivo es el «Missed Reason» de Apple: lo acepta el catálogo y rechaza los nombres del catálogo anterior
     k = abierto["key_notif"]
     c.post(f"/api/cases/{k}/liberar", json={"forzar": True}, headers=H)
-    r = c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H)
+    r = c.patch(f"/api/cases/{k}", json={"motivo": "Logistics / DC Apple"}, headers=H)
     assert r.status_code == 200, r.text
-    assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Crédito (cuenta retenida)"
+    assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Logistics / DC Apple"
+    assert c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H).status_code in (400, 422)
 
     # Precios: un archivo con muchas menos partes que la tabla vigente se rechaza y no la reemplaza
     pocos = "Part,Precio de inventario,Precio de intercambio\n661-40000,100000,50000\n"
@@ -552,14 +556,33 @@ def test_decisiones_ferxxo_28nov(app):
     libres = [x for x in c.get("/api/cases").json()["casos"]
               if x["pendiente"] and not x["fecha_despacho"] and not x.get("propuesta") and not x.get("reserva_sku")]
     k = libres[-3]["key_notif"]
-    miss = "Miss (estaba en el TSL y no se pidió)"
+    miss = "No inventory / No inventory"
+    # El Miss ya no es un motivo propio: lo que se restringe es clasificar un Posible Miss como «No inventory»
+    marcados = (k, libres[-4]["key_notif"])
+    conn = database.connect()
+    try:
+        previo = {r["key_notif"]: r["motivo_auto"] for r in conn.execute(
+            "SELECT key_notif, motivo_auto FROM cases WHERE key_notif IN (?, ?)", marcados)}
+        conn.execute("UPDATE cases SET motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
+        conn.commit()
+    finally:
+        conn.close()
     assert c.patch(f"/api/cases/{k}", json={"motivo": miss}, headers=H).status_code == 200            # admin sí
     uj = _usuario("comprador", "Jose Sow1", "ClaveJose2028")
     cj, HJ = entrar(app, uj, "ClaveJose2028")
     k2 = libres[-4]["key_notif"]
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 403            # no autorizado
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": "Logistics / DC Apple"}, headers=HJ).status_code == 200   # otro motivo, sí
+    assert cj.patch(f"/api/cases/{k2}", json={"motivo": ""}, headers=HJ).status_code == 200
     assert c.put("/api/settings", json={"settings": {"miss_usuarios": uj}}, headers=H).status_code == 200
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 200            # ya autorizado
+    conn = database.connect()                  # los casos quedan como estaban para las demás pruebas
+    try:
+        for clave in marcados:
+            conn.execute("UPDATE cases SET motivo=NULL, motivo_auto=? WHERE key_notif=?", (previo[clave], clave))
+        conn.commit()
+    finally:
+        conn.close()
     # logística: confirma la reserva en IWM pero no edita casos
     ul = _usuario("logistica", "Logi Sow1", "ClaveLogi2028")
     cl, HL = entrar(app, ul, "ClaveLogi2028")
@@ -641,6 +664,34 @@ def test_reportes_sow(app):
     conn = database.connect()
     try:
         assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE action='reporte_descarga'").fetchone()["n"] >= 5
+    finally:
+        conn.close()
+
+
+def test_descargar_backlog_seleccionado_y_todo(app):
+    """Casos: «Descargar selección» y «Descargar todo» entregan el Backlog en la plantilla de Apple (solo editores)."""
+    import io
+    import openpyxl
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    casos = c.get("/api/cases").json()["casos"]
+    abiertos = [x for x in casos if x["pendiente"] or x.get("finalizado")]
+    todo = c.post("/api/backlog-excel", json={}, headers=H)
+    assert todo.status_code == 200 and todo.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert 'filename="Backlog_Ingram_' in todo.headers["content-disposition"]
+    hoja = openpyxl.load_workbook(io.BytesIO(todo.content))["Backlog"]
+    assert hoja.max_row == len(abiertos) + 1
+    elegidos = [x["key_notif"] for x in abiertos[:2]]
+    sel = c.post("/api/backlog-excel", json={"keys": elegidos}, headers=H)
+    hoja = openpyxl.load_workbook(io.BytesIO(sel.content))["Backlog"]
+    assert sel.status_code == 200 and sorted(r[0].value for r in hoja.iter_rows(min_row=2, min_col=4, max_col=4)) == sorted(elegidos)
+    assert c.post("/api/backlog-excel", json={"keys": []}, headers=H).status_code == 404            # nada seleccionado: no entrega todo
+    assert c.post("/api/backlog-excel", json={"keys": ["no-existe|01"]}, headers=H).status_code == 404
+    assert c.post("/api/backlog-excel", json={}).status_code in (401, 403)                           # sin sesión / sin CSRF
+    cl, HL = entrar(app, _usuario("logistica", "Logística Descarga", "ClaveLogist2031"), "ClaveLogist2031")   # logística no edita casos
+    assert cl.post("/api/backlog-excel", json={}, headers=HL).status_code == 403
+    conn = database.connect()
+    try:
+        assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE action='reporte_ingram'").fetchone()["n"] >= 2
     finally:
         conn.close()
 
@@ -1123,7 +1174,8 @@ def test_motivo_sugerido_lote_y_participacion(app):
     abc = "Part Number,ABCNO Class\n661-40003,O\n661-40004,B\n"
     assert c.post("/api/upload/abcno", files={"file": ("abcno.csv", abc.encode())}, headers=H).status_code == 200
     casos = [x for x in c.get("/api/cases").json()["casos"] if x["pendiente"]]
-    esperado = {"661-40001": None, "661-40002": "Supply chain", "661-40003": "Demanda de un obsoleto", "661-40004": "Sin TSL"}
+    esperado = {"661-40001": None, "661-40002": "Logistics / Apple transportation", "661-40003": "Demand_Increased / TSL=0",
+                "661-40004": "Demand_Increased / TSL=0"}
     for x in casos:
         if x["assembly"] in esperado:
             assert x["motivo_sugerido"] == esperado[x["assembly"]], x["assembly"]
@@ -1145,11 +1197,11 @@ def test_motivo_sugerido_lote_y_participacion(app):
         conn.close()
     caso = lambda: next(x for x in c.get("/api/cases").json()["casos"] if x["key_notif"] == miss)  # noqa: E731
     assert caso()["posible_miss"] and not caso()["motivo"] and caso()["motivo_sugerido"] is None
-    # Se congela: aunque después se pida la parte, no pasa solo a Supply chain
+    # Se congela: aunque después se pida la parte, no cambia solo de motivo
     conn = database.connect()
     try:
         conn.execute("UPDATE open_orders SET part_norm='661-99999' WHERE sales_ord='SO1'")
-        assert not motivos.clasificar(conn, None).get("Supply chain")
+        assert not motivos.clasificar(conn, None).get("No inventory / No inventory")
         conn.commit()
     finally:
         conn.close()
@@ -1175,7 +1227,7 @@ def test_motivo_sugerido_lote_y_participacion(app):
     finally:
         conn.close()
     a, Ha = entrar(app, "atencion.motivo", "ClaveAtencion2026")
-    r = a.post("/api/lote/vista-previa", json={"keys": keys[:3], "cambios": {"motivo": "Pico de demanda"}}, headers=Ha).json()
+    r = a.post("/api/lote/vista-previa", json={"keys": keys[:3], "cambios": {"motivo": "Demand_Increased / TSL < Demand"}}, headers=Ha).json()
     assert r["con_cambios"] == 0 and r["omitidos"]
     rep = c.get("/api/reportes/backlog").json()
     assert sum(f["Lines"] for f in rep["resumen"]) == rep["total"] and abs(sum(f["Share"] for f in rep["resumen"]) - 1) < 1e-9
@@ -1296,3 +1348,23 @@ def test_colores_como_vienen_en_el_backlog():
                          ("IPHONE 17,ROW,256GB,LVNDR", "lavender"), ("IPHONE 17 PRO MAX,ROW,256GB,ORG", "cosmicorange"),
                          ("IPHONE 15 PRO MAX,CHINA,256GB,BLACK TTNM", "blacktitanium"), ("IPHONE 18 PRO,ROW,256GB,GLA", "glacier")):
         assert leer_equipo(texto, cortable=False)["color"] == color, texto
+
+
+def test_soldto_api_roles_y_asignacion(app):
+    """Soldto de las tiendas: lo ve quien maneja los correos, lo asigna a mano, y solo el admin corrige el maestro."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    r = c.get("/api/soldto").json()
+    assert [s["sap_id"] for s in r["soldtos"]][:3] == ["231081", "231042", "230838"] and "sin_soldto" in r
+    assert c.put("/api/soldto/3", json={"nombre": "NUEVO SOLDTO SAS", "sap_id": "111", "claves": "NUEVO"}, headers=H).status_code == 200
+    assert any(s["numero"] == 3 and s["tiendas"] == 0 for s in c.get("/api/soldto").json()["soldtos"])
+    assert c.put("/api/soldto/3", json={"nombre": "  "}, headers=H).status_code in (400, 422)
+    assert c.post("/api/soldto/asignar", json={"ship_to": "1923999", "soldto": 99}, headers=H).status_code == 422
+    assert c.post("/api/soldto/asignar", json={"ship_to": "1923999", "soldto": 3}, headers=H).json() == {"ok": True}
+    assert c.delete("/api/soldto/asignar/1923999", headers=H).json() == {"ok": True}
+    av = c.get("/api/avisos").json()
+    assert av["soldto"] == [] and av["total"] == len(av["solicitudes"])           # validación diaria: nada de PCMAC
+    a, HA = entrar(app, "atencion.test", "ClaveAtencion2026")
+    assert a.get("/api/soldto").status_code == 200
+    assert a.put("/api/soldto/3", json={"nombre": "OTRO"}, headers=HA).status_code == 403
+    k, HK = entrar(app, "comprador.test", "ClaveCompra2026")
+    assert k.get("/api/soldto").status_code == 403

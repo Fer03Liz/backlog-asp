@@ -10,10 +10,12 @@ import json
 from datetime import timedelta
 
 from ..domain.calendario import today
+from ..domain.casos import POSIBLE_MISS
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
+from ..domain import sustitutos as sustitutos_oficiales
 from ..domain.partes import PART_RE, color_distinto, es_logic_board, leer_equipo, norm_part, solucion_con_aprobacion
-from . import bloqueos, contexto, reemplazos
+from . import bloqueos, contexto, guias_reportar, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
@@ -30,26 +32,34 @@ def guardar(conn, user, key: str, diff: dict, origen: str = None) -> None:
     audit(conn, user, "case_update", key, {**diff, **({"origen": origen} if origen else {})})
 
 
+# El «Miss» (responsabilidad de TSL, SOW 6.1.2) ya no es un motivo propio: Apple no lo tiene en su lista de Missed Reason.
+# Un caso que el sistema marcó como Posible Miss y se clasifica «No inventory» es justo ese caso, así que ese cambio
+# conserva la restricción de antes.
+MOTIVO_MISS = "No inventory / No inventory"
+
+
 def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
-    """El motivo «Miss» (responsabilidad de TSL, SOW 6.1.2) solo lo clasifica el administrador o los usuarios autorizados."""
+    """Clasificar (o desclasificar) un Posible Miss como «No inventory» solo lo hace el administrador o un usuario autorizado."""
     if "motivo" not in changes or (changes["motivo"] or "") == (old.get("motivo") or ""):
         return
     if user["role"] not in MOTIVO:
         raise GestionError("Servicio al cliente no clasifica el motivo del backlog.", 403)
-    if not any((v or "").startswith("Miss") for v in (changes["motivo"], old.get("motivo"))):
+    if old.get("motivo_auto") != POSIBLE_MISS or MOTIVO_MISS not in (changes["motivo"], old.get("motivo")):
         return
     autorizados = {u.strip().lower() for u in get_settings(conn).get("miss_usuarios", "").split(";") if u.strip()}
     if user["role"] != "admin" and user["username"].lower() not in autorizados:
-        raise GestionError("El motivo «Miss» solo lo clasifica el administrador o un usuario autorizado en Parámetros.", 403)
+        raise GestionError("Clasificar un Posible Miss como «No inventory» solo lo hace el administrador o un usuario autorizado "
+                           "en Parámetros.", 403)
 
 
-# El listado vale en los dos sentidos (primario y sustituto son intercambiables)
-_ES_SUSTITUTO = "SELECT 1 x FROM sustitutos WHERE (part_norm=? AND sustituto_norm=?) OR (part_norm=? AND sustituto_norm=?)"
-
-
-def _par(a, b) -> tuple:
-    a, b = norm_part(a), norm_part(b)
-    return a, b, b, a
+def _oficiales(conn, parte: str):
+    """(hay_listado, {norm de los sustitutos oficiales de la parte}): el listado vale en los dos sentidos y se encadena."""
+    filas = conn.execute("SELECT part_norm, sustituto, sustituto_norm, prioridad FROM sustitutos ORDER BY prioridad").fetchall()
+    if not filas:
+        return False, set()
+    cadena = sustitutos_oficiales.encadenar(sustitutos_oficiales.vecinos(
+        (r["part_norm"], r["sustituto"], r["sustituto_norm"], r["prioridad"]) for r in filas), parte)
+    return True, {x["norm"] for x in cadena}
 
 
 def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
@@ -62,7 +72,7 @@ def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
     if not sku or not cambia:
         return
     if propuesta in reemplazos.APRUEBA_CLIENTE:
-        if conn.execute(_ES_SUSTITUTO, _par(old.get("assembly"), sku)).fetchone():
+        if norm_part(sku) in _oficiales(conn, norm_part(old.get("assembly")))[1]:
             raise GestionError(f"{sku} es un sustituto oficial de {old.get('assembly')}: no necesita aprobación de Apple. "
                                "Propóngalo como «Sustituto».", 422)
         return
@@ -71,10 +81,8 @@ def _exigir_sustituto_oficial(conn, old: dict, changes: dict) -> None:
     parte, sn = norm_part(old.get("assembly")), norm_part(sku)
     if sn == parte:
         return
-    oficial, listado = conn.select_many([
-        (_ES_SUSTITUTO, _par(parte, sn)),
-        ("SELECT TOP 1 1 x FROM sustitutos", ()),
-    ])
+    listado, oficiales = _oficiales(conn, parte)
+    oficial = sn in oficiales
     if not listado:
         raise GestionError("Cargue el listado oficial de sustitutos (pestaña Cargas) antes de proponer un sustituto.", 409)
     if not oficial:
@@ -292,7 +300,8 @@ def avisos(conn, user) -> dict:
     filas = conn.select_many(consultas)
     out = {"solicitudes": [dict(r) for r in filas[1]] if len(filas) > 1 else [],
            "mis_solicitudes": [dict(s) for s in filas[0] if s["solicitado_por"] == user["username"] and s["estado"] != "Pendiente"]}
-    out["total"] = len(out["solicitudes"])
+    out["guias_reportar"] = guias_reportar.listar(conn)       # guías con EDD y estado no oportuno: hay que reportarlas
+    out["total"] = len(out["solicitudes"]) + len(out["guias_reportar"])
     return out
 
 
