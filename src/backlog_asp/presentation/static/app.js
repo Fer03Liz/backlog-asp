@@ -759,18 +759,21 @@ async function pintarGuias() {
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Guías de Apple'),
     h('p', {}, 'Cada guía agrupa los casos que viajan en el mismo envío. Cuando llegue, registre la llegada una sola vez y se marcan todos sus casos como recibidos. ',
       `El cruce usa el número de guía de los comentarios del Apple Care Manager contra el KGB del ${r.kgb_fecha ? fecha(r.kgb_fecha) : '(sin cargar)'}.`),
-    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Buscar', buscar))));
+    r.por_reportar ? h('div', { class: 'alerta ambar' }, h('b', {}, `${r.por_reportar} ${r.por_reportar === 1 ? 'guía' : 'guías'} por reportar: `),
+      'tienen EDD pero su estado en el KGB no es oportuno (Ship No Pickup o fuera de SLA). Repórtelas a Ingram o a CEVA según su destino.') : null,
+    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Buscar', buscar),
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!S.guiaReportar, onchange: (ev) => { S.guiaReportar = ev.target.checked; pintarFilasGuias(r.guias, cuerpo, resumen); } }), 'Solo por reportar'))));
   v.append(resumen);
   if (!r.guias.length) { v.append(h('div', { class: 'vacio' }, 'No hay guías en los casos abiertos.')); return; }
   v.append(h('div', { class: 'marco' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['Guía', 'Casos pendientes', 'Partes', 'Tiendas', 'Destino', 'En KGB', 'Llegada KGB', 'Evento KGB', 'ETA Apple más cercana', 'Retraso', 'Llegada registrada', ''].map((t) => h('th', {}, t)))),
+    h('thead', {}, h('tr', {}, ['Guía', 'Casos pendientes', 'Partes', 'Tiendas', 'Destino', 'En KGB', 'Llegada KGB', 'Evento KGB', 'ETA Apple más cercana', 'Retraso', 'Reportar', 'Llegada registrada', ''].map((t) => h('th', {}, t)))),
     cuerpo)));
   pintarFilasGuias(r.guias, cuerpo, resumen);
 }
 
 function pintarFilasGuias(guias, cuerpo, resumen) {
   const q = (S.guiaQ || '').trim().toLowerCase();
-  const lista = q ? guias.filter((g) => g.buscar.includes(q)) : guias;
+  const lista = guias.filter((g) => (!q || g.buscar.includes(q)) && (!S.guiaReportar || g.reportar));
   vaciar(resumen).append(h('b', {}, lista.length), ` de ${guias.length} guías`);
   vaciar(cuerpo).append(...lista.map((g) => {
     const f = h('input', { type: 'date', class: 'solo', value: hoyISO() });
@@ -786,6 +789,8 @@ function pintarFilasGuias(guias, cuerpo, resumen) {
       h('td', { class: 'fecha' }, fecha(g.eta_min)),
       h('td', {}, g.retrasada ? h('span', { class: 'badge-no', title: 'La EDD del KGB pasa la ETA de Apple o Apple reporta demora' }, 'Retrasada')
         : g.fuera_sla ? h('span', { class: 'sub', title: 'Apple la marca Out of SLA en el KGB, pero llega antes de la ETA' }, 'Fuera de SLA Apple') : '—'),
+      h('td', {}, g.reportar ? h('span', { class: 'badge-no', title: `Tiene EDD (${fecha(g.kgb_edd)}), pero su estado en el KGB no es oportuno: ${g.reportar}. Repórtela a ${g.destino || 'quien corresponda'}.` },
+        `${g.reportar}${g.destino ? ` → ${g.destino}` : ''}`) : '—'),
       h('td', { class: 'fecha' }, g.llegada ? fecha(g.llegada) : '—'),
       h('td', {}, puedeEditar() && g.pendientes ? h('div', { class: 'acciones' }, f, h('button', {
         class: 'btn', type: 'button', onclick: intentar(async () => {
@@ -795,7 +800,7 @@ function pintarFilasGuias(guias, cuerpo, resumen) {
         }),
       }, 'Registrar llegada')) : null));
   }));
-  if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 12, class: 'vacio' }, 'Ninguna guía coincide con la búsqueda.')));
+  if (!lista.length) cuerpo.append(h('tr', {}, h('td', { colspan: 13, class: 'vacio' }, 'Ninguna guía coincide con la búsqueda.')));
 }
 
 // ------------------------------------------------------------------ correos
