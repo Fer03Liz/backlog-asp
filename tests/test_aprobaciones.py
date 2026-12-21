@@ -52,3 +52,10 @@ def test_reemplazos_por_comprar_reparte_lo_que_tiene_ceva():
              caso("sin_cliente", "2026-11-01", confirmacion_cliente="Pendiente")]
     assert [x["key"] for x in reemplazos_por_comprar(None, casos)] == ["viejo"]
     assert reemplazos_por_comprar(None, [caso("propio", "2026-12-01", sku_propio=1)]) == []
+
+
+def test_reemplazo_distingue_pieza_de_unidad():
+    from backlog_asp.domain.partes import es_pieza
+
+    assert es_pieza("256GB, Logic Board, ROW") and es_pieza("Display, iPhone 17")
+    assert not es_pieza("Sage 256GB iPhone 17 ROW CI/AR") and not es_pieza("")

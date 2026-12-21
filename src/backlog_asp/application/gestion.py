@@ -14,7 +14,7 @@ from ..domain.casos import POSIBLE_MISS
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain import sustitutos as sustitutos_oficiales
-from ..domain.partes import PART_RE, color_distinto, es_logic_board, es_unidad_completa, leer_equipo, norm_part, solucion_con_aprobacion
+from ..domain.partes import PART_RE, color_distinto, es_logic_board, es_pieza, es_unidad_completa, leer_equipo, norm_part, solucion_con_aprobacion
 from . import bloqueos, contexto, correos_apple, guias_reportar, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
@@ -108,6 +108,11 @@ def _exigir_reemplazo_valido(conn, old: dict, changes: dict) -> None:
     if cambia_color and not es_unidad_completa(desc_sku):
         detalle = f"«{desc_sku}» es una pieza" if desc_sku else "no hay descripción para confirmarlo"
         raise GestionError(f"Un cambio de color solo aplica a una unidad completa, y en {sku} {detalle}.", 422)
+    # Lo que no está en la lista de sustitutos es un reemplazo: una unidad completa, nunca otra pieza.
+    fg_de_lista = solucion == "FG" and sku.strip().upper() in ctx.fg
+    if not fg_de_lista and es_pieza(desc_sku):
+        raise GestionError(f"«{desc_sku}» es una pieza. Un reemplazo debe ser una unidad completa; una pieza solo sirve "
+                           "si está en la lista de sustitutos.", 422)
     if not es_logic_board(ctx.descripcion(old.get("assembly")), old.get("description")):
         return
     if solucion == "FG" and PART_RE.fullmatch(sku):

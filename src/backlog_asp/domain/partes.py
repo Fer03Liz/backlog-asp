@@ -130,6 +130,11 @@ _PIEZA = re.compile(r"logic\s?board|display|battery|camera|rear\s?system|enclosu
 _CAPACIDAD = re.compile(r"\d+\s?(gb|tb)\b", re.I)
 
 
+def es_pieza(descripcion) -> bool:
+    """True solo si la descripción nombra una pieza (logic board, display, batería...)."""
+    return bool(_PIEZA.search(descripcion or ""))
+
+
 def es_unidad_completa(descripcion):
     """True si la descripción es de un equipo completo, False si es de una pieza y None si no se puede saber."""
     texto = (descripcion or "").strip()
