@@ -13,6 +13,7 @@ _CONSULTAS = [
     ("festivos", "SELECT day FROM holidays_extra"),
     ("kgb", "SELECT * FROM kgb"),
     ("backlog_primera", "SELECT MIN(file_date) m FROM loads WHERE kind='backlog'"),
+    ("kgb_ceva", "SELECT tracking, edd, current_event, sla_ind, issue, status FROM kgb_ceva WHERE tracking IS NOT NULL"),
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
@@ -95,6 +96,10 @@ class Context:
                 p["edd"] = r["edd"]
             if r["tracking"]:
                 p["guides"].add(r["tracking"])
+        # Guías que viajan con cliente CEVA Colombia (Anovo): no entran al cruce de partes, solo a «guía por reportar»
+        self.kgb_ceva_by_trk = defaultdict(list)
+        for r in f["kgb_ceva"]:
+            self.kgb_ceva_by_trk[r["tracking"]].append(dict(r))
         self.kgb_desc = {}
         for r in f["kgb"]:
             if r["prod_desc"]:

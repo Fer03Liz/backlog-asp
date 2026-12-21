@@ -204,6 +204,7 @@ const ALERTAS_NOMBRE = {
   CEVA_DISPONIBLE: 'CEVA Colombia lo tiene', CEVA_ATRASADA: 'Compra a CEVA atrasada', CEVA_SIN_COMPRA: 'CEVA sin compra registrada',
   SUSTITUTO_EN_TRANSITO: 'Sustituto oficial en tránsito', CAMBIO_COLOR: 'Posible cambio de color',
   CAMBIAR_SOLUCION: 'En tránsito: cambiar de solución', LLEGA_TRAS_CIERRE: 'Llega después del cierre de recepción',
+  GUIA_POR_REPORTAR: 'Guía por reportar (Ship No Pickup o fuera de SLA)',
 };
 
 function pintarCasos() {
@@ -1687,7 +1688,14 @@ async function pintarAvisos() {
     a.solicitudes.length ? h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('solicitudes'); } }, 'Revisar y resolver') : null),
   a.solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.solicitado_por} · ${s.key_notif}`),
     h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'}: ${fechaLarga(s.valor_actual)} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}. ${s.motivo}`)))] : null;
-  vaciar(panel).append(h('div', {}, cab,
+  // Guías con EDD cuyo estado en el KGB no es oportuno: se reportan a Ingram o a CEVA según quién las lleva
+  const guias = a.guias_reportar || [];
+  const porReportar = guias.length ? [h('div', { class: 'avisos-cab' }, h('b', {}, `Guías por reportar (${guias.length})`),
+    h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; S.f.alerta = 'code:GUIA_POR_REPORTAR'; mostrar('casos'); } }, 'Ver los casos'),
+    h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; S.guiaReportar = true; mostrar('guias'); } }, 'Ver en Guías')),
+  guias.map((g) => h('div', { class: 'aviso-item' }, h('small', {}, `${g.guia} · para ${g.destino}`),
+    h('p', {}, `${g.motivo} · EDD ${fechaLarga(g.edd)} · ${g.casos} ${g.casos === 1 ? 'caso' : 'casos'} (${g.partes.join(', ')})`)))] : null;
+  vaciar(panel).append(h('div', {}, porReportar, cab,
     a.mis_solicitudes.length ? [h('div', { class: 'avisos-cab' }, h('b', {}, 'Mis solicitudes resueltas (7 días)')),
       a.mis_solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.key_notif} · ${s.estado} por ${s.resuelto_por}`),
         h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}${s.respuesta ? `. ${s.respuesta}` : ''}`)))] : null,

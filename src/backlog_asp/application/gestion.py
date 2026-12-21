@@ -14,7 +14,7 @@ from ..domain.casos import POSIBLE_MISS
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain.partes import PART_RE, color_distinto, es_logic_board, leer_equipo, norm_part, solucion_con_aprobacion
-from . import bloqueos, contexto, reemplazos
+from . import bloqueos, contexto, guias_reportar, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
@@ -300,7 +300,8 @@ def avisos(conn, user) -> dict:
     filas = conn.select_many(consultas)
     out = {"solicitudes": [dict(r) for r in filas[1]] if len(filas) > 1 else [],
            "mis_solicitudes": [dict(s) for s in filas[0] if s["solicitado_por"] == user["username"] and s["estado"] != "Pendiente"]}
-    out["total"] = len(out["solicitudes"])
+    out["guias_reportar"] = guias_reportar.listar(conn)       # guías con EDD y estado no oportuno: hay que reportarlas
+    out["total"] = len(out["solicitudes"]) + len(out["guias_reportar"])
     return out
 
 
