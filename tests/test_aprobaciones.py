@@ -39,3 +39,16 @@ def test_cambiar_el_sku_aprobado_pide_todo_de_nuevo():
     diff = calcular(old, {"sku_reemplazo": "661-2", "aprobacion_kam": "Aprobada"})
     assert diff["aprobacion_kam"]["ahora"] == "Pendiente" and diff["confirmacion_cliente"]["ahora"] == "Pendiente"
     assert diff["apple_enviado"]["ahora"] is None
+
+
+def test_reemplazos_por_comprar_reparte_lo_que_tiene_ceva():
+    from backlog_asp.application.compras_ceva import reemplazos_por_comprar
+
+    def caso(k, creado, **extra):
+        return dict({"key_notif": k, "created_on": creado, "sku_reemplazo": "661-1", "aprobacion_cliente": "WUR",
+                     "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada", "sku_ceva": 1}, **extra)
+
+    casos = [caso("nuevo", "2026-12-10"), caso("viejo", "2026-12-01"),
+             caso("sin_cliente", "2026-11-01", confirmacion_cliente="Pendiente")]
+    assert [x["key"] for x in reemplazos_por_comprar(None, casos)] == ["viejo"]
+    assert reemplazos_por_comprar(None, [caso("propio", "2026-12-01", sku_propio=1)]) == []
