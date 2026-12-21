@@ -11,7 +11,7 @@ from datetime import date
 from ..domain.abastecimiento import date_from_name
 from ..domain.errores import LoadError
 from ..domain.partes import norm_part, parse_parts, parse_tracking, solucion_con_aprobacion
-from . import deshacer_carga
+from . import deshacer_carga, soldto
 from .archivos import _empty, columns, pick, read_raw, read_table, require, to_date, to_num, to_str
 from .auditoria import audit, get_settings, now_iso
 
@@ -151,7 +151,11 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
     conn.defer("UPDATE loads SET summary=?, antes=? WHERE id=?",
                (json.dumps(stats), deshacer_carga.foto(conn, existing, file_date, fotos_antes), load_id))
     audit(conn, user, "load_backlog", name, {"fecha": file_date, **stats})
-    return {"fecha": file_date, **stats}
+    # Validación diaria: no debe haber tiendas con casos abiertos en un soldto vigilado (PCMAC). No frena la carga.
+    vigilados = soldto.validar(conn)
+    if vigilados:
+        audit(conn, user, "validacion_soldto", name, {"tiendas": [(t["ship_to"], t["nombre"], t["soldto_nombre"], t["abiertos"]) for t in vigilados]})
+    return {"fecha": file_date, **stats, "soldto_vigilados": [{k: t[k] for k in ("ship_to", "nombre", "soldto_nombre", "abiertos", "fuente")} for t in vigilados]}
 
 
 # ---------------------------------------------------------------- precios, sustitutos y ship-to

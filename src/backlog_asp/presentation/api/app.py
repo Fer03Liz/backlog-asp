@@ -18,7 +18,7 @@ from ... import config, version
 from ...domain.errores import ErrorNegocio
 from ...application import calculado, reemplazos
 from ...infrastructure import database, esquema
-from .routers import abastecimiento, admin, auth, cargas, casos, contactos, correos, gestion, reportes, tiendas
+from .routers import abastecimiento, admin, auth, cargas, casos, contactos, correos, gestion, reportes, soldto, tiendas
 
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
        "connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; "
@@ -134,7 +134,7 @@ def create_app(init_db: bool = True) -> FastAPI:
         return pagina("login.html")
 
     app.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
-    for r in (auth, casos, gestion, correos, contactos, abastecimiento, tiendas, cargas, reportes, admin):
+    for r in (auth, casos, gestion, correos, contactos, abastecimiento, tiendas, cargas, reportes, soldto, admin):
         app.include_router(r.router)
     return app
 

@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from ....application import gestion
+from ....application import gestion, soldto
 from ..dependencias import APROBADORES, EDITORS, INTERNOS, get_db
 
 router = APIRouter()
@@ -40,7 +40,10 @@ def solicitud_resolver(sid: int, body: ResolverIn, user=Depends(APROBADORES), co
 
 @router.get("/api/avisos")
 def avisos(user=Depends(INTERNOS), conn=Depends(get_db)):
-    return gestion.avisos(conn, user)
+    out = gestion.avisos(conn, user)
+    out["soldto"] = soldto.validar(conn)          # validación diaria: tiendas en un soldto que no debe tener casos (PCMAC)
+    out["total"] += len(out["soldto"])
+    return out
 
 
 class LoteIn(BaseModel):
