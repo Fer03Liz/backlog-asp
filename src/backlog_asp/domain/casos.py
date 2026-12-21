@@ -344,15 +344,17 @@ def enrich(c: dict, ctx) -> dict:
                 posible_miss = True
                 motivo_razon = f"Posible Miss: {datos}, sin unidades y no aparece en Open Orders ni en tránsito."
             else:
-                motivo_sugerido = "Supply chain"
+                # Si ya viene en camino (guía o KGB) el faltante es de transporte de Apple; si no, Apple no tiene inventario
+                en_camino = opt == "In Transit" or match in ("guia_parte", "guia_sustituto") or any(n in ctx.kgb_by_part for n in grupo)
+                motivo_sugerido = "Logistics / Apple transportation" if en_camino else "No inventory / No inventory"
                 motivo_razon = (f"Sin unidades y {datos}; " + ("viene en Open Orders o en tránsito." if pedida
                                 else "falta cargar Open Orders o KGB para descartar un Miss."))
         elif ctx.tsl and ctx.inv_fecha:
-            motivo_sugerido = "Demanda de un obsoleto" if clase == "O" else "Sin TSL"
+            motivo_sugerido = "Demand_Increased / TSL=0"
             motivo_razon = f"Sin unidades y {datos}."
         elif (any(a["code"] == "GUIA_RETRASADA" for a in alerts)
               or any(x in eventos for x in ("customs", "aduana", "clearance"))):
-            motivo_sugerido, motivo_razon = "Supply chain", "Tránsito demorado o en aduana."
+            motivo_sugerido, motivo_razon = "Logistics / Apple transportation", "Tránsito demorado o en aduana."
         # Lo decidido el día en que entró el caso manda sobre los datos de hoy
         auto = c.get("motivo_auto")
         if auto and auto != SIN_FALTANTE:

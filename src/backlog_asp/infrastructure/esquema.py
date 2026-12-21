@@ -4,6 +4,8 @@ Tipos: las fechas se guardan como texto ISO (AAAA-MM-DD o AAAA-MM-DDTHH:MM:SS), 
 para que las comparaciones y el JSON de la API no cambien. La bitácora y los comentarios no se pueden editar ni
 borrar (triggers INSTEAD OF).
 """
+from datetime import datetime
+
 from .. import config
 from ..domain.calendario import today
 from ..domain.catalogos import DEFAULT_SETTINGS, ESTADOS_RENOMBRADOS, ROLES, ROLES_DESACTIVADOS, ROLES_RENOMBRADOS
@@ -205,6 +207,26 @@ def _migrar_roles(conn, s: str) -> None:
     conn.commit()
 
 
+def migrar_motivos(ejecutar, ahora: str) -> None:
+    """El motivo del backlog pasa a ser el «Missed Reason» de Apple (catalogos.MOTIVOS). Lo que se había clasificado con el
+    catálogo anterior se traduce; lo que no tiene equivalente queda sin clasificar y el valor viejo en la bitácora.
+    Supply chain: «Logistics / Apple transportation» si el caso era In Transit y «No inventory / No inventory» si no.
+    Idempotente: solo toca los nombres del catálogo anterior."""
+    import json
+    from ..domain.catalogos import MOTIVOS_ANTERIORES, SUPPLY_CHAIN_ANTERIOR
+    for viejo, nuevo in MOTIVOS_ANTERIORES.items():
+        if nuevo is None:
+            ejecutar("INSERT INTO audit_log(at, username, action, target, detail) SELECT ?, 'sistema', 'motivo_migrado', key_notif, ? "
+                     "FROM cases WHERE motivo=?", (ahora, json.dumps({"antes": viejo, "ahora": None}, ensure_ascii=False), viejo))
+            ejecutar("UPDATE cases SET motivo=NULL WHERE motivo=?", (viejo,))
+        else:
+            ejecutar("UPDATE cases SET motivo=? WHERE motivo=?", (nuevo, viejo))
+            ejecutar("UPDATE cases SET motivo_auto=? WHERE motivo_auto=?", (nuevo, viejo))
+    for columna in ("motivo", "motivo_auto"):
+        ejecutar(f"UPDATE cases SET {columna}=CASE WHEN option_jenny='In Transit' THEN 'Logistics / Apple transportation' "
+                 f"ELSE 'No inventory / No inventory' END WHERE {columna}=?", (SUPPLY_CHAIN_ANTERIOR,))
+
+
 def migrar_finalizados(ejecutar, hoy: str) -> None:
     """Antes, tener fecha de despacho cerraba el caso. Ahora cierra «finalizado»: lo que ya figuraba como despachado o
     entregado con una fecha cumplida queda finalizado; un «Despachado» con fecha futura no había salido y se reabre.
@@ -237,6 +259,7 @@ def init_db(conn) -> None:
     _migrar_roles(conn, s)
     for antes, ahora in ESTADOS_RENOMBRADOS.items():      # estados con nombre nuevo: idempotente
         conn.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
+    migrar_motivos(conn.execute, datetime.now().isoformat(timespec="seconds"))
     migrar_finalizados(conn.execute, today().isoformat())
     sembrar_soldto(conn.execute, today().isoformat())
     conn.commit()

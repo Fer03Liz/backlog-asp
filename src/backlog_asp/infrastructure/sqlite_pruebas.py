@@ -562,6 +562,7 @@ def init_db(conn) -> None:
             raw.execute(f"CREATE TRIGGER [{nombre}] BEFORE {accion} ON [{tabla}] BEGIN SELECT RAISE(ABORT, '{texto}'); END")
     for antes, ahora in getattr(catalogos, "ESTADOS_RENOMBRADOS", {}).items():
         raw.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
+    esquema.migrar_motivos(raw.execute, datetime.now().isoformat(timespec="seconds"))
     esquema.migrar_finalizados(raw.execute, today().isoformat())
     esquema.sembrar_soldto(raw.execute, today().isoformat())
     for k, v in catalogos.DEFAULT_SETTINGS.items():
