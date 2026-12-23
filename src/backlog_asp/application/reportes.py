@@ -16,8 +16,8 @@ from datetime import date, datetime, timedelta
 from ..domain.calendario import d, fmt, iso
 from ..domain.errores import ErrorNegocio
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
-from . import contexto
-from .correos import eta_estimada, grupo_tienda, parametros_tienda
+from . import contexto, motivos
+from .correos import fecha_prometida, grupo_tienda, parametros_tienda
 from .auditoria import audit
 
 MAX_DIAS = 31          # periodo máximo de los reportes por fecha
@@ -95,15 +95,7 @@ def periodo_defecto(ctx) -> tuple:
     return dia.isoformat(), dia.isoformat()
 
 
-def _fecha_tienda(c, ctx, transit_days, horizonte) -> tuple:
-    """(fecha, tipo) que se promete por la línea: el despacho estimado si está por despachar; si no, la ETA estimada.
-    Es la misma regla del correo diario a las tiendas, para que Apple y la tienda vean la misma fecha."""
-    if c.get("despacho_comprometido"):
-        return c["fecha_cliente"], "comprometida"
-    if grupo_tienda(c, ctx, transit_days, horizonte) == "fecha":
-        return c["fecha_cliente"], "despacho"
-    f, tipo = eta_estimada(c, ctx)
-    return iso(f), tipo
+_fecha_tienda = fecha_prometida          # la misma regla del correo diario y de la pantalla
 
 
 def _vieja(ctx, fecha_iso) -> bool:
@@ -169,6 +161,8 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
     if sin_equivalente:
         avisos.append(f"{sin_equivalente} líneas con un motivo que no tiene equivalente en la lista de Apple (Missed Reason en blanco).")
+    if esperan := motivos.sin_evaluar(conn, ctx, casos):
+        avisos.append(esperan)
     if miss:
         avisos.append(f"{miss} posibles Miss por revisar (filtro Motivo → «Posible Miss por revisar»).")
     _avisos_transito(ctx, casos, avisos)
@@ -192,6 +186,7 @@ def _eta_tiendas(conn, ctx, fuentes, desde, hasta):
         situacion = SITUACION[grupo_tienda(c, ctx, td, horizonte)]
         fecha, tipo = _fecha_tienda(c, ctx, td, horizonte)
         tipo = {"despacho": "Despacho estimado", "comprometida": "Despacho estimado", "apple": "ETA estimada (ETA de Apple + plazo)",
+                "transito": "ETA estimada (llegada de la guía o de la compra)",
                 "sin_eta": "ETA estimada (sin ETA vigente de Apple)"}[tipo]
         info = ctx.shipto.get(c.get("ship_to")) or {}
         if not info.get("email"):

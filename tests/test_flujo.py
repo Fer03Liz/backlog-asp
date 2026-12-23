@@ -451,7 +451,7 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
 def test_ajustes_sow1(app):
     """Cambios de la rama sow1: motivo Crédito, sin sustituto del Parts Data, precios protegidos y ETA + 2 días en el correo."""
     from backlog_asp.application.contexto import Context
-    from backlog_asp.domain.calendario import fmt, d
+    from backlog_asp.domain.calendario import Calendar, fmt, d
 
     # El sustituto del Parts Data ya no cuenta (SOW 6.1.8): solo vale el listado oficial de Apple
     ctx = Context.__new__(Context)
@@ -490,7 +490,8 @@ def test_ajustes_sow1(app):
             x = por_ref[linea[2:].split(" | ")[0]]
             lim = d(x["limite_fr"])
             if lim and lim >= HOY:
-                assert f"ETA estimada: {fmt(lim)}" in linea, linea
+                habil = Calendar().first_business_from(lim)      # un plazo que cae en fin de semana o festivo pasa al día hábil
+                assert f"ETA estimada: {fmt(habil)}" in linea, linea
                 vistas += 1
             else:
                 assert "ETA estimada" not in linea, linea

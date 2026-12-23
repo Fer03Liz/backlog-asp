@@ -11,9 +11,9 @@ import hashlib
 import re
 import unicodedata
 from collections import defaultdict
-from datetime import date
 
-from ..domain.abastecimiento import date_from_name
+from ..domain.abastecimiento import fecha_archivo
+from ..domain.calendario import today
 from ..domain.errores import LoadError
 from ..domain.partes import norm_part
 from .archivos import read_raw, to_num, to_str
@@ -42,12 +42,14 @@ def _col(headers, opciones):
 
 def load_ceva(conn, data: bytes, name: str, fecha, user) -> dict:
     file_hash = hashlib.sha256(data).hexdigest()
-    file_date = fecha or date_from_name(name) or date.today().isoformat()
+    file_date = fecha or fecha_archivo(name, today()) or today().isoformat()
     check_order(conn, "ceva", file_date, file_hash)
     raw = read_raw(data, name)
     fila = cols = None
     for i in range(min(10, len(raw))):
         headers = [_norm(v) for v in raw.iloc[i].tolist()]
+        if "receiving process" in headers:
+            raise LoadError("Este archivo es el inventario propio (Colombia_OnHand), no el ONHAND de CEVA. Cárguelo en Inventario propio.")
         p = _col(headers, COL_PARTE)
         disp, mano, asig = _col(headers, COL_DISPONIBLE), _col(headers, COL_EN_MANO), _col(headers, COL_ASIGNADO)
         if p is not None and (disp is not None or mano is not None):

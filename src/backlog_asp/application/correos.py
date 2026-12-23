@@ -30,12 +30,28 @@ def _lista(*valores) -> list:
 
 
 def eta_estimada(c, ctx) -> tuple:
-    """ETA que se le promete a la tienda (SOW 6.1.7: una ETA por parte). ETA de Apple + el plazo de tolerancia;
-    si Apple no da ETA o esa fecha ya pasó, N días hábiles desde hoy (una fecha vencida no se promete)."""
+    """(fecha, tipo) de la ETA que se le promete a la tienda (SOW 6.1.7: una ETA por parte). Siempre hoy o después, y en día hábil:
+    1. ETA de Apple + el plazo de tolerancia, si no ha vencido;
+    2. si venció, el despacho posible según la guía del KGB o la compra, si esa llegada sigue vigente;
+    3. si no hay ninguna, N días hábiles desde hoy."""
     lim = d(c.get("limite_fr"))
     if lim and lim >= ctx.today:
-        return lim, "apple"
+        return ctx.cal.first_business_from(lim), "apple"
+    if (c.get("llegada_fuente") in ("KGB (guía)", "Compra CEVA", "Compra Miami") and not c.get("llegada_vencida")
+            and c.get("despacho_posible")):
+        return d(c["despacho_posible"]), "transito"
     return ctx.cal.add_business_days(ctx.today, int(ctx.settings.get("eta_sin_fecha_dias", "10"))), "sin_eta"
+
+
+def fecha_prometida(c, ctx, transit_days, horizonte) -> tuple:
+    """(fecha, tipo) que se promete por la línea: el despacho estimado si está por despachar; si no, la ETA estimada.
+    Es una sola regla para el correo, el reporte a Apple y la pantalla, para que todos vean la misma fecha."""
+    if c.get("despacho_comprometido"):
+        return c["fecha_cliente"], "comprometida"
+    if grupo_tienda(c, ctx, transit_days, horizonte) == "fecha":
+        return c["fecha_cliente"], "despacho"
+    f, tipo = eta_estimada(c, ctx)
+    return iso(f), tipo
 
 
 def grupo_tienda(c, ctx, transit_days: int, horizon) -> str:

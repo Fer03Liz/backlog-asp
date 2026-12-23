@@ -14,10 +14,9 @@ import hashlib
 import re
 import unicodedata
 from collections import defaultdict
-from datetime import date
 
-from ..domain.abastecimiento import date_from_name
-from ..domain.calendario import d
+from ..domain.abastecimiento import fecha_archivo
+from ..domain.calendario import d, today
 from ..domain.errores import LoadError
 from ..domain.partes import norm_part
 from . import contexto
@@ -30,7 +29,8 @@ COL_PARTE = ("manufacturer part number (mpn)", "manufacturer part number", "mpn"
 # El informe BOH de SAP trae varias cantidades a la vez (Total Quantity on Hand, Available Quantity, Committed Quantity,
 # Unrestricted Stock): se toma Available Quantity porque ya descuenta lo comprometido (Available = Unrestricted - Committed).
 COL_CANT = ("available quantity", "libre utilizacion", "unrestricted", "unrestricted stock", "unrestr. use", "on hand", "onhand", "oh",
-            "disponible", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo")
+            "disponible", "available", "cantidad", "qty", "quantity", "stock", "existencia", "inventario", "saldo",
+            "onhand-real")      # Colombia_OnHand: el inventario de Ingram con los encabezados del ONHAND
 COL_BODEGA = ("almacen", "storage location", "sloc", "bodega", "location", "ubicacion", "centro", "plant")
 COL_DESC = ("descripcion", "texto breve de material", "material description", "description", "part description")
 
@@ -50,7 +50,7 @@ def _col(headers, opciones):
 
 def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
     file_hash = hashlib.sha256(data).hexdigest()
-    file_date = fecha or date_from_name(name) or date.today().isoformat()
+    file_date = fecha or fecha_archivo(name, today()) or today().isoformat()
     check_order(conn, "inventario", file_date, file_hash)
     raw = read_raw(data, name)
     fila, cols = None, None
@@ -58,9 +58,12 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
         headers = [_norm(v) for v in raw.iloc[i].tolist()]
         p, q = _col(headers, COL_PARTE), _col(headers, COL_CANT)
         # El ONHAND de CEVA es el inventario disponible para comprar, no el propio: se rechaza para no inflar el on hand
-        if "onhand-real" in headers or ("qty on hand" in headers and "qty allocated" in headers):
+        if ("onhand-real" in headers and "receiving process" not in headers) or ("qty on hand" in headers and "qty allocated" in headers):
             raise LoadError("Este archivo es el ONHAND de CEVA (inventario disponible para comprar), no el inventario propio. "
                             "Cargue el BOH de SAP (CO_ASP_BOH).")
+        if p is None and "external long material number" in headers:
+            raise LoadError("Este informe de SAP trae el número de material interno, no el número de parte (MPN): no se puede cruzar con "
+                            "el backlog. Descargue el informe con «Manufacturer Part Number» y «Available Quantity».")
         if p is not None and q is not None:
             fila, cols = i, {"parte": p, "cantidad": q, "bodega": _col(headers, COL_BODEGA), "desc": _col(headers, COL_DESC)}
             nombres = [str(v).replace("\n", " ").strip() for v in raw.iloc[i].tolist()]

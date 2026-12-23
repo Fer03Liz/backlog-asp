@@ -2,7 +2,7 @@
 from datetime import date
 
 from .calendario import today
-from .catalogos import APROBACION_KAM, ESTADOS, MOTIVOS, PROPUESTAS, TIPOS_UPGRADE
+from .catalogos import APROBACION_KAM, ESTADOS, ESTADOS_FG, MOTIVOS, PROPUESTAS, TIPOS_UPGRADE
 from .partes import APRUEBA_CLIENTE as REEMPLAZOS, solucion_con_aprobacion
 from .errores import GestionError
 
@@ -14,7 +14,7 @@ SUGERIDO = "__sugerido__"             # en la selección múltiple: a cada caso,
 DEL_LETRERO = {"__sustituto__": "Sustituto de cada caso", "__color__": "WUR con el color libre de cada caso",
                "__ceva__": "CEVA Colombia (donde CEVA la tiene)"}
 # Estados en los que el caso aún no llegó: al registrar la recepción pasan a "Recibido".
-PRE_RECEPCION = ("Nuevo", "En gestión", "Aprobado", "En tránsito por Miami")
+PRE_RECEPCION = ("Nuevo", "En gestión", "Aprobado", *ESTADOS_FG, "En tránsito por Miami")
 APROBADO = "Aprobado"                 # la ACM aprobó el WUR, Upgrade o FG; va siempre a la par de aprobacion_kam
 # Estados que suponen que el repuesto ya salió: elegirlos finaliza el caso (igual que el botón «Finalizar caso»).
 CON_DESPACHO = ("Despachado", "Entregado")
@@ -85,6 +85,12 @@ def calcular(old: dict, changes: dict) -> dict:
             raise GestionError("«Aprobado» solo aplica a WUR, Upgrade o FG.", 422)
         if changes.get("aprobacion_kam", old["aprobacion_kam"]) == old["aprobacion_kam"]:
             changes["aprobacion_kam"] = "Aprobada"
+    # «Esperando compra» y «Compra enviada»: solo un FG que la ACM ya aprobó
+    if changes.get("estado") in ESTADOS_FG and changes["estado"] != old["estado"]:
+        if solucion_con_aprobacion(changes.get("option_jenny", old.get("option_jenny")), changes.get("propuesta", old["propuesta"])) != "FG":
+            raise GestionError(f"«{changes['estado']}» solo aplica a FG.", 422)
+        if changes.get("aprobacion_kam", old["aprobacion_kam"]) != "Aprobada":
+            raise GestionError(f"«{changes['estado']}» requiere que la ACM haya aprobado el FG.", 422)
     if changes.get("estado") in CON_DESPACHO and not (changes.get("finalizado") or old.get("finalizado")):
         changes["finalizado"] = hoy
     if changes.get("finalizado") and not (changes.get("fecha_despacho") or old["fecha_despacho"]):
@@ -113,8 +119,10 @@ def calcular(old: dict, changes: dict) -> dict:
         if antes and not ahora:        # la solución ya no necesita aprobación (p. ej. sustituto oficial o Miami)
             if changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente":
                 changes["aprobacion_kam"] = "No requiere"
-            if changes.get("estado", old["estado"]) in ("En autorización", APROBADO):
+            if changes.get("estado", old["estado"]) in ("En autorización", APROBADO, *ESTADOS_FG):
                 changes["estado"] = "En gestión"
+        if ahora and ahora != "FG" and changes.get("estado", old["estado"]) in ESTADOS_FG:
+            changes["estado"] = APROBADO      # dejó de ser FG: ya no hay equipo por comprar
     if changes.get("estado") == "En autorización" and "aprobacion_kam" not in changes:
         changes["aprobacion_kam"] = "Pendiente"
     if "aprobacion_kam" in changes and changes["aprobacion_kam"] != old["aprobacion_kam"]:
@@ -137,7 +145,7 @@ def calcular(old: dict, changes: dict) -> dict:
     if acm != old["aprobacion_kam"]:
         if acm == "Aprobada" and estado == old["estado"] and estado in ("Nuevo", "En gestión", "En cotización", "En autorización"):
             changes["estado"] = APROBADO
-        elif acm != "Aprobada" and estado == APROBADO:
+        elif acm != "Aprobada" and estado in (APROBADO, *ESTADOS_FG):
             changes["estado"] = "En autorización" if acm == "Pendiente" else "En gestión"
     if changes.get("estado") == "En cotización" and old["estado"] != "En cotización":
         changes["cotizacion_desde"] = hoy

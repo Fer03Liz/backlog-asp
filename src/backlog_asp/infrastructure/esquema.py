@@ -104,7 +104,7 @@ TABLAS = {
         fecha_tienda {D}, fecha_tienda_tipo {T}, opcion {T}, eta_apple {D}, llegada_estimada {D}, llegada_fuente {T},
         despacho_posible {D}, fecha_recepcion {D}, fecha_despacho {D}, novedad_despacho {TX}, limite_fr {D},
         dias_limite INT, edad INT, nivel NVARCHAR(10), alertas INT, alertas_texto {TX}, prioridad INT, super_asp INT,
-        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL, finalizado {D}""",
+        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL, finalizado {D}, eta_ingram {D}""",
     # Contactos de correo de cada tienda (Para o CC); se suman al correo del archivo de tiendas.
     "contactos": f"""id INT IDENTITY(1,1) PRIMARY KEY, ship_to {K} NOT NULL, nombre {T}, cargo {T},
         email NVARCHAR(254) NOT NULL, tipo NVARCHAR(10) NOT NULL DEFAULT 'Para' CHECK(tipo IN ('Para','CC')),
@@ -160,6 +160,7 @@ MIGRACIONES: list = [
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),
     ("caso_calculado", "finalizado", D),
+    ("caso_calculado", "eta_ingram", D),                  # la ETA que se comunica: nunca queda en el pasado
     ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.

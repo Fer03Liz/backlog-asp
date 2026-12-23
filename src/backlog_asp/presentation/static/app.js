@@ -357,8 +357,8 @@ function filaCaso(c) {
     letreros(c).filter((l) => !l.apagado).map((l) => h('span', { class: `sello ${l.tipo}`, title: l.detalle }, l.titulo))),
   h('td', {}, h('span', { class: `etiqueta${c.option_short === 'OH' ? ' oh' : ''}` }, c.option_short),
     c.compra_miami ? h('span', { class: 'sub' }, `Miami comprada ${fecha(c.compra_miami.fecha_compra)}`) : null),
-  h('td', { class: 'fecha' }, fecha(c.eta_jenny),
-  h('span', { class: `sub${dias !== null && dias < 0 ? ' dias-neg' : ''}` }, dias === null ? '' : dias === 0 ? 'hoy' : dias > 0 ? `en ${dias} d` : `hace ${-dias} d`)),
+  h('td', { class: 'fecha' }, fecha(c.eta_ingram || c.eta_jenny),
+  c.eta_ingram ? h('span', { class: `sub${dias !== null && dias < 0 ? ' dias-neg' : ''}`, title: 'Fecha original de Apple' }, c.eta_jenny ? `Apple ${fecha(c.eta_jenny)}${dias < 0 ? ' (vencida)' : ''}` : 'Apple sin fecha') : null),
   h('td', {}, carril(c)),
   h('td', { class: 'fecha c-despacho' }, fecha(c.despacho_posible), h('span', { class: 'sub' }, c.finalizado ? 'despachado' : c.despacho_comprometido ? 'comprometido' : c.llegada_fuente)),
   h('td', { class: 'num c-edad' }, c.edad ?? '—', c.edad_despacho !== null ? h('span', { class: 'sub' }, `${c.edad_despacho} al desp.`) : null),
@@ -402,7 +402,7 @@ function pintarTabla() {
   }
   marco.append(h('table', {},
     h('thead', {}, h('tr', {}, puedeEditar() ? casillaTodos(lista) : null, h('th', {}, ''), h('th', {}, 'Caso'), h('th', {}, 'Tienda'), h('th', {}, 'Parte'),
-      h('th', {}, 'Solución'), h('th', {}, 'ETA Apple'), h('th', { title: 'Tres semanas: 4 días atrás y 17 adelante' }, 'Carril'),
+      h('th', {}, 'Solución'), h('th', {}, 'ETA Ingram'), h('th', { title: 'Tres semanas: 4 días atrás y 17 adelante' }, 'Carril'),
       h('th', { class: 'c-despacho' }, 'Despacho'), h('th', { class: 'num c-edad' }, 'Edad'), h('th', {}, 'Estado'), h('th', { class: 'num c-precio' }, 'Precio'))),
     tbody));
   if (!lista.length) marco.append(h('div', { class: 'vacio' }, 'Ningún caso coincide con los filtros.'));
@@ -578,7 +578,8 @@ async function abrirDetalle(key) {
 
   const g = {};
   const campo = (label, el, ancho) => h('label', { class: `campo${ancho ? ' ancho' : ''}` }, label, el);
-  g.estado = h('select', {}, S.me.estados.map((e) => h('option', { value: e, selected: e === c.estado }, e)));
+  const soloFG = ['Esperando compra', 'Compra enviada'];      // pasos de compra: solo un FG
+  g.estado = h('select', {}, S.me.estados.filter((e) => !soloFG.includes(e) || c.aprobacion_cliente === 'FG' || e === c.estado).map((e) => h('option', { value: e, selected: e === c.estado }, e)));
   g.responsable = h('input', { value: c.responsable || '', maxlength: 80 });
   g.fecha_recepcion = h('input', { type: 'date', value: c.fecha_recepcion || '' });
   g.fecha_despacho = h('input', { type: 'date', value: c.fecha_despacho || '' });
@@ -691,8 +692,9 @@ async function abrirDetalle(key) {
   }
 
   panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Fechas'), h('dl', { class: 'datos' },
+    c.eta_ingram ? dato('ETA Ingram (siempre a futuro)', fechaLarga(c.eta_ingram)) : null,
     dato('ETA de Apple', fechaLarga(c.eta_jenny), c.eta_changes ? ` (inicial ${fechaLarga(c.eta_first)}, ${c.eta_changes} cambio${c.eta_changes > 1 ? 's' : ''})` : ''),
-    dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente})`),
+    dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente}${c.llegada_vencida ? `; debía llegar el ${fechaLarga(c.llegada_vencida)}` : ''})`),
     dato(c.finalizado ? 'Despachado' : c.despacho_comprometido ? 'Despacho comprometido' : 'Despacho posible', fechaLarga(c.despacho_posible)),
     dato('Límite (ETA + tolerancia)', fechaLarga(c.limite_fr)),
     dato('Meta de cumplimiento (primera ETA)', fechaLarga(c.eta_first || c.eta_jenny)),

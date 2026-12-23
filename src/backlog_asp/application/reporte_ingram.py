@@ -75,6 +75,10 @@ def estado_ingram(c) -> str:
         if reemplazo == "FG":
             if not aprobado:
                 return "Quoting"
+            if c.get("estado") == "Esperando compra":             # aprobado, pero el equipo aún no se compra
+                return "New Line in Progress"
+            if c.get("estado") == "Compra enviada":
+                return "FG in Transit"
             return "FG in Transit" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
         if not aprobado:
             return "Other"                                        # espera a la ACM
@@ -105,6 +109,8 @@ def razon_retraso(c, estado, nueva, inicial) -> str | None:
         return "Delay Quote"
     if estado == "Waiting Customer Confirmation":
         return "Delay Customer Confirmation"
+    if c.get("pedida_apple") and not c.get("compra_miami") and c.get("option_jenny") != "OH":
+        return "Delay Shipping Apple"                             # pedida a Apple y sin despachar: el atraso es de Apple
     if estado == "In Transit to Miami" or (c.get("compra_miami") or {}).get("proveedor") == CEVA or c.get("option_jenny") in ("Miami", "OH"):
         return "No Inventory"
     evento = (c.get("kgb_evento") or "").lower()

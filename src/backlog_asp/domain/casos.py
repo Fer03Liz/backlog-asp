@@ -4,9 +4,11 @@
 llegadas de guías, compras en Miami, inventario asignado y parámetros.
 """
 import json
+import re
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
+from .catalogos import ESTADOS_FG
 from .partes import es_unidad_completa, APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color, es_logic_board, color_distinto
 
 
@@ -46,6 +48,7 @@ def nivel_de(alerts) -> str:
 CEVA = "CEVA Colombia"
 
 
+USA_SUSTITUTO = re.compile(r"\buse\s+(the\s+)?substitute", re.I)      # comentario de Apple: «Use substitute part 661-…»
 POSIBLE_MISS, SIN_FALTANTE = "Posible Miss", "Sin faltante"    # resultados de motivo_auto que no son un motivo
 
 
@@ -242,6 +245,10 @@ def enrich(c: dict, ctx) -> dict:
         llegada, fuente = eta, "ETA Apple"
     else:
         llegada, fuente = None, "Sin fecha"
+    # Una llegada que ya pasó sin recepción no sirve como fecha: lo más pronto que puede llegar es hoy (o el próximo día hábil)
+    llegada_vencida = None
+    if pending and llegada and llegada < t and fuente in ("KGB (guía)", "Compra CEVA", "Compra Miami", "ETA Apple"):
+        llegada_vencida, llegada = llegada, cal.first_business_from(t)
 
     vigente = bool(pending and comprometida and comprometida >= t)
     if shipped:
@@ -301,8 +308,8 @@ def enrich(c: dict, ctx) -> dict:
         if guia_reportar:
             alerts.append(_alert("GUIA_POR_REPORTAR", "ambar", f"Reportar la guía {guia_reportar['guia']} a {guia_reportar['destino']}: "
                                  f"{guia_reportar['motivo']} (EDD {fmt(d(guia_reportar['edd']))})."))
-        if llegada and fuente in ("KGB (guía)", "ETA Apple") and opt in ("In Transit", "Miami") and llegada < t:
-            alerts.append(_alert("SIN_RECEPCION", "ambar", f"Debió llegar el {fmt(llegada)} y no hay recepción registrada."))
+        if llegada_vencida and fuente in ("KGB (guía)", "ETA Apple") and opt in ("In Transit", "Miami"):
+            alerts.append(_alert("SIN_RECEPCION", "ambar", f"Debió llegar el {fmt(llegada_vencida)} y no hay recepción registrada."))
         if opt == "Miami" and not compra and part_ref and part_ref["qty"] > 0:
             alerts.append(_alert("POSIBLE_DOBLE_COMPRA", "ambar",
                                  f"Esta parte (o su sustituto) viene en el KGB: {int(part_ref['qty'])} unid., primera llegada {fmt(d(part_ref['edd']))}."))
@@ -360,23 +367,36 @@ def enrich(c: dict, ctx) -> dict:
     motivo_sugerido, motivo_razon, posible_miss = None, None, False
     if pending:
         parte = (c.get("assembly") or "").upper()
-        nivel_tsl = ctx.tsl.get(parte, ctx.tsl.get(pnorm, 0))
+        # Una variante sin nivel propio usa el TSL de su primario en el listado oficial de sustitutos
+        nivel_tsl = ctx.tsl.get(parte) or ctx.tsl.get(pnorm) or max(
+            (ctx.tsl.get(p, 0) for p in getattr(ctx, "primarios", {}).get(pnorm, ())), default=0)
         clase = ctx.abc.get(parte) or ctx.abc.get(pnorm)
         grupo = [pnorm, *(x["norm"] for x in oficiales)]        # la parte y sus sustitutos oficiales
         en_mano = sum(int(ctx.inv_por_parte.get(n, 0) or 0) for n in grupo)
         datos = f"TSL {nivel_tsl:g}, clase {clase or 'sin dato'}"
-        if ctx.tsl and ctx.inv_fecha and en_mano:
-            motivo_razon = f"Hay {en_mano} unid. en inventario (parte o sustituto): no es un faltante ({datos})."
+        # Solo cubre el faltante la unidad que le tocó a este caso: la misma unidad no tapa a todos los que piden la parte.
+        # Una unidad reservada como reemplazo (WUR, Upgrade, FG) tampoco: la parte pedida sí faltó.
+        cubierto = bool(inv and inv.get("via") != "reserva")
+        if en_mano and not cubierto:
+            datos += f", {en_mano} unid. en inventario ya asignadas a otros casos"
+        # «Ship Backlog» = Apple aún no la despacha: está pedida, pero no viene en camino
+        en_ruta = any(n in ctx.partes_en_camino for n in grupo)
+        if ctx.tsl and ctx.inv_fecha and cubierto:
+            motivo_razon = f"Tiene unidad en inventario (parte o sustituto): no es un faltante ({datos})."
+        elif USA_SUSTITUTO.search(c.get("comments_jenny") or ""):
+            viene = opt == "In Transit" or match in ("guia_parte", "guia_sustituto") or en_ruta
+            motivo_sugerido = "Logistics / Apple transportation" if viene else "Systems / Parts substitution"
+            motivo_razon = "Apple indica usar un sustituto" + (" y sigue en tránsito." if viene else ".")
         elif ctx.tsl and ctx.inv_fecha and nivel_tsl > 0:
-            pedida = any(n in ctx.oo_pedidas or n in ctx.kgb_by_part for n in grupo)
+            pedida = en_ruta or bool(compra) or any(n in ctx.oo_pedidas or n in ctx.kgb_by_part for n in grupo)
             if ctx.oo_fecha and ctx.kgb_date and not pedida:
                 posible_miss = True
                 motivo_razon = f"Posible Miss: {datos}, sin unidades y no aparece en Open Orders ni en tránsito."
             else:
                 # Si ya viene en camino (guía o KGB) el faltante es de transporte de Apple; si no, Apple no tiene inventario
-                en_camino = opt == "In Transit" or match in ("guia_parte", "guia_sustituto") or any(n in ctx.kgb_by_part for n in grupo)
+                en_camino = opt == "In Transit" or match in ("guia_parte", "guia_sustituto") or en_ruta
                 motivo_sugerido = "Logistics / Apple transportation" if en_camino else "No inventory / No inventory"
-                motivo_razon = (f"Sin unidades y {datos}; " + ("viene en Open Orders o en tránsito." if pedida
+                motivo_razon = (f"Sin unidades y {datos}; " + ("viene en tránsito." if en_camino else "pedida, pero aún no sale del proveedor." if pedida
                                 else "falta cargar Open Orders o KGB para descartar un Miss."))
         elif ctx.tsl and ctx.inv_fecha:
             motivo_sugerido = "Demand_Increased / TSL=0"
@@ -438,6 +458,10 @@ def enrich(c: dict, ctx) -> dict:
         "dias_limite": dias_limite,
         "llegada": iso(llegada),
         "llegada_fuente": fuente,
+        "llegada_vencida": iso(llegada_vencida),        # la fecha que se incumplió (la de arriba ya está corrida a futuro)
+        # Pedida a Apple y sin salir (Open Orders o «Ship Backlog»): el atraso es de Apple
+        "pedida_apple": bool(pending and not inv and not received and pnorm not in ctx.partes_en_camino
+                             and (pnorm in ctx.oo_pedidas or pnorm in ctx.kgb_by_part)),
         "despacho_posible": iso(despacho),
         "fecha_cliente": iso(fecha_cliente),
         "fecha_resolucion": iso(shipped or despacho),   # Backlog diario del SOW: despacho real o, si falta, el despacho posible
@@ -486,7 +510,7 @@ def enrich(c: dict, ctx) -> dict:
 
 
 # ---------------------------------------------------------------- vista de la tienda
-EN_GESTION = {"En gestión", "En cotización", "En autorización", "Aprobado", "En tránsito por Miami", "Sin solución"}
+EN_GESTION = {"En gestión", "En cotización", "En autorización", "Aprobado", *ESTADOS_FG, "En tránsito por Miami", "Sin solución"}
 
 
 def estado_tienda(c: dict, hoy: str):

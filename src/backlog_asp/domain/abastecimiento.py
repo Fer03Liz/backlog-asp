@@ -29,6 +29,35 @@ def date_from_name(name: str):
         return None
 
 
+_MES_ES = {m: i for i, m in enumerate(("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+                                       "octubre", "noviembre", "diciembre"), start=1)}
+
+
+def fecha_archivo(name: str, hoy: date):
+    """Fecha de un archivo con nombre en español: «inv 16-12-2026» (día primero), «Colombia_OnHand_20261214182804» u
+    «ONHAND-DICIEMBRE23» (sin año: el más reciente que no sea futuro). None si no la trae."""
+    def valida(y, m, dd, futura=False):
+        try:
+            f = date(int(y), int(m), int(dd))
+        except ValueError:
+            return None
+        return f if futura or f <= hoy else None
+
+    if m := re.search(r"(20\d{2})[_\-.](\d{2})[_\-.](\d{2})", name):
+        f = valida(*m.groups(), futura=True)
+    elif m := re.search(r"(?<!\d)(\d{1,2})[_\-.](\d{1,2})[_\-.](20\d{2})", name):
+        a, b, y = m.groups()
+        f = valida(y, b, a) or valida(y, a, b)
+    elif m := re.search(r"(?<!\d)(20\d{2})(\d{2})(\d{2})(?:\d{4,6})?(?!\d)", name):
+        f = valida(*m.groups())
+    elif m := re.search(rf"({'|'.join(_MES_ES)})[ _\-]?(\d{{1,2}})(?!\d)", name.lower()):
+        mes = _MES_ES[m.group(1)]
+        f = valida(hoy.year, mes, m.group(2)) or valida(hoy.year - 1, mes, m.group(2))
+    else:
+        f = None
+    return f.isoformat() if f else None
+
+
 def fecha_nombre(name: str):
     """'Colombia-Open Orders Report-Oct.13.2026.xlsx' -> 2026-10-13. Si no, usa el formato de siempre."""
     for m in re.finditer(r"([A-Za-z]{3})[a-z]*[._\- ]?(\d{1,2})[._\-, ]+(20\d{2})", name):

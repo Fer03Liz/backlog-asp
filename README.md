@@ -41,8 +41,8 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 
 ### Estados del caso
 
-`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
-Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
+`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado` → `Esperando compra` → `Compra enviada` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
+`Esperando compra` y `Compra enviada` son solo para un FG que la ACM ya aprobó. Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión`, `Aprobado`, `Esperando compra`, `Compra enviada` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
 sin fecha de despacho registra la de hoy. El campo **Novedad en despacho** (texto libre, 500 caracteres) guarda los inconvenientes del despacho;
 el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se eliminó: el estado de cada caso se comunica a diario por correo.
 
@@ -160,6 +160,8 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 **Fechas del caso.**
 - **Llegada:** la primera que exista, en este orden: recepción registrada, OH, EDD de la guía en el KGB y ETA de Apple.
 - **Despacho posible:** el día hábil siguiente a la llegada. Nunca el mismo día, ni fines de semana ni festivos de Colombia, que se calculan solos (Ley Emiliani y Semana Santa).
+- **ETA Ingram:** la que se comunica (pantalla, correos, reporte a Apple y Power BI). Nunca queda en el pasado: ETA de Apple + el plazo; si venció, el despacho según la guía o la compra vigente; si no hay, N días hábiles desde hoy. La ETA de Apple se conserva como referencia.
+- **Motivo:** una vez puesto no cambia solo. Un caso sin motivo se vuelve a evaluar en cada carga.
 - **Plazo de alertas:** ETA + 2 días (parámetro). Pasado ese día el caso queda en rojo.
 
 **Indicadores.**
