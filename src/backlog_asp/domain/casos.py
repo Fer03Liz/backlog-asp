@@ -486,7 +486,7 @@ def enrich(c: dict, ctx) -> dict:
 
 
 # ---------------------------------------------------------------- vista de la tienda
-EN_GESTION = {"En gestión", "En cotización", "En autorización", "En tránsito por Miami", "Sin solución"}
+EN_GESTION = {"En gestión", "En cotización", "En autorización", "Aprobado", "En tránsito por Miami", "Sin solución"}
 
 
 def estado_tienda(c: dict, hoy: str):

@@ -59,3 +59,49 @@ def test_reemplazo_distingue_pieza_de_unidad():
 
     assert es_pieza("256GB, Logic Board, ROW") and es_pieza("Display, iPhone 17")
     assert not es_pieza("Sage 256GB iPhone 17 ROW CI/AR") and not es_pieza("")
+
+
+def _caso(**extra):
+    return {"propuesta": "WUR", "sku_reemplazo": "661-1", "aprobacion_kam": "Pendiente", "confirmacion_cliente": "Pendiente",
+            "estado": "En autorización", "apple_enviado": None, "css_linea": None, "pns": None, "sap_editado": None, "motivo": None,
+            "option_jenny": None, "fecha_recepcion": None, "fecha_despacho": None, "finalizado": None, "kam_enviado": "2026-12-18", **extra}
+
+
+def test_estado_aprobado_va_a_la_par_de_la_acm():
+    # la ACM aprueba: el caso pasa a Aprobado (el formulario envía también el estado sin tocar)
+    d = calcular(_caso(), {"aprobacion_kam": "Aprobada", "estado": "En autorización"})
+    assert d["estado"]["ahora"] == "Aprobado" and d["kam_respuesta"]["ahora"] and "confirmacion_cliente" not in d
+    # elegir Aprobado registra la aprobación, aunque el formulario envíe la aprobación anterior
+    d = calcular(_caso(), {"estado": "Aprobado", "aprobacion_kam": "Pendiente"})
+    assert d["aprobacion_kam"]["ahora"] == "Aprobada" and d["estado"]["ahora"] == "Aprobado"
+    # un estado elegido a propósito manda, y uno más avanzado no retrocede
+    assert calcular(_caso(), {"aprobacion_kam": "Aprobada", "estado": "Sin solución"})["estado"]["ahora"] == "Sin solución"
+    assert "estado" not in calcular(_caso(estado="Recibido"), {"aprobacion_kam": "Aprobada"})
+
+
+def test_estado_aprobado_se_pierde_si_cambia_lo_aprobado():
+    old = _caso(estado="Aprobado", aprobacion_kam="Aprobada", confirmacion_cliente="Aprobada")
+    assert calcular(old, {"sku_reemplazo": "661-2"})["estado"]["ahora"] == "En autorización"
+    assert calcular(old, {"aprobacion_kam": "Rechazada"})["estado"]["ahora"] == "En gestión"
+    assert calcular(old, {"propuesta": "Miami"})["estado"]["ahora"] == "En gestión"
+    assert calcular(old, {"fecha_recepcion": "2026-12-23"})["estado"]["ahora"] == "Recibido"
+
+
+def test_aprobado_solo_para_reemplazos():
+    import pytest
+    from backlog_asp.domain.errores import GestionError
+    with pytest.raises(GestionError):
+        calcular(_caso(propuesta=None, option_jenny="In Transit", estado="En gestión", aprobacion_kam="No requiere"), {"estado": "Aprobado"})
+    old = _caso(propuesta=None, option_jenny="Substitute Upgrade or/and Color change")
+    assert calcular(old, {"estado": "Aprobado"})["aprobacion_kam"]["ahora"] == "Aprobada"
+
+
+def test_migracion_de_lo_ya_aprobado():
+    import sqlite3
+    from backlog_asp.infrastructure.esquema import migrar_aprobados
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE cases(k, estado, aprobacion_kam, finalizado)")
+    db.executemany("INSERT INTO cases VALUES(?,?,?,NULL)", [(1, "En autorización", "Aprobada"), (2, "En autorización", "Pendiente"), (3, "Recibido", "Aprobada")])
+    for _ in range(2):
+        migrar_aprobados(db.execute)
+    assert [r[0] for r in db.execute("SELECT estado FROM cases ORDER BY k")] == ["Aprobado", "En autorización", "Recibido"]

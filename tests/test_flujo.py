@@ -1251,6 +1251,27 @@ def test_motivo_sugerido_lote_y_participacion(app):
     assert "Participación por motivo" in wb.sheetnames
 
 
+def test_aprobado_en_lote(app):
+    """Aprobar varios a la vez: los WUR, Upgrade o FG pasan a «Aprobado» y lo demás se omite sin frenar el lote."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    assert "Aprobado" in c.get("/api/me").json()["estados"]
+    conn = database.connect()
+    try:
+        a, b = [r["key_notif"] for r in conn.execute("SELECT key_notif FROM cases ORDER BY key_notif")][:2]
+        conn.execute("UPDATE cases SET source_status='abierto', finalizado=NULL, fecha_despacho=NULL WHERE key_notif IN (?,?)", (a, b))
+        conn.execute("UPDATE cases SET option_jenny='WUR', propuesta=NULL, estado='En autorización', aprobacion_kam='Pendiente' WHERE key_notif=?", (a,))
+        conn.execute("UPDATE cases SET option_jenny='In Transit', propuesta=NULL, estado='En gestión', aprobacion_kam='No requiere' WHERE key_notif=?", (b,))
+        conn.commit()
+    finally:
+        conn.close()
+    r = c.post("/api/lote/vista-previa", json={"keys": [a, b], "cambios": {"estado": "Aprobado"}}, headers=H)
+    assert r.status_code == 200 and r.json()["con_cambios"] == 1 and any(o["key"] == b for o in r.json()["omitidos"])
+    assert c.patch(f"/api/cases/{a}", json={"estado": "Aprobado"}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{a}").json()["caso"]
+    assert caso["estado"] == "Aprobado" and caso["aprobacion_kam"] == "Aprobada"
+    assert c.patch(f"/api/cases/{b}", json={"estado": "Aprobado"}, headers=H).status_code == 422
+
+
 def test_reglas_acm_logic_board(app):
     """Observaciones de la ACM (11-dic): descripción del número de parte, WUR del mismo color y FG distinto de WUR."""
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
