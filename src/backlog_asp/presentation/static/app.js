@@ -1172,13 +1172,20 @@ function pintarVistaReporte(rep) {
     } finally { boton.disabled = false; }
   });
   const boton = h('button', { class: 'btn', type: 'button', onclick: () => bajar(boton) }, 'Descargar Excel');
+  const bajarParticipacion = intentar(async () => {
+    const r = await api('GET', '/api/reportes/backlog/participacion', undefined, true);
+    const nombre = (r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/);
+    descargar(await r.blob(), nombre ? nombre[1] : 'Participacion_por_motivo.xlsx');
+    aviso('Participación por motivo descargada (uso interno).');
+  });
   vaciar(caja).append(h('div', { class: 'panel' },
     h('h2', {}, `Vista previa: ${rep.nombre}`),
     h('p', {}, `${periodo} · ${rep.total} líneas · ${fuentes || 'sin archivos cargados'}`),
     rep.advertencias.length ? h('div', {}, h('p', { class: 'resumen' }, h('b', {}, 'Revise antes de enviar')),
       rep.advertencias.map((a) => h('div', { class: 'alerta ambar' }, a))) : h('div', { class: 'alerta info' }, 'Sin advertencias.'),
     h('div', { class: 'acciones' }, boton, h('button', { class: 'btn sec', type: 'button', onclick: () => { R.vista = null; vaciar(caja); } }, 'Cerrar vista previa')),
-    rep.resumen && rep.resumen.length ? h('div', {}, h('p', { class: 'resumen' }, h('b', {}, 'Participación por motivo')),
+    rep.resumen && rep.resumen.length ? h('div', {}, h('p', { class: 'resumen' }, h('b', {}, 'Participación por motivo'), ' (interno: no va en el Excel para Apple) ',
+      rep.id === 'backlog' ? h('button', { class: 'btn sec', type: 'button', onclick: () => bajarParticipacion() }, 'Descargar participación') : null),
       h('table', { class: 'mini' }, h('thead', {}, h('tr', {}, ['Motivo', 'Categoría Apple', 'Líneas', '%'].map((x) => h('th', {}, x)))),
         h('tbody', {}, rep.resumen.map((f) => h('tr', {}, h('td', {}, f['Reason detail']), h('td', {}, f.Reason),
           h('td', { class: 'num' }, f.Lines), h('td', { class: 'num' }, pct1(f.Share * 100))))))) : null,

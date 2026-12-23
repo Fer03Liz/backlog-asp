@@ -1248,7 +1248,9 @@ def test_motivo_sugerido_lote_y_participacion(app):
     assert sum(f["Lines"] for f in rep["resumen"]) == rep["total"] and abs(sum(f["Share"] for f in rep["resumen"]) - 1) < 1e-9
     import openpyxl
     wb = openpyxl.load_workbook(io.BytesIO(c.get("/api/reportes/backlog/excel").content))
-    assert "Participación por motivo" in wb.sheetnames
+    assert wb.sheetnames == ["Summary & Instructions", "Backlog"]
+    r = c.get("/api/reportes/backlog/participacion")
+    assert r.status_code == 200 and openpyxl.load_workbook(io.BytesIO(r.content)).sheetnames == ["Participación por motivo"]
 
 
 def test_reglas_acm_logic_board(app):
