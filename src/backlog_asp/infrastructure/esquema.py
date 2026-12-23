@@ -240,6 +240,12 @@ def migrar_finalizados(ejecutar, hoy: str) -> None:
              "WHERE finalizado IS NULL AND estado IN ('Despachado','Entregado')", ("En gestión", "Recibido"))
 
 
+def migrar_aprobados(ejecutar) -> None:
+    """Estado «Aprobado» (23-dic-2026): lo que la ACM ya aprobó y seguía «En autorización» pasa a «Aprobado». Idempotente."""
+    ejecutar("UPDATE cases SET estado=? WHERE estado=? AND aprobacion_kam=? AND finalizado IS NULL",
+             ("Aprobado", "En autorización", "Aprobada"))
+
+
 def sembrar_soldto(ejecutar, hoy: str) -> None:
     """Los soldto de Ingram (con su SAP ID) que aún no estén: lo que se edite en la pantalla no se pisa. Idempotente."""
     from ..domain.soldto import MAESTRO
@@ -264,6 +270,7 @@ def init_db(conn) -> None:
         conn.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
     migrar_motivos(conn.execute, datetime.now().isoformat(timespec="seconds"))
     migrar_finalizados(conn.execute, today().isoformat())
+    migrar_aprobados(conn.execute)
     sembrar_soldto(conn.execute, today().isoformat())
     conn.commit()
     for sql in _triggers(s):

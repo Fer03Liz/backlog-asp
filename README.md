@@ -41,7 +41,7 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 
 ### Estados del caso
 
-`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
+`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
 Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
 sin fecha de despacho registra la de hoy. El campo **Novedad en despacho** (texto libre, 500 caracteres) guarda los inconvenientes del despacho;
 el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se eliminó: el estado de cada caso se comunica a diario por correo.
