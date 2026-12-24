@@ -2,7 +2,7 @@
 from datetime import date
 
 from .calendario import Calendar, iso, today
-from .catalogos import APROBACION_KAM, CAUSAS_ETA, ESTADOS, ESTADOS_FG, ETA_ADELANTADA, ETA_OTRA, MOTIVOS, PROPUESTAS, TIPOS_UPGRADE
+from .catalogos import APROBACION_KAM, CAUSAS_ETA, ESTADOS, ESTADOS_FG, ETA_ADELANTADA, MOTIVOS, PROPUESTAS, TIPOS_UPGRADE
 from .partes import APRUEBA_CLIENTE as REEMPLAZOS, solucion_con_aprobacion
 from .errores import GestionError
 
@@ -85,8 +85,6 @@ def protegidas_bloqueadas(user, old: dict, changes: dict) -> list:
 def _eta_ingram(old: dict, changes: dict) -> None:
     """La fecha de despacho que pone una persona es la nueva ETA Ingram: no puede ser pasada y, si la atrasa, lleva su causa."""
     causa, detalle = changes.pop("eta_causa", None), changes.pop("eta_detalle", None)
-    if causa == ETA_OTRA and not detalle:
-        raise GestionError("Explique en el detalle por qué cambió la ETA.", 422)
     nueva = changes.get("fecha_despacho")
     if nueva and nueva != old.get("fecha_despacho") and not (changes.get("finalizado") or old.get("finalizado")):
         if nueva < today().isoformat():

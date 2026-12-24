@@ -11,12 +11,12 @@ from datetime import timedelta
 
 from ..domain.calendario import today
 from ..domain.casos import POSIBLE_MISS
-from ..domain.catalogos import CAUSAS_ETA, ETA_OTRA
+from ..domain.catalogos import CAUSAS_ETA
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain import sustitutos as sustitutos_oficiales
 from ..domain.partes import PART_RE, color_distinto, es_logic_board, es_pieza, es_unidad_completa, leer_equipo, norm_part, solucion_con_aprobacion
-from . import bloqueos, contexto, correos_apple, guias_reportar, reemplazos
+from . import bloqueos, contexto, correos_apple, eta, guias_reportar, reemplazos
 from .acceso import APROBADORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
@@ -252,6 +252,13 @@ def reabrir(conn, user, key: str) -> None:
 
 
 # ---------------------------------------------------------------- solicitudes de cambio de fecha
+def _causa_del_caso(conn, key: str) -> str:
+    """Causa que sugiere el punto en que va el caso: para las solicitudes que se pidieron sin elegir una."""
+    ctx = contexto.Context(conn)
+    row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
+    return eta.causa_sugerida(contexto.enrich(dict(row), ctx), ctx)[0]
+
+
 def solicitar(conn, user, key: str, campo: str, valor_nuevo, motivo: str, causa: str = None) -> int:
     if causa and causa not in CAUSAS_ETA:
         raise GestionError("Causa del cambio de ETA no válida.", 422)
@@ -272,6 +279,8 @@ def solicitar(conn, user, key: str, campo: str, valor_nuevo, motivo: str, causa:
         raise GestionError("La fecha nueva es igual a la actual.", 422)
     if len(motivo) < 10:
         raise GestionError("Explique el motivo del cambio (al menos 10 caracteres).", 422)
+    if campo == "fecha_despacho" and nuevo and nuevo > (row[0]["eta_ingram"] or actual) and not causa:
+        raise GestionError("Indique la causa del cambio de la ETA.", 422)
     bloqueos.exigir(conn, user, key)
     if pendiente:
         raise GestionError("Ya hay una solicitud pendiente para esta fecha.", 409)
@@ -313,7 +322,8 @@ def resolver(conn, admin, sid: int, aprobar: bool, respuesta: str) -> None:
         old = dict(conn.execute("SELECT * FROM cases WHERE key_notif=?", (s["key_notif"],)).fetchone())
         diff = {s["campo"]: {"antes": old[s["campo"]], "ahora": s["valor_nuevo"]}} if old[s["campo"]] != s["valor_nuevo"] else {}
         if diff and s["campo"] == "fecha_despacho" and s["valor_nuevo"]:       # la ETA Ingram cambia con su justificación
-            diff = calcular(old, {"fecha_despacho": s["valor_nuevo"], "eta_causa": s["causa"] or ETA_OTRA, "eta_detalle": s["motivo"]})
+            causa = s["causa"] if s["causa"] in CAUSAS_ETA else _causa_del_caso(conn, s["key_notif"])   # solicitudes sin causa
+            diff = calcular(old, {"fecha_despacho": s["valor_nuevo"], "eta_causa": causa, "eta_detalle": s["motivo"]})
         guardar(conn, admin, s["key_notif"], diff, f"solicitud #{sid} de {s['solicitado_por']}: {s['motivo'][:120]}")
     conn.defer("UPDATE solicitudes_fecha SET estado=?, resuelto_por=?, resuelto_at=?, respuesta=? WHERE id=?",
                ("Aprobada" if aprobar else "Rechazada", admin["username"], now_iso(), respuesta, sid))

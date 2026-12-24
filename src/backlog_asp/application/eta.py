@@ -1,8 +1,12 @@
 """ETA Ingram: la fecha que se comunica a Apple, a las tiendas y en pantalla.
 
 - Toda línea pendiente tiene una, siempre hoy o después y en día hábil.
-- Queda fija en `cases.eta_ingram`: no se corre sola cada día. Solo cambia si venció, si la guía llega después de lo prometido
-  o si una persona cambia la fecha de despacho.
+- Queda fija en `cases.eta_ingram`: no se corre sola cada día. Solo cambia si venció, si ya es para hoy o mañana y la pieza no
+  está en Ingram (no alcanza a salir), si el tránsito movió la entrega o si una persona cambia la fecha de despacho. La que
+  coincide con la de Apple y la que puso una persona se respetan hasta que vencen.
+- Tránsito: cuando la pieza viene en una guía, la ETA es el día hábil siguiente a la entrega (EDD del KGB). `cases.eta_edd`
+  guarda la entrega con la que se calculó; si el KGB trae otra, la ETA se mueve sola, hacia adelante o hacia atrás. Una fecha
+  puesta por una persona solo se mueve si la pieza ya no alcanza a llegar.
 - Todo cambio lleva su causa (`eta_causa`, catálogo CAUSAS_ETA). Cuando la fecha la mueve el sistema, la causa sale del punto en
   que va el caso y la persona la puede corregir; cuando la atrasa una persona, es obligatoria.
 """
@@ -13,6 +17,10 @@ from ..domain.casos import CEVA
 from ..domain.catalogos import ETA_ADELANTADA
 from .auditoria import audit
 from .correos import grupo_tienda, parametros_tienda
+
+TRANSITO, CEVA_TARDE, COMPRA, INGRAM, APROBACION, SIN_STOCK = (
+    "El tránsito movió la entrega", "CEVA se demoró en entregar", "La compra se demoró", "Ingram se demoró en despachar",
+    "Aprobación o cotización pendiente", "Sin inventario, en busca de solución")
 
 SIN_CAMBIO = (None, "", "Mantener", "In Transit")
 SISTEMA = {"id": None, "username": "sistema"}
@@ -68,7 +76,7 @@ def _nueva(c, ctx, transito, horizonte) -> tuple:
     else:
         f, tipo = _estimada(c, ctx)
     piso = _piso(c, ctx)
-    if piso and piso > f:
+    if piso and (piso > f or tipo != "comprometida"):                # lo que viene en una guía sale al día hábil siguiente
         f, tipo = piso, "transito"
     f = ctx.cal.first_business_from(max(f, ctx.today))
     if tipo != "comprometida" and iso(f) != c.get("eta_jenny"):      # si no es la fecha de Apple, nunca hoy ni mañana
@@ -80,40 +88,40 @@ def causa_sugerida(c, ctx) -> tuple:
     """(causa, detalle) del atraso según el punto en que va el caso."""
     if c.get("aprobacion_cliente"):
         if c.get("estado") == "En cotización":
-            return "La cotización se demoró", None
+            return APROBACION, "Cotización pendiente."
         if c.get("aprobacion_kam") != "Aprobada":
-            return "La ACM se demoró en aprobar", None
+            return APROBACION, "La ACM no ha aprobado."
         if c.get("confirmacion_cliente") == "Pendiente":
-            return "El cliente se demoró en confirmar", None
+            return APROBACION, "El cliente no ha confirmado."
         if c.get("apple_enviado") and not c.get("css_linea"):
-            return "ALAC se demoró en responder", f"Correo a ALAC del {fmt(d(c['apple_enviado']))}, sin respuesta."
+            return APROBACION, f"Correo a ALAC del {fmt(d(c['apple_enviado']))}, sin respuesta."
     compra = c.get("compra_miami") or {}
     if compra:
-        return ("CEVA se demoró en despachar", None) if compra.get("proveedor") == CEVA else ("Miami se demoró en despachar", None)
+        return (CEVA_TARDE, None) if compra.get("proveedor") == CEVA else (TRANSITO, "Miami no ha entregado.")
     if en_bodega(c):
-        return "Ingram se demoró en despachar", None
+        return INGRAM, None
     sol = _solucion(c)
     if sol in ("FG", "OH", "CEVA Colombia"):
-        return "La compra se demoró", None
-    if sol == "Miami":
-        return "Miami se demoró en despachar", None
+        return COMPRA, None
     evento = (c.get("kgb_evento") or "").lower()
     if "custom" in evento or "aduana" in evento:
-        return "Demora en aduana", None
+        return TRANSITO, "Demora en aduana."
     if _piso(c, ctx):
-        return "La guía llega después de lo previsto", f"Llegada según el KGB: {fmt(d(c['kgb_edd']))}."
-    if c.get("option_jenny") in ("To be Defined", "Refund"):
-        return "Apple no ha definido la solución", None
+        return TRANSITO, f"Entrega según el KGB: {fmt(d(c['kgb_edd']))}."
+    if sol == "Refund":
+        return APROBACION, "Reembolso pendiente de cierre."
+    if sol in ("Miami", "To be Defined"):
+        return SIN_STOCK, None
     if c.get("pedida_apple") or sol == "In Transit":
-        return "Apple se demoró en despachar", None
-    return "Ingram se demoró en despachar" if sol == "Sustituto" else "La compra se demoró", None
+        return TRANSITO, None
+    return (INGRAM if sol == "Sustituto" else COMPRA), None
 
 
 def con_eta(casos: list, ctx) -> list:
     """Deja en cada caso `eta_ingram` y `eta_tipo`. Si la prometida ya no sirve, pone la nueva con su causa y marca
     `eta_por_guardar` (la fecha que había) para que `guardar` la escriba."""
     transito, horizonte = parametros_tienda(ctx)
-    hoy = iso(ctx.today)
+    hoy, manana = iso(ctx.today), iso(ctx.today + timedelta(days=1))
     for c in casos:
         if not c["pendiente"]:
             c["eta_tipo"] = None
@@ -122,19 +130,29 @@ def con_eta(casos: list, ctx) -> list:
         nueva, tipo = _nueva(c, ctx, transito, horizonte)
         nueva = iso(nueva)
         piso = _piso(c, ctx)
-        if (guardada and guardada >= hoy and ctx.cal.is_business(d(guardada))
-                and (c.get("eta_manual") or not piso or d(guardada) >= piso)):
+        edd = c["kgb_edd"][:10] if piso else c.get("eta_edd")        # sin guía vigente se conserva la última entrega conocida
+        movida = bool(piso) and edd != c.get("eta_edd")
+        no_llega = bool(piso and guardada and d(guardada) < piso)
+        no_sale = bool(guardada) and guardada <= manana and guardada != (c.get("eta_jenny") or "")[:10] and not c.get("eta_manual") and not en_bodega(c)
+        vence = not guardada or guardada < hoy or no_sale or not ctx.cal.is_business(d(guardada))
+        cambia = vence or (no_llega and (movida or not c.get("eta_manual"))) or (movida and not c.get("eta_manual"))
+        if not cambia or (guardada == nueva and not movida):
             c["eta_tipo"] = "comprometida" if guardada == c.get("fecha_despacho") else tipo
+            if movida:
+                c.update(eta_edd=edd, eta_por_guardar=guardada)
             continue
-        antes = guardada or c.get("fecha_despacho") or c.get("fecha_comunicada")
-        c.update(eta_ingram=nueva, eta_tipo=tipo, eta_por_guardar=guardada or "", eta_manual=0)
+        antes, entrega = guardada or c.get("fecha_despacho") or c.get("fecha_comunicada"), c.get("eta_edd")
+        c.update(eta_ingram=nueva, eta_tipo=tipo, eta_por_guardar=guardada or "", eta_manual=0, eta_edd=edd)
         if antes and antes != nueva:
-            causa, detalle = causa_sugerida(c, ctx) if nueva > antes else (ETA_ADELANTADA, None)
+            if movida and entrega and not vence:
+                causa, detalle = TRANSITO, f"El KGB pasó la entrega del {fmt(d(entrega))} al {fmt(d(edd))}."
+            else:
+                causa, detalle = causa_sugerida(c, ctx) if nueva > antes else (ETA_ADELANTADA, None)
             c.update(eta_anterior=antes, eta_causa=causa, eta_detalle=detalle, eta_cambio_at=hoy, eta_movida=True)
     return casos
 
 
-CAMPOS = ("eta_ingram", "eta_anterior", "eta_causa", "eta_detalle", "eta_cambio_at", "eta_manual")
+CAMPOS = ("eta_ingram", "eta_anterior", "eta_causa", "eta_detalle", "eta_cambio_at", "eta_manual", "eta_edd")
 
 
 def guardar(conn, casos: list) -> int:

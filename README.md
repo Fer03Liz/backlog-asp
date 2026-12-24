@@ -160,7 +160,8 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 **Fechas del caso.**
 - **Llegada:** la primera que exista, en este orden: recepción registrada, OH, EDD de la guía en el KGB y ETA de Apple.
 - **Despacho posible:** el día hábil siguiente a la llegada. Nunca el mismo día, ni fines de semana ni festivos de Colombia, que se calculan solos (Ley Emiliani y Semana Santa).
-- **ETA Ingram:** la que se comunica (pantalla, correos, reporte a Apple y Power BI). Toda línea abierta tiene una, en día hábil y nunca en el pasado. Queda fija: solo cambia si vence, si la guía llega después de lo prometido o si una persona cambia la fecha de despacho. Todo cambio guarda la fecha anterior y su causa (ALAC, ACM, cliente, compra, CEVA, Miami, Apple, aduana…).
+- **ETA Ingram:** la que se comunica (pantalla, correos, reporte a Apple y Power BI). Toda línea abierta tiene una, en día hábil y nunca en el pasado. Lo que viene en una guía sale el día hábil siguiente a la entrega del KGB: **si el KGB nuevo mueve la entrega, la ETA se mueve sola** (adelante o atrás). Las demás quedan fijas: cambian si vencen, si ya son para hoy o mañana y la pieza no está en Ingram, o si una persona cambia la fecha de despacho. Todo cambio guarda la fecha anterior y su causa.
+- **Causas del cambio de ETA (lista corta, sin «Other»)** y su «ETA Delay Reason» en el reporte a Apple: el tránsito movió la entrega y CEVA se demoró en entregar → *Delay Shipping Apple*; la compra se demoró → *Delay Execution Ingram*; Ingram se demoró en despachar → *Delay Shipping Ingram*; aprobación o cotización pendiente → *Delay Customer Confirmation*; sin inventario, en busca de solución → *No Inventory*.
 - **Motivo:** se define una sola vez y nadie lo edita. Un caso sin motivo se vuelve a evaluar en cada carga.
 - **Plazo de alertas:** ETA + 2 días (parámetro). Pasado ese día el caso queda en rojo.
 

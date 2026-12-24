@@ -494,7 +494,7 @@ def test_ajustes_sow1(app):
     assert r.status_code >= 400 and "menos" in r.text, r.text
     assert c.get("/api/cases").json()["casos"], "los casos siguen ahí tras el rechazo"
 
-    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció
+    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció; en tránsito, la del KGB
     por_ref = {f"Notificación {x['notifctn']}-{int(x['line_item'] or 0):02d}": x for x in casos}
     vistas = 0
     for g in ca.get("/api/emails").json()["grupos"]:
@@ -505,6 +505,9 @@ def test_ajustes_sow1(app):
             lim = d(x["limite_fr"])
             if lim and lim >= HOY:
                 habil = Calendar().first_business_from(lim)      # un plazo que cae en fin de semana o festivo pasa al día hábil
+                edd = d(x["kgb_edd"])
+                if x["option_jenny"] == "In Transit" and x["kgb_match"] in ("guia_parte", "guia_sustituto") and edd and edd >= HOY:
+                    habil = Calendar().next_business_after(edd)  # lo que viene en una guía sigue la entrega del tránsito
                 if habil.isoformat() != x["eta_jenny"]:          # si no es la fecha de Apple, nunca hoy ni mañana
                     habil = max(habil, Calendar().first_business_from(HOY + timedelta(days=2)))
                 assert f"ETA estimada: {fmt(habil)}" in linea, linea

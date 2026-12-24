@@ -72,12 +72,12 @@ def test_estado_de_ingram():
     assert e({"llegada_fuente": "Inventario propio", "inventario": {"via": "parte"}}) == "Prepare to Ship"
     assert e({"option_jenny": "In Transit", "llegada_fuente": "Recibido", "estado": "En gestión"}) == "Waiting Intransit AWB"
     assert e({"compra_miami": {"proveedor": "CEVA Colombia"}}) == "Prepare to Ship"
-    assert e({"compra_miami": {"proveedor": None}}) == "In Transit to Miami"
+    assert e({"compra_miami": {"proveedor": None}}) == "In Transit Miami"
     assert e({"option_jenny": "OH"}) == "Prepare to Ship"
-    assert e({"option_jenny": "Refund"}) == "Other"
+    assert e({"option_jenny": "Refund"}) == "Waiting Customer Confirmation"
     assert e({"option_jenny": "In Transit", "kgb_match": "guia_no_kgb"}) == "Waiting Intransit AWB"
     assert e({"option_jenny": "In Transit", "kgb_match": "guia_parte"}) == "Waiting Intransit AWB"
-    assert e({"option_jenny": "Miami"}) == "In Transit to Miami"
+    assert e({"option_jenny": "Miami"}) == "In Transit Miami"
 
 
 def test_missed_reason_es_el_motivo_del_backlog():
@@ -90,17 +90,28 @@ def test_missed_reason_es_el_motivo_del_backlog():
     assert r({"motivo": "Pico de demanda"}) is None                           # un nombre del catálogo anterior no sale en el reporte
 
 
-def test_razon_del_retraso_solo_si_pasa_la_eta_de_apple():
-    r = reporte_ingram.razon_retraso
-    assert r({"alerts": []}, "New Line in Progress", "2026-12-18", "2026-12-18") is None
-    assert r({"alerts": []}, "New Line in Progress", "2026-12-17", "2026-12-18") is None
-    assert r({"alerts": []}, "Quoting", "2026-12-21", "2026-12-18") == "Delay Quote"
-    assert r({"alerts": []}, "Waiting Customer Confirmation", "2026-12-21", "2026-12-18") == "Delay Customer Confirmation"
-    assert r({"alerts": [], "option_jenny": "Miami"}, "New Line in Progress", "2026-12-21", "2026-12-18") == "No Inventory"
-    assert r({"alerts": [{"code": "GUIA_RETRASADA"}]}, "New Line in Progress", "2026-12-21", "2026-12-18") == "Delay Shipping Apple"
-    assert r({"alerts": [], "kgb_evento": "Customs Clearance"}, "New Line in Progress", "2026-12-21", "2026-12-18") == "Customs / Import Delay"
-    assert r({"alerts": []}, "New Line in Progress", "2026-12-21", "2026-12-18") == "Other (See Observations)"
-    assert r({"alerts": []}, "Dispatched", "2026-12-21", "2026-12-18") is None
+def test_razon_del_retraso_es_una_lista_corta_y_sin_other():
+    r = lambda c, estado="Prepare to Ship", nueva="2026-12-21", inicial="2026-12-18": reporte_ingram.razon_retraso(
+        {"alerts": [], **c}, estado, nueva, inicial)
+    assert reporte_ingram.RAZONES_RETRASO == ["Delay Shipping Apple", "Delay Execution Ingram", "Delay Shipping Ingram",
+                                              "Delay Customer Confirmation", "No Inventory"]
+    assert not {"Other", "New Line in Progress", "Purchasing AC", "In Transit to Miami"} & set(reporte_ingram.ESTADOS)
+    assert r({}, nueva="2026-12-18") is None and r({}, nueva="2026-12-17") is None and r({}, "Dispatched") is None
+    assert r({"aprobacion_cliente": "FG"}, "Quoting") == "Delay Customer Confirmation"
+    assert r({"aprobacion_cliente": "WUR"}, "Waiting Customer Confirmation") == "Delay Customer Confirmation"
+    assert r({"option_jenny": "Refund"}, "Waiting Customer Confirmation") == "Delay Customer Confirmation"
+    assert r({"aprobacion_cliente": "FG"}, "FG in Transit") == "Delay Execution Ingram"
+    assert r({"option_jenny": "Miami"}, "In Transit Miami") == "No Inventory"
+    assert r({"option_jenny": "OH"}) == "No Inventory" and r({"option_jenny": "To be Defined"}, "Quoting") == "No Inventory"
+    assert r({"option_jenny": "OH", "compra_miami": {"proveedor": "CEVA Colombia"}}) == "Delay Shipping Apple"
+    assert r({"option_jenny": "In Transit"}, "Waiting Intransit AWB") == "Delay Shipping Apple"
+    assert r({"estado": "Recibido"}) == "Delay Shipping Ingram"
+    # una ETA que se corrió lleva su razón aunque siga dentro de la fecha de Apple; una que se adelantó, no
+    corrida = {"eta_anterior": "2026-12-15", "eta_causa": "La compra se demoró"}
+    assert r(corrida, nueva="2026-12-17") == "Delay Execution Ingram"
+    assert r({**corrida, "eta_anterior": "2026-12-18"}, nueva="2026-12-17") is None
+    for causa, (razon, _) in catalogos.CAUSAS_ETA.items():
+        assert r({"eta_anterior": "2026-12-15", "eta_causa": causa}) == razon and razon in reporte_ingram.RAZONES_RETRASO
 
 
 def test_observacion_justifica_la_eta_mayor_a_la_de_apple():
@@ -110,15 +121,15 @@ def test_observacion_justifica_la_eta_mayor_a_la_de_apple():
         kgb_date = "2026-12-15"
     obs = lambda c, estado, nueva, inicial: reporte_ingram.observaciones({"alerts": [], **c}, Ctx, estado, nueva, inicial)
     # ETA de Apple en sábado: se explica el día hábil
-    assert obs({}, "New Line in Progress", "2026-12-21", "2026-12-19") == \
+    assert obs({}, "Prepare to Ship", "2026-12-21", "2026-12-19") == \
         "Apple ETA 12/19 falls on a Saturday (non-business day); first business day is 12/21."
-    assert obs({}, "New Line in Progress", "2026-12-22", "2026-12-18") == \
+    assert obs({}, "Prepare to Ship", "2026-12-22", "2026-12-18") == \
         "Receiving and dispatch handling on the next business day after Apple ETA 12/18: 12/22."
-    assert "after the Apple ETA + 2 days limit (12/20)" in obs({"limite_fr": "2026-12-20"}, "New Line in Progress", "2026-12-22", "2026-12-18")
-    assert obs({}, "New Line in Progress", "2026-12-18", "2026-12-18") is None
+    assert "after the Apple ETA + 2 days limit (12/20)" in obs({"limite_fr": "2026-12-20"}, "Prepare to Ship", "2026-12-22", "2026-12-18")
+    assert obs({}, "Prepare to Ship", "2026-12-18", "2026-12-18") is None
     assert obs({}, "Dispatched", "2026-12-16", "2026-12-18") == "Dispatched on 12/16. Within initial ETA (12/18)."
     assert obs({}, "Dispatched", "2026-12-21", "2026-12-18") == "Dispatched on 12/21. After initial ETA (12/18)."
-    assert obs({"alerts": [{"code": "GUIA_NO_KGB"}], "tracking_list": ["ACSP1"]}, "New Line in Progress", "2026-12-18", "2026-12-18") \
+    assert obs({"alerts": [{"code": "GUIA_NO_KGB"}], "tracking_list": ["ACSP1"]}, "Prepare to Ship", "2026-12-18", "2026-12-18") \
         == "Tracking ACSP1 not visible in KGB as of 12/15."
 
 
@@ -150,7 +161,7 @@ def test_filas_y_excel_de_la_plantilla(conn):
     assert ws["U2"].value.date() == date(2026, 12, 18)
     assert ws.freeze_panes == "E2" and ws.auto_filter.ref == "A1:AH4"
     validaciones = {str(v.sqref): v.formula1 for v in ws.data_validations.dataValidation}
-    assert "Dispatched" in validaciones["Z2:Z1000"] and "Customs / Import Delay" in validaciones["AC2:AC1000"]
+    assert "Dispatched" in validaciones["Z2:Z1000"] and validaciones["AC2:AC1000"].endswith("No Inventory\"")
     assert "Demand_Increased / TSL=0" in validaciones["AD2:AD1000"]
     res = wb["Summary & Instructions"]
     assert res["B7"].value == "=COUNTA(Backlog!$D$2:$D$4)" and res["I7"].value.startswith("=IFERROR(COUNTIF(Backlog!$AB$2:$AB$4")
@@ -223,7 +234,7 @@ def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
     assert [f["Notifctn"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1", "2"]
     assert [f["Ship_to"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1923001", "1923002"]
     assert {f["Ship_to"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]} == {"1923003"}
-    assert [f["Ingram Status"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]] == ["In Transit to Miami", "Dispatched"]
+    assert [f["Ingram Status"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]] == ["In Transit Miami", "Dispatched"]
     assert reporte_cuentas._tiendas(grupos["MAC CENTER COLOMBIA SAS"]) == ["1923001", "1923002"]
 
     wb = libro(reporte_cuentas._excel(grupos["MAC CENTER COLOMBIA SAS"]))
@@ -231,7 +242,7 @@ def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
     ws = wb["Backlog"]
     assert [c.value for c in ws[1]] == TITULOS_APPLE
     assert ws["H2"].value is None and ws["AD2"].value is None and ws["AH2"].value is None     # sin PO ni datos internos
-    assert ws["AA2"].value is not None and ws["Z2"].value == "In Transit to Miami"
+    assert ws["AA2"].value is not None and ws["Z2"].value == "In Transit Miami"
     assert libro(reporte_cuentas._excel(grupos["ISHOP COLOMBIA SAS"])).sheetnames == ["Casos", "Backlog", "Despachadas"]
 
     correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER COLOMBIA SAS", grupos["MAC CENTER COLOMBIA SAS"], "Equipo")

@@ -14,7 +14,7 @@ from backlog_asp.application.correos import parametros_tienda
 from backlog_asp.domain.abastecimiento import fecha_archivo
 from backlog_asp.domain.calendario import d
 from backlog_asp.domain.errores import GestionError, LoadError
-from backlog_asp.domain.gestion import calcular
+from backlog_asp.domain.gestion import calcular, normalizar
 from backlog_asp.domain.partes import norm_part
 from backlog_asp.infrastructure import database, esquema
 
@@ -227,13 +227,14 @@ def test_la_eta_queda_fija_y_al_vencer_lleva_causa(conn, monkeypatch):
     assert {k: c["eta_ingram"] for k, c in _guardar(conn, monkeypatch, "2026-12-24").items()} == antes     # no se corre sola
     cs = _guardar(conn, monkeypatch, "2027-01-13")
     assert {k: c["eta_causa"] for k, c in cs.items()} == {
-        "alac": "ALAC se demoró en responder", "compra": "La compra se demoró", "ceva": "CEVA se demoró en despachar",
-        "miami": "Miami se demoró en despachar"}
+        "alac": "Aprobación o cotización pendiente", "compra": "La compra se demoró", "ceva": "CEVA se demoró en entregar",
+        "miami": "Sin inventario, en busca de solución"}
+    assert cs["alac"]["eta_detalle"] == "Correo a ALAC del 20/12/2026, sin respuesta."
     for k, c in cs.items():
         assert c["eta_ingram"] >= "2027-01-13" and c["eta_anterior"] == antes[k]
     ctx = contexto.Context(conn)
     f = reporte_ingram.fila(cs["alac"], ctx, *parametros_tienda(ctx))
-    assert "waiting for ALAC response" in f["Observations / Action Plan"] and f["ETA Delay Reason"] == "Delay Customer Confirmation"
+    assert "approval pending (ALAC, ACM or customer)" in f["Observations / Action Plan"] and f["ETA Delay Reason"] == "Delay Customer Confirmation"
     assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE username='sistema' AND target='alac'").fetchone()["n"] == 1
     fila = conn.execute("SELECT * FROM caso_calculado WHERE key_notif='miami'").fetchone()
     assert fila["fecha_tienda"] == fila["eta_ingram"] == cs["miami"]["eta_ingram"] and fila["eta_causa"]
@@ -248,7 +249,41 @@ def test_recepcion_con_la_guia_en_transito_no_adelanta_la_eta(conn):
     conn.commit()
     c = _guardar(conn)["a"]
     assert c["eta_ingram"] == "2027-01-12" and c["eta_anterior"] == "2026-12-24"            # el 11 es festivo
-    assert c["eta_causa"] == "La guía llega después de lo previsto" and "08/01/2027" in c["eta_detalle"]
+    assert c["eta_causa"] == "El tránsito movió la entrega" and "08/01/2027" in c["eta_detalle"]
+
+
+@solo_sqlite
+def test_si_el_transito_mueve_la_entrega_se_mueve_la_eta(conn, monkeypatch):
+    """Ferxxo, 23-dic: si ellos mueven la fecha de entrega, la ETA se mueve sola, con su causa."""
+    mover = lambda f: conn.execute("UPDATE kgb SET edd=? WHERE tracking='ACSP001111'", (f,))
+    guia(conn, "661-1", "In Transit", "2026-12-29", "ACSP001111")
+    caso(conn, "a", "661-1", option_jenny="In Transit", eta_jenny="2026-12-30", tracking=json.dumps(["ACSP001111"]))
+    caso(conn, "a_mano", "661-1", option_jenny="In Transit", eta_jenny="2026-12-30", tracking=json.dumps(["ACSP001111"]))
+    conn.commit()
+    assert {c["eta_ingram"] for c in _guardar(conn).values()} == {"2026-12-30"}
+    conn.execute("UPDATE cases SET eta_ingram='2027-01-06', eta_manual=1 WHERE key_notif='a_mano'")
+    # el mismo KGB no mueve nada
+    cs = _guardar(conn, monkeypatch, "2026-12-24")
+    assert cs["a"]["eta_ingram"] == "2026-12-30" and cs["a"]["eta_anterior"] is None and cs["a_mano"]["eta_ingram"] == "2027-01-06"
+    # más tarde: se corre, también la que puso una persona, porque la pieza ya no alcanza a llegar
+    mover("2027-01-08")
+    cs = _guardar(conn)
+    assert (cs["a"]["eta_ingram"], cs["a"]["eta_anterior"]) == ("2027-01-12", "2026-12-30")               # el 11 es festivo
+    assert (cs["a_mano"]["eta_ingram"], cs["a_mano"]["eta_anterior"]) == ("2027-01-12", "2027-01-06")
+    assert cs["a"]["eta_causa"] == "El tránsito movió la entrega"
+    assert cs["a"]["eta_detalle"] == "El KGB pasó la entrega del 29/12/2026 al 08/01/2027."
+    ctx = contexto.Context(conn)
+    f = reporte_ingram.fila(cs["a"], ctx, *parametros_tienda(ctx))
+    assert f["New ETA Ingram"] == "2027-01-12" and f["ETA Delay Reason"] == "Delay Shipping Apple"
+    assert "Ingram ETA moved from 12/30 to 1/12: delivery date moved in transit." in f["Observations / Action Plan"]
+    # más temprano: se adelanta; no es un atraso, pero queda por qué cambió
+    conn.execute("UPDATE cases SET eta_ingram='2027-01-20', eta_manual=1 WHERE key_notif='a_mano'")
+    mover("2027-01-04")
+    cs = _guardar(conn)
+    assert (cs["a"]["eta_ingram"], cs["a"]["eta_anterior"]) == ("2027-01-05", "2027-01-12")
+    assert cs["a"]["eta_causa"] == "El tránsito movió la entrega" and cs["a_mano"]["eta_ingram"] == "2027-01-20"
+    assert _guardar(conn)["a"]["eta_ingram"] == "2027-01-05"
+    assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE username='sistema' AND target='a'").fetchone()["n"] == 2
 
 
 def test_cambiar_la_fecha_exige_causa(monkeypatch):
@@ -256,19 +291,34 @@ def test_cambiar_la_fecha_exige_causa(monkeypatch):
     old = fg(fecha_despacho="2026-12-24", eta_ingram="2026-12-24")
     with pytest.raises(GestionError, match="causa"):
         calcular(old, {"fecha_despacho": "2026-12-30"})
-    with pytest.raises(GestionError, match="Explique"):
-        calcular(old, {"fecha_despacho": "2026-12-30", "eta_causa": "Otra (explicar)"})
+    for causa in ("Otra (explicar)", "Se adelantó la fecha", "CEVA se demoró en despachar"):          # fuera de la lista corta
+        with pytest.raises(GestionError, match="no válida"):
+            normalizar({"eta_causa": causa})
     with pytest.raises(GestionError, match="pasado"):
         calcular(old, {"fecha_despacho": "2026-12-22"})
-    diff = calcular(old, {"fecha_despacho": "2026-12-30", "eta_causa": "CEVA se demoró en despachar"})
+    diff = calcular(old, {"fecha_despacho": "2026-12-30", "eta_causa": "CEVA se demoró en entregar"})
     assert diff["eta_ingram"]["ahora"] == "2026-12-30" and diff["eta_anterior"]["ahora"] == "2026-12-24"
-    assert diff["eta_causa"]["ahora"] == "CEVA se demoró en despachar" and diff["eta_manual"]["ahora"] == 1
+    assert diff["eta_causa"]["ahora"] == "CEVA se demoró en entregar" and diff["eta_manual"]["ahora"] == 1
     assert calcular(old, {"fecha_despacho": HOY})["eta_causa"]["ahora"] == "Se adelantó la fecha"
     assert "eta_causa" not in calcular(fg(), {"fecha_despacho": "2026-12-30"})               # primera fecha: no hay cambio
 
 
-def test_nunca_sale_new_line_in_progress():
+def test_nunca_sale_other_ni_new_line_in_progress():
     for opcion in ("In Transit", "Miami", "OH", "To be Defined", "Refund", None):
         for propuesta in (None, "Sustituto", "CEVA Colombia", "Miami", "In Transit", "Otra"):
             for estado in ("Nuevo", "Esperando compra", "Aprobado"):
-                assert reporte_ingram.estado_ingram({"option_jenny": opcion, "propuesta": propuesta, "estado": estado}) != "New Line in Progress"
+                assert reporte_ingram.estado_ingram({"option_jenny": opcion, "propuesta": propuesta, "estado": estado}) in reporte_ingram.ESTADOS
+
+
+@solo_sqlite
+def test_una_eta_para_hoy_o_manana_sin_la_pieza_se_mueve_con_causa(conn, monkeypatch):
+    caso(conn, "oh", "661-1", option_jenny="OH")
+    caso(conn, "de_apple", "661-1", option_jenny="OH")
+    caso(conn, "a_mano", "661-1", option_jenny="OH")
+    conn.commit()
+    assert {c["eta_ingram"] for c in _guardar(conn).values()} == {"2026-12-28"}
+    conn.execute("UPDATE cases SET eta_jenny='2026-12-28' WHERE key_notif='de_apple'")
+    conn.execute("UPDATE cases SET eta_manual=1 WHERE key_notif='a_mano'")
+    cs = _guardar(conn, monkeypatch, "2026-12-27")
+    assert cs["oh"]["eta_ingram"] == "2026-12-29" and cs["oh"]["eta_causa"] == "La compra se demoró"
+    assert cs["de_apple"]["eta_ingram"] == cs["a_mano"]["eta_ingram"] == "2026-12-28"

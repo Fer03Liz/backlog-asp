@@ -597,7 +597,7 @@ async function abrirDetalle(key) {
   g.sap_editado = h('input', { type: 'date', value: c.sap_editado || '', max: S.hoy });
   g.justificacion_subs = h('textarea', { maxlength: 500, rows: 2, value: c.justificacion_subs || '', placeholder: 'Vacío: el sistema la redacta si no es la opción de Apple' });
   g.eta_causa = h('select', {}, h('option', { value: '' }, 'Sin cambio de ETA'), S.me.causas_eta.map((x) => h('option', { value: x, selected: x === c.eta_causa }, x)));
-  g.eta_detalle = h('input', { value: c.eta_detalle || '', maxlength: 500, placeholder: 'Qué pasó (obligatorio si elige «Otra»)' });
+  g.eta_detalle = h('input', { value: c.eta_detalle || '', maxlength: 500, placeholder: 'Qué pasó: ALAC, ACM, cliente, Miami, aduana…' });
   g.fecha_despacho.addEventListener('change', () => { g.eta_causa.value = ''; g.eta_detalle.value = ''; });   // otra fecha, otra justificación
   const editable = puedeEditar() && !ocupado;
   Object.values(g).forEach((el) => { el.disabled = !editable; });
@@ -1894,7 +1894,7 @@ function bloqueSolicitud(c, det, key) {
     c.fecha_recepcion ? h('option', { value: 'fecha_recepcion' }, 'Fecha de recepción') : null);
   const nueva = h('input', { type: 'date', class: 'solo' });
   const motivo = h('textarea', { maxlength: 500, placeholder: 'Motivo del cambio (obligatorio)' });
-  const causa = h('select', { class: 'solo' }, h('option', { value: '' }, 'Otra (la explico abajo)'), S.me.causas_eta.filter((x) => !x.startsWith('Otra')).map((x) => h('option', { value: x }, x)));
+  const causa = h('select', { class: 'solo' }, h('option', { value: '' }, 'Elija la causa'), S.me.causas_eta.map((x) => h('option', { value: x }, x)));
   const form = h('div', { class: 'solicitud-form', hidden: true },
     h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Fecha', campoSel), h('label', { class: 'campo' }, 'Nueva fecha (vacía = borrar)', nueva), h('label', { class: 'campo' }, 'Por qué cambia la ETA', causa)), motivo,
     h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {

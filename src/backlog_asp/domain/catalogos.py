@@ -64,25 +64,18 @@ MOTIVOS_ANTERIORES = {"Pico de demanda": "Demand_Increased / TSL < Demand", "Dem
                       "Sin TSL": "Demand_Increased / TSL=0", "Miss (estaba en el TSL y no se pidió)": "No inventory / No inventory",
                       "Novedad de recepción": None, "Crédito (cuenta retenida)": None}
 SUPPLY_CHAIN_ANTERIOR = "Supply chain"
-# Por qué cambió la ETA Ingram: causa -> (ETA Delay Reason de la plantilla de Apple, frase en inglés para Observations)
-ETA_ADELANTADA = "Se adelantó la fecha"
-ETA_OTRA = "Otra (explicar)"
+# Por qué cambió la ETA Ingram: causa -> (ETA Delay Reason de la plantilla de Apple, frase en inglés para Observations).
+# Lista corta a propósito (Ferxxo, 23-dic-2026): toda ETA que se atrasa lleva una de estas; «Other» no se usa. El quién
+# (ALAC, ACM, cliente, Miami, aduana…) va en el detalle. La lista de Apple no tiene CEVA: su demora va con la del transporte.
 CAUSAS_ETA = {
-    "ALAC se demoró en responder": ("Delay Customer Confirmation", "waiting for ALAC response"),
-    "La ACM se demoró en aprobar": ("Delay Customer Confirmation", "waiting for ACM approval"),
-    "El cliente se demoró en confirmar": ("Delay Customer Confirmation", "waiting for customer confirmation"),
-    "La cotización se demoró": ("Delay Quote", "quotation delayed"),
-    "La compra se demoró": ("Delay Execution Ingram", "purchase delayed"),
-    "CEVA se demoró en despachar": ("No Inventory", "CEVA Colombia shipment delayed"),
-    "Miami se demoró en despachar": ("Delay Shipping Apple", "Miami shipment delayed"),
-    "Apple se demoró en despachar": ("Delay Shipping Apple", "Apple shipment delayed"),
-    "La guía llega después de lo previsto": ("Delay Shipping Apple", "in-transit shipment arrives later than expected"),
-    "Demora en aduana": ("Customs / Import Delay", "customs delay"),
+    "El tránsito movió la entrega": ("Delay Shipping Apple", "delivery date moved in transit"),
+    "CEVA se demoró en entregar": ("Delay Shipping Apple", "CEVA delivery delay"),
+    "La compra se demoró": ("Delay Execution Ingram", "late purchase"),
     "Ingram se demoró en despachar": ("Delay Shipping Ingram", "Ingram dispatch delayed"),
-    "Apple no ha definido la solución": ("Delay Shipping Apple", "solution still to be defined by Apple"),
-    ETA_ADELANTADA: ("Other (See Observations)", "date moved up"),
-    ETA_OTRA: ("Other (See Observations)", "see Ingram comments"),
+    "Aprobación o cotización pendiente": ("Delay Customer Confirmation", "approval pending (ALAC, ACM or customer)"),
+    "Sin inventario, en busca de solución": ("No Inventory", "no inventory; solution being defined"),
 }
+ETA_ADELANTADA = "Se adelantó la fecha"          # no es un atraso: la pone el sistema y no lleva ETA Delay Reason
 TEMAS = ["claro", "oscuro", "morado", "rosado"]
 ROLES = ["admin", "supervisor", "comprador", "atencion", "logistica"]
 # Roles de versiones anteriores: editor/lector pasan al rol de menor alcance; acm y tienda salen de la app (se desactivan).

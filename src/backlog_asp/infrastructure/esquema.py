@@ -165,6 +165,7 @@ MIGRACIONES: list = [
     ("cases", "eta_ingram", D), ("cases", "eta_anterior", D), ("cases", "eta_causa", "NVARCHAR(80)"),   # último cambio de ETA y por qué
     ("cases", "eta_detalle", "NVARCHAR(500)"), ("cases", "eta_cambio_at", D),
     ("cases", "eta_manual", "INT"),                       # 1 = la fecha la puso una persona
+    ("cases", "eta_edd", D),                              # entrega del tránsito (EDD del KGB) con la que se calculó la ETA Ingram
     ("solicitudes_fecha", "causa", "NVARCHAR(80)"),       # causa del cambio de ETA que se pide
     ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
 ]
