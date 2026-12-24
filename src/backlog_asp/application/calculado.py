@@ -12,7 +12,7 @@ import threading
 from ..domain.calendario import today
 from ..domain.casos import estado_tienda
 from ..infrastructure import database
-from . import contexto
+from . import contexto, eta
 from .auditoria import now_iso
 
 ESPERA_SEGUNDOS = 15
@@ -20,20 +20,24 @@ _COLUMNAS = ["key_notif", "notificacion", "ship_to", "tienda", "parte", "descrip
              "pendiente", "estado", "estado_tienda", "fecha_tienda", "fecha_tienda_tipo", "opcion", "eta_apple",
              "llegada_estimada", "llegada_fuente", "despacho_posible", "fecha_recepcion", "fecha_despacho",
              "novedad_despacho", "limite_fr", "dias_limite", "edad", "nivel", "alertas", "alertas_texto", "prioridad",
-             "super_asp", "propuesta", "aprobacion_kam", "tienda_email", "cerrado_el", "calculado_at", "finalizado"]
+             "super_asp", "propuesta", "aprobacion_kam", "tienda_email", "cerrado_el", "calculado_at", "finalizado", "eta_ingram",
+             "eta_anterior", "eta_causa", "eta_detalle"]
 _timer = None
 _lock = threading.Lock()
 
 
 def _fila(c: dict, hoy: str, ahora: str) -> tuple:
     est, fecha, tipo = estado_tienda(c, hoy)
+    if c["pendiente"]:                        # toda línea abierta lleva fecha
+        fecha, tipo = c["eta_ingram"], tipo or "ETA estimada"
     textos = " | ".join(a["text"] for a in c["alerts"])
     return (c["key_notif"], f"{c['notifctn']}-{int(c['line_item'] or 0):02d}", c["ship_to"], c["list_name"], c["assembly"],
             c["description"], c.get("product_description") or c.get("material_desc"), c["created_on"], c["source_status"],
             int(bool(c["pendiente"])), c["estado"], est, fecha, tipo, c["option_short"], c["eta_jenny"], c["llegada"],
             c["llegada_fuente"], c["despacho_posible"], c["fecha_recepcion"], c["fecha_despacho"], c["novedad_despacho"],
             c["limite_fr"], c["dias_limite"], c["edad"], c["nivel"], len(c["alerts"]), textos or None, c["prioridad"],
-            int(bool(c["super_asp"])), c["propuesta"], c["aprobacion_kam"], c["tienda_email"], c["closed_on"], ahora, c["finalizado"])
+            int(bool(c["super_asp"])), c["propuesta"], c["aprobacion_kam"], c["tienda_email"], c["closed_on"], ahora, c["finalizado"], c["eta_ingram"],
+            c.get("eta_anterior"), c.get("eta_causa"), c.get("eta_detalle"))
 
 
 def refrescar(conn) -> int:
@@ -45,7 +49,9 @@ def refrescar(conn) -> int:
         return -1
     ctx = contexto.Context(conn)
     hoy, ahora = ctx.today.isoformat(), now_iso()
-    filas = [_fila(c, hoy, ahora) for c in contexto.load_cases(conn, ctx, include_closed=True, closed_days=45)]
+    casos = contexto.load_cases(conn, ctx, include_closed=True, closed_days=45)
+    eta.guardar(conn, casos)                  # deja fija la ETA nueva y la causa del cambio
+    filas = [_fila(c, hoy, ahora) for c in casos]
     conn.execute("DELETE FROM caso_calculado")
     sql = f"INSERT INTO caso_calculado({', '.join(f'[{c}]' for c in _COLUMNAS)}) VALUES({', '.join('?' * len(_COLUMNAS))})"
     conn.executemany(sql, filas)

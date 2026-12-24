@@ -18,7 +18,7 @@ def detalle(conn, user, key: str) -> dict:
     if not row:
         raise ErrorNegocio("Caso no encontrado.", 404)
     ctx = contexto.Context(conn)
-    case = enrich(dict(row), ctx)
+    case = contexto.con_eta([enrich(dict(row), ctx)], ctx)[0]
     pnorm = norm_part(case["assembly"])
     guide_rows = [r for tk in case["tracking_list"] for r in ctx.kgb_by_trk.get(tk, [])]
     rel = {pnorm} | {norm_part(s) for s in case["subs_list"]} | {norm_part(s) for s in case["sustitutos_oficiales"]}
@@ -128,7 +128,7 @@ def llegada_guia(conn, user, tracking: str, fecha: str) -> dict:
 
 # ---------------------------------------------------------------- exportación
 EXPORT_COLS = ["key_notif", "list_name", "ship_to", "assembly", "description", "option_jenny", "eta_jenny", "eta_first",
-               "eta_changes", "llegada", "llegada_fuente", "despacho_posible", "limite_fr", "edad", "estado", "responsable",
+               "eta_changes", "eta_ingram", "eta_anterior", "eta_causa", "eta_detalle", "eta_cambio_at", "llegada", "llegada_fuente", "despacho_posible", "limite_fr", "edad", "estado", "responsable",
                "fecha_recepcion", "fecha_despacho", "finalizado", "finalizado_por", "novedad_despacho", "fecha_comunicada", "aprobacion_kam", "warranty", "tipo_precio", "precio",
                "repair_strategy", "kgb_match", "kgb_edd", "nivel", "source_status", "closed_on", "close_reason", "propuesta", "sku_reemplazo", "motivo", "fecha_resolucion"]
 

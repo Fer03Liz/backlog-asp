@@ -448,10 +448,20 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert ca.put("/api/me/perfil", json={"full_name": " ", "firma": ""}, headers=ha).status_code == 422
 
 
+def _sin_motivo(key):
+    """Deja el caso sin motivo para la prueba (en la app nadie lo quita)."""
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET motivo=NULL WHERE key_notif=?", (key,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_ajustes_sow1(app):
     """Cambios de la rama sow1: motivo Crédito, sin sustituto del Parts Data, precios protegidos y ETA + 2 días en el correo."""
     from backlog_asp.application.contexto import Context
-    from backlog_asp.domain.calendario import fmt, d
+    from backlog_asp.domain.calendario import Calendar, fmt, d
 
     # El sustituto del Parts Data ya no cuenta (SOW 6.1.8): solo vale el listado oficial de Apple
     ctx = Context.__new__(Context)
@@ -469,8 +479,12 @@ def test_ajustes_sow1(app):
     # El motivo es el «Missed Reason» de Apple: lo acepta el catálogo y rechaza los nombres del catálogo anterior
     k = abierto["key_notif"]
     c.post(f"/api/cases/{k}/liberar", json={"forzar": True}, headers=H)
+    _sin_motivo(k)
     r = c.patch(f"/api/cases/{k}", json={"motivo": "Logistics / DC Apple"}, headers=H)
     assert r.status_code == 200, r.text
+    # Ya definido, nadie lo edita (ni el administrador); un formulario viejo que lo envía vacío no lo borra
+    assert c.patch(f"/api/cases/{k}", json={"motivo": "Demand_Increased / TSL=0"}, headers=H).status_code == 409
+    assert c.patch(f"/api/cases/{k}", json={"motivo": ""}, headers=H).status_code == 200
     assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Logistics / DC Apple"
     assert c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H).status_code in (400, 422)
 
@@ -480,7 +494,7 @@ def test_ajustes_sow1(app):
     assert r.status_code >= 400 and "menos" in r.text, r.text
     assert c.get("/api/cases").json()["casos"], "los casos siguen ahí tras el rechazo"
 
-    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció
+    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció; en tránsito, la del KGB
     por_ref = {f"Notificación {x['notifctn']}-{int(x['line_item'] or 0):02d}": x for x in casos}
     vistas = 0
     for g in ca.get("/api/emails").json()["grupos"]:
@@ -490,7 +504,13 @@ def test_ajustes_sow1(app):
             x = por_ref[linea[2:].split(" | ")[0]]
             lim = d(x["limite_fr"])
             if lim and lim >= HOY:
-                assert f"ETA estimada: {fmt(lim)}" in linea, linea
+                habil = Calendar().first_business_from(lim)      # un plazo que cae en fin de semana o festivo pasa al día hábil
+                edd = d(x["kgb_edd"])
+                if x["option_jenny"] == "In Transit" and x["kgb_match"] in ("guia_parte", "guia_sustituto") and edd and edd >= HOY:
+                    habil = Calendar().next_business_after(edd)  # lo que viene en una guía sigue la entrega del tránsito
+                if habil.isoformat() != x["eta_jenny"]:          # si no es la fecha de Apple, nunca hoy ni mañana
+                    habil = max(habil, Calendar().first_business_from(HOY + timedelta(days=2)))
+                assert f"ETA estimada: {fmt(habil)}" in linea, linea
                 vistas += 1
             else:
                 assert "ETA estimada" not in linea, linea
@@ -563,7 +583,7 @@ def test_decisiones_ferxxo_28nov(app):
     try:
         previo = {r["key_notif"]: r["motivo_auto"] for r in conn.execute(
             "SELECT key_notif, motivo_auto FROM cases WHERE key_notif IN (?, ?)", marcados)}
-        conn.execute("UPDATE cases SET motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
+        conn.execute("UPDATE cases SET motivo=NULL, motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
         conn.commit()
     finally:
         conn.close()
@@ -573,7 +593,7 @@ def test_decisiones_ferxxo_28nov(app):
     k2 = libres[-4]["key_notif"]
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 403            # no autorizado
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": "Logistics / DC Apple"}, headers=HJ).status_code == 200   # otro motivo, sí
-    assert cj.patch(f"/api/cases/{k2}", json={"motivo": ""}, headers=HJ).status_code == 200
+    _sin_motivo(k2)
     assert c.put("/api/settings", json={"settings": {"miss_usuarios": uj}}, headers=H).status_code == 200
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 200            # ya autorizado
     conn = database.connect()                  # los casos quedan como estaban para las demás pruebas
@@ -1248,7 +1268,30 @@ def test_motivo_sugerido_lote_y_participacion(app):
     assert sum(f["Lines"] for f in rep["resumen"]) == rep["total"] and abs(sum(f["Share"] for f in rep["resumen"]) - 1) < 1e-9
     import openpyxl
     wb = openpyxl.load_workbook(io.BytesIO(c.get("/api/reportes/backlog/excel").content))
-    assert "Participación por motivo" in wb.sheetnames
+    assert wb.sheetnames == ["Summary & Instructions", "Backlog"]
+    r = c.get("/api/reportes/backlog/participacion")
+    assert r.status_code == 200 and openpyxl.load_workbook(io.BytesIO(r.content)).sheetnames == ["Participación por motivo"]
+
+
+def test_aprobado_en_lote(app):
+    """Aprobar varios a la vez: los WUR, Upgrade o FG pasan a «Aprobado» y lo demás se omite sin frenar el lote."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    assert "Aprobado" in c.get("/api/me").json()["estados"]
+    conn = database.connect()
+    try:
+        a, b = [r["key_notif"] for r in conn.execute("SELECT key_notif FROM cases ORDER BY key_notif")][:2]
+        conn.execute("UPDATE cases SET source_status='abierto', finalizado=NULL, fecha_despacho=NULL WHERE key_notif IN (?,?)", (a, b))
+        conn.execute("UPDATE cases SET option_jenny='WUR', propuesta=NULL, estado='En autorización', aprobacion_kam='Pendiente' WHERE key_notif=?", (a,))
+        conn.execute("UPDATE cases SET option_jenny='In Transit', propuesta=NULL, estado='En gestión', aprobacion_kam='No requiere' WHERE key_notif=?", (b,))
+        conn.commit()
+    finally:
+        conn.close()
+    r = c.post("/api/lote/vista-previa", json={"keys": [a, b], "cambios": {"estado": "Aprobado"}}, headers=H)
+    assert r.status_code == 200 and r.json()["con_cambios"] == 1 and any(o["key"] == b for o in r.json()["omitidos"])
+    assert c.patch(f"/api/cases/{a}", json={"estado": "Aprobado"}, headers=H).status_code == 200
+    caso = c.get(f"/api/cases/{a}").json()["caso"]
+    assert caso["estado"] == "Aprobado" and caso["aprobacion_kam"] == "Aprobada"
+    assert c.patch(f"/api/cases/{b}", json={"estado": "Aprobado"}, headers=H).status_code == 422
 
 
 def test_reglas_acm_logic_board(app):

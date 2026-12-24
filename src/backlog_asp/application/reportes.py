@@ -16,8 +16,8 @@ from datetime import date, datetime, timedelta
 from ..domain.calendario import d, fmt, iso
 from ..domain.errores import ErrorNegocio
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
-from . import contexto
-from .correos import eta_estimada, grupo_tienda, parametros_tienda
+from . import contexto, motivos
+from .correos import grupo_tienda, parametros_tienda
 from .auditoria import audit
 
 MAX_DIAS = 31          # periodo máximo de los reportes por fecha
@@ -95,15 +95,9 @@ def periodo_defecto(ctx) -> tuple:
     return dia.isoformat(), dia.isoformat()
 
 
-def _fecha_tienda(c, ctx, transit_days, horizonte) -> tuple:
-    """(fecha, tipo) que se promete por la línea: el despacho estimado si está por despachar; si no, la ETA estimada.
-    Es la misma regla del correo diario a las tiendas, para que Apple y la tienda vean la misma fecha."""
-    if c.get("despacho_comprometido"):
-        return c["fecha_cliente"], "comprometida"
-    if grupo_tienda(c, ctx, transit_days, horizonte) == "fecha":
-        return c["fecha_cliente"], "despacho"
-    f, tipo = eta_estimada(c, ctx)
-    return iso(f), tipo
+def _fecha_tienda(c, ctx, td, horizonte) -> tuple:
+    """(ETA Ingram, tipo): la misma del correo diario y de la pantalla (application/eta.py)."""
+    return c.get("eta_ingram"), c.get("eta_tipo")
 
 
 def _vieja(ctx, fecha_iso) -> bool:
@@ -164,17 +158,26 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
             sin_equivalente += 1
     avisos = []
     _aviso_fuente(ctx, fuentes, "backlog", "backlog", avisos)
+    hoy = ctx.today.isoformat()
+    if viejos := [f"{n} ({fmt(d(fuentes[k])) if fuentes.get(k) else 'sin cargar'})" for k, n in
+                  (("backlog", "backlog"), ("inventario", "inventario"), ("openorders", "Open Orders"), ("kgb", "KGB"),
+                   ("ceva", "ONHAND CEVA")) if (fuentes.get(k) or "")[:10] < hoy]:
+        avisos.append(f"Archivos que no son de hoy: {', '.join(viejos)}.")
+    if cambiaron := sum(c["pendiente"] and c.get("eta_cambio_at") == hoy for c in casos):
+        avisos.append(f"{cambiaron} líneas cambiaron hoy de ETA Ingram: revise la causa (filtro Alertas → «ETA cambió»).")
     if sin_motivo:
         avisos.append(f"{sin_motivo} líneas sin motivo (la columna Missed Reason sale en blanco)"
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
     if sin_equivalente:
         avisos.append(f"{sin_equivalente} líneas con un motivo que no tiene equivalente en la lista de Apple (Missed Reason en blanco).")
+    if esperan := motivos.sin_evaluar(conn, ctx, casos):
+        avisos.append(esperan)
     if miss:
         avisos.append(f"{miss} posibles Miss por revisar (filtro Motivo → «Posible Miss por revisar»).")
     _avisos_transito(ctx, casos, avisos)
     if sin_eta:
-        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): New ETA Ingram es estimada a "
-                      f"{ctx.settings.get('eta_sin_fecha_dias', '10')} días hábiles.")
+        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): New ETA Ingram es "
+                      "estimada según la solución.")
     avisos.append("Ingram Status, ETA Delay Reason, Missed Reason y Observations se arman con lo que sabe la herramienta: revíselas "
                   "en el Excel antes de enviarlo a Apple.")
     return cols, filas, avisos
@@ -192,6 +195,7 @@ def _eta_tiendas(conn, ctx, fuentes, desde, hasta):
         situacion = SITUACION[grupo_tienda(c, ctx, td, horizonte)]
         fecha, tipo = _fecha_tienda(c, ctx, td, horizonte)
         tipo = {"despacho": "Despacho estimado", "comprometida": "Despacho estimado", "apple": "ETA estimada (ETA de Apple + plazo)",
+                "transito": "ETA estimada (llegada de la guía o de la compra)",
                 "sin_eta": "ETA estimada (sin ETA vigente de Apple)"}[tipo]
         info = ctx.shipto.get(c.get("ship_to")) or {}
         if not info.get("email"):
@@ -415,6 +419,23 @@ def nombre_archivo(rep) -> str:
     return f"{base}_{sufijo}.xlsx"
 
 
+def _hoja_participacion(ws, resumen: list, total: int):
+    from openpyxl.styles import Font, PatternFill
+    ws.append(["Reason", "Reason detail", "Lines", "Share"])
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F3A5F")
+    for f in resumen:
+        ws.append([_valor(f["Reason"], "texto"), _valor(f["Reason detail"], "texto"), f["Lines"], f["Share"]])
+    ws.append(["Total", None, total, 1])
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True)
+    for cell in ws["D"][1:]:
+        cell.number_format = "0.0%"
+    for letra, ancho in zip("ABCD", (32, 42, 10, 10)):
+        ws.column_dimensions[letra].width = ancho
+
+
 def a_excel(rep: dict, usuario: str) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -457,20 +478,7 @@ def a_excel(rep: dict, usuario: str) -> bytes:
     for cell in info["A"]:
         cell.font = Font(bold=True)
     if rep.get("resumen"):
-        res = wb.create_sheet("Participación por motivo")
-        res.append(["Reason", "Reason detail", "Lines", "Share"])
-        for cell in res[1]:
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="1F3A5F")
-        for f in rep["resumen"]:
-            res.append([_valor(f["Reason"], "texto"), _valor(f["Reason detail"], "texto"), f["Lines"], f["Share"]])
-        res.append(["Total", None, rep["total"], 1])
-        for cell in res[res.max_row]:
-            cell.font = Font(bold=True)
-        for cell in res["D"][1:]:
-            cell.number_format = "0.0%"
-        for letra, ancho in zip("ABCD", (32, 42, 10, 10)):
-            res.column_dimensions[letra].width = ancho
+        _hoja_participacion(wb.create_sheet("Participación por motivo"), rep["resumen"], rep["total"])
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -481,8 +489,21 @@ def descargar(conn, user, rid, desde=None, hasta=None) -> tuple:
     rep = generar(conn, rid, desde, hasta)
     if rid == "backlog":
         from . import reporte_ingram
-        data = reporte_ingram.excel(rep["filas"], participacion_motivos=rep["resumen"])
+        data = reporte_ingram.excel(rep["filas"])
     else:
         data = a_excel(rep, user.get("full_name") or user["username"])
     audit(conn, user, "reporte_descarga", rid, {"desde": rep["desde"], "hasta": rep["hasta"], "lineas": rep["total"]})
     return data, nombre_archivo(rep)
+
+
+def descargar_participacion(conn, user) -> tuple:
+    """(contenido, nombre) del Excel interno con el porcentaje de cada motivo del backlog abierto. No va a Apple."""
+    from openpyxl import Workbook
+    rep = generar(conn, "backlog")
+    wb = Workbook()
+    wb.active.title = "Participación por motivo"
+    _hoja_participacion(wb.active, rep["resumen"], rep["total"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    audit(conn, user, "reporte_descarga", "participacion_motivos", {"lineas": rep["total"]})
+    return buf.getvalue(), f"Participacion_por_motivo_{rep['hasta'].replace('-', '_')}.xlsx"

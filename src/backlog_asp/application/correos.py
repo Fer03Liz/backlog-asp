@@ -29,15 +29,6 @@ def _lista(*valores) -> list:
     return out
 
 
-def eta_estimada(c, ctx) -> tuple:
-    """ETA que se le promete a la tienda (SOW 6.1.7: una ETA por parte). ETA de Apple + el plazo de tolerancia;
-    si Apple no da ETA o esa fecha ya pasó, N días hábiles desde hoy (una fecha vencida no se promete)."""
-    lim = d(c.get("limite_fr"))
-    if lim and lim >= ctx.today:
-        return lim, "apple"
-    return ctx.cal.add_business_days(ctx.today, int(ctx.settings.get("eta_sin_fecha_dias", "10"))), "sin_eta"
-
-
 def grupo_tienda(c, ctx, transit_days: int, horizon) -> str:
     """Bloque del correo a la tienda para un caso pendiente: confirmar, fecha (por despachar), arribo o gestión."""
     if c["reemplazo_pendiente"]:       
@@ -80,8 +71,7 @@ def email_groups(conn, ctx, firma: str) -> list:
         return f"Notificación {c['notifctn']}-{int(c['line_item'] or 0):02d} | Parte {c.get('assembly') or '—'}"
 
     def eta(c):
-        fecha = d(c["fecha_despacho"]) if c.get("despacho_comprometido") else eta_estimada(c, ctx)[0]
-        return f" | ETA estimada: {fmt(fecha)}"
+        return f" | ETA estimada: {fmt(d(c['eta_ingram']))}"
 
     out = []
     for ship_to, g in groups.items():
@@ -99,7 +89,7 @@ def email_groups(conn, ctx, firma: str) -> list:
                          "y nos responda este correo)\n" + "\n".join(confirmar(c) for c in g["confirmar"]))
         if g["fecha"]:
             parts.append("Por despachar\n" + "\n".join(
-                f"- {ref(c)} | Despacho estimado: {fmt(d(c['fecha_cliente']))}" for c in g["fecha"]))
+                f"- {ref(c)} | Despacho estimado: {fmt(d(c['eta_ingram']))}" for c in g["fecha"]))
         if g["arribo"]:
             parts.append("En espera de arribo de la pieza a Colombia (ya viene en tránsito; le damos la fecha cuando llegue)\n" + "\n".join(
                 f"- {ref(c)}" + (f" | Reemplazo: {c['sku_reemplazo']}" if c.get("sku_reemplazo") else "") + eta(c) for c in g["arribo"]))
@@ -118,7 +108,7 @@ def email_groups(conn, ctx, firma: str) -> list:
                     "conteo": {k: len(v) for k, v in g.items()},
                     "casos": [c["key_notif"] for c in todos],
                     "partes": [c.get("assembly") for c in todos],
-                    "fechas": {c["key_notif"]: c["fecha_cliente"] for c in g["fecha"]},
+                    "fechas": {c["key_notif"]: c["eta_ingram"] for c in g["fecha"]},
                     "subject": f"Estado de sus casos de repuesto – {store} – {fmt(t)}",
                     "body": "\n\n".join(parts)})
     out.sort(key=lambda g: g["tienda"])

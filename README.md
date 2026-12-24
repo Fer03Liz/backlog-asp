@@ -41,8 +41,8 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 
 ### Estados del caso
 
-`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
-Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
+`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado` → `Esperando compra` → `Compra enviada` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
+`Esperando compra` y `Compra enviada` son solo para un FG que la ACM ya aprobó. Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión`, `Aprobado`, `Esperando compra`, `Compra enviada` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
 sin fecha de despacho registra la de hoy. El campo **Novedad en despacho** (texto libre, 500 caracteres) guarda los inconvenientes del despacho;
 el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se eliminó: el estado de cada caso se comunica a diario por correo.
 
@@ -160,6 +160,9 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 **Fechas del caso.**
 - **Llegada:** la primera que exista, en este orden: recepción registrada, OH, EDD de la guía en el KGB y ETA de Apple.
 - **Despacho posible:** el día hábil siguiente a la llegada. Nunca el mismo día, ni fines de semana ni festivos de Colombia, que se calculan solos (Ley Emiliani y Semana Santa).
+- **ETA Ingram:** la que se comunica (pantalla, correos, reporte a Apple y Power BI). Toda línea abierta tiene una, en día hábil y nunca en el pasado. Lo que viene en una guía a Ingram sale el día hábil siguiente a la entrega del KGB; si la guía va a CEVA (Anovo), 3 días hábiles después: **si el KGB nuevo mueve la entrega, la ETA se mueve sola** (adelante o atrás). Las demás quedan fijas: cambian si vencen, si ya son para hoy o mañana y la pieza no está en Ingram, o si una persona cambia la fecha de despacho. Todo cambio guarda la fecha anterior y su causa.
+- **Causas del cambio de ETA (lista corta, sin «Other»)** y su «ETA Delay Reason» en el reporte a Apple: el tránsito movió la entrega y CEVA se demoró en entregar → *Delay Shipping Apple*; la compra se demoró → *Delay Execution Ingram*; Ingram se demoró en despachar → *Delay Shipping Ingram*; aprobación o cotización pendiente → *Delay Customer Confirmation*; sin inventario, en busca de solución → *No Inventory*.
+- **Motivo:** se define una sola vez y nadie lo edita. Un caso sin motivo se vuelve a evaluar en cada carga.
 - **Plazo de alertas:** ETA + 2 días (parámetro). Pasado ese día el caso queda en rojo.
 
 **Indicadores.**

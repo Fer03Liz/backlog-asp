@@ -104,7 +104,7 @@ TABLAS = {
         fecha_tienda {D}, fecha_tienda_tipo {T}, opcion {T}, eta_apple {D}, llegada_estimada {D}, llegada_fuente {T},
         despacho_posible {D}, fecha_recepcion {D}, fecha_despacho {D}, novedad_despacho {TX}, limite_fr {D},
         dias_limite INT, edad INT, nivel NVARCHAR(10), alertas INT, alertas_texto {TX}, prioridad INT, super_asp INT,
-        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL, finalizado {D}""",
+        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL, finalizado {D}, eta_ingram {D}""",
     # Contactos de correo de cada tienda (Para o CC); se suman al correo del archivo de tiendas.
     "contactos": f"""id INT IDENTITY(1,1) PRIMARY KEY, ship_to {K} NOT NULL, nombre {T}, cargo {T},
         email NVARCHAR(254) NOT NULL, tipo NVARCHAR(10) NOT NULL DEFAULT 'Para' CHECK(tipo IN ('Para','CC')),
@@ -160,6 +160,13 @@ MIGRACIONES: list = [
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),
     ("caso_calculado", "finalizado", D),
+    ("caso_calculado", "eta_ingram", D),                  # la ETA que se comunica: nunca queda en el pasado
+    ("caso_calculado", "eta_anterior", D), ("caso_calculado", "eta_causa", "NVARCHAR(80)"), ("caso_calculado", "eta_detalle", "NVARCHAR(500)"),
+    ("cases", "eta_ingram", D), ("cases", "eta_anterior", D), ("cases", "eta_causa", "NVARCHAR(80)"),   # último cambio de ETA y por qué
+    ("cases", "eta_detalle", "NVARCHAR(500)"), ("cases", "eta_cambio_at", D),
+    ("cases", "eta_manual", "INT"),                       # 1 = la fecha la puso una persona
+    ("cases", "eta_edd", D),                              # entrega del tránsito (EDD del KGB) con la que se calculó la ETA Ingram
+    ("solicitudes_fecha", "causa", "NVARCHAR(80)"),       # causa del cambio de ETA que se pide
     ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
@@ -240,6 +247,12 @@ def migrar_finalizados(ejecutar, hoy: str) -> None:
              "WHERE finalizado IS NULL AND estado IN ('Despachado','Entregado')", ("En gestión", "Recibido"))
 
 
+def migrar_aprobados(ejecutar) -> None:
+    """Estado «Aprobado» (23-dic-2026): lo que la ACM ya aprobó y seguía «En autorización» pasa a «Aprobado». Idempotente."""
+    ejecutar("UPDATE cases SET estado=? WHERE estado=? AND aprobacion_kam=? AND finalizado IS NULL",
+             ("Aprobado", "En autorización", "Aprobada"))
+
+
 def sembrar_soldto(ejecutar, hoy: str) -> None:
     """Los soldto de Ingram (con su SAP ID) que aún no estén: lo que se edite en la pantalla no se pisa. Idempotente."""
     from ..domain.soldto import MAESTRO
@@ -264,6 +277,7 @@ def init_db(conn) -> None:
         conn.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
     migrar_motivos(conn.execute, datetime.now().isoformat(timespec="seconds"))
     migrar_finalizados(conn.execute, today().isoformat())
+    migrar_aprobados(conn.execute)
     sembrar_soldto(conn.execute, today().isoformat())
     conn.commit()
     for sql in _triggers(s):
