@@ -128,7 +128,7 @@ def llegada_guia(conn, user, tracking: str, fecha: str) -> dict:
 
 # ---------------------------------------------------------------- exportación
 EXPORT_COLS = ["key_notif", "list_name", "ship_to", "assembly", "description", "option_jenny", "eta_jenny", "eta_first",
-               "eta_changes", "eta_ingram", "llegada", "llegada_fuente", "despacho_posible", "limite_fr", "edad", "estado", "responsable",
+               "eta_changes", "eta_ingram", "eta_anterior", "eta_causa", "eta_detalle", "eta_cambio_at", "llegada", "llegada_fuente", "despacho_posible", "limite_fr", "edad", "estado", "responsable",
                "fecha_recepcion", "fecha_despacho", "finalizado", "finalizado_por", "novedad_despacho", "fecha_comunicada", "aprobacion_kam", "warranty", "tipo_precio", "precio",
                "repair_strategy", "kgb_match", "kgb_edd", "nivel", "source_status", "closed_on", "close_reason", "propuesta", "sku_reemplazo", "motivo", "fecha_resolucion"]
 

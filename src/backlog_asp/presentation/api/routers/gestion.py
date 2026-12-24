@@ -12,11 +12,12 @@ class SolicitudIn(BaseModel):
     campo: str
     valor_nuevo: str | None = None
     motivo: str = Field(max_length=500)
+    causa: str | None = Field(None, max_length=80)
 
 
 @router.post("/api/cases/{key}/solicitudes")
 def solicitud_crear(key: str, body: SolicitudIn, user=Depends(EDITORS), conn=Depends(get_db)):
-    sid = gestion.solicitar(conn, user, key, body.campo, body.valor_nuevo, body.motivo)
+    sid = gestion.solicitar(conn, user, key, body.campo, body.valor_nuevo, body.motivo, body.causa)
     conn.commit()
     return {"ok": True, "id": sid}
 

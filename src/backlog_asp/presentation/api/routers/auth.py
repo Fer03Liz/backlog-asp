@@ -51,7 +51,7 @@ def me(user=Depends(current_user), conn=Depends(get_db)):
             "rol_nombre": acceso.NOMBRES.get(user["role"], user["role"]), **acceso.perfil(user["role"]),
             "csrf": user["csrf"], "must_change_pw": bool(user["must_change_pw"]), "hoy": today().isoformat(),
             "ultimas_cargas": last, "estados": catalogos.ESTADOS, "aprobacion": catalogos.APROBACION_KAM,
-            "propuestas": catalogos.PROPUESTAS, "tipos_upgrade": catalogos.TIPOS_UPGRADE, "motivos": catalogos.MOTIVOS, "tema": user.get("tema") or "claro", "temas": catalogos.TEMAS, "roles": catalogos.ROLES, "tolerancia": int(tol[0]["value"]) if tol else 2,
+            "propuestas": catalogos.PROPUESTAS, "tipos_upgrade": catalogos.TIPOS_UPGRADE, "motivos": catalogos.MOTIVOS, "causas_eta": list(catalogos.CAUSAS_ETA), "tema": user.get("tema") or "claro", "temas": catalogos.TEMAS, "roles": catalogos.ROLES, "tolerancia": int(tol[0]["value"]) if tol else 2,
             "version": version.estado(), "envio_correo": correo_smtp.disponible()}
 
 

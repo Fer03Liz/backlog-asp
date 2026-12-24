@@ -64,6 +64,25 @@ MOTIVOS_ANTERIORES = {"Pico de demanda": "Demand_Increased / TSL < Demand", "Dem
                       "Sin TSL": "Demand_Increased / TSL=0", "Miss (estaba en el TSL y no se pidió)": "No inventory / No inventory",
                       "Novedad de recepción": None, "Crédito (cuenta retenida)": None}
 SUPPLY_CHAIN_ANTERIOR = "Supply chain"
+# Por qué cambió la ETA Ingram: causa -> (ETA Delay Reason de la plantilla de Apple, frase en inglés para Observations)
+ETA_ADELANTADA = "Se adelantó la fecha"
+ETA_OTRA = "Otra (explicar)"
+CAUSAS_ETA = {
+    "ALAC se demoró en responder": ("Other (See Observations)", "waiting for ALAC response"),
+    "La ACM se demoró en aprobar": ("Other (See Observations)", "waiting for ACM approval"),
+    "El cliente se demoró en confirmar": ("Delay Customer Confirmation", "waiting for customer confirmation"),
+    "La cotización se demoró": ("Delay Quote", "quotation delayed"),
+    "La compra se demoró": ("Delay Execution Ingram", "purchase delayed"),
+    "CEVA se demoró en despachar": ("Other (See Observations)", "CEVA Colombia shipment delayed"),
+    "Miami se demoró en despachar": ("Other (See Observations)", "Miami shipment delayed"),
+    "Apple se demoró en despachar": ("Delay Shipping Apple", "Apple shipment delayed"),
+    "La guía llega después de lo previsto": ("Delay Shipping Apple", "in-transit shipment arrives later than expected"),
+    "Demora en aduana": ("Customs / Import Delay", "customs delay"),
+    "Ingram se demoró en despachar": ("Delay Shipping Ingram", "Ingram dispatch delayed"),
+    "Apple no ha definido la solución": ("Other (See Observations)", "solution still to be defined by Apple"),
+    ETA_ADELANTADA: ("Other (See Observations)", "date moved up"),
+    ETA_OTRA: ("Other (See Observations)", "see Ingram comments"),
+}
 TEMAS = ["claro", "oscuro", "morado", "rosado"]
 ROLES = ["admin", "supervisor", "comprador", "atencion", "logistica"]
 # Roles de versiones anteriores: editor/lector pasan al rol de menor alcance; acm y tienda salen de la app (se desactivan).

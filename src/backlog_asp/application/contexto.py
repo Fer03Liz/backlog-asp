@@ -202,12 +202,8 @@ class Context:
 
 
 def con_eta(casos: list, ctx) -> list:
-    """Agrega `eta_ingram`: la ETA que se comunica (Apple, tiendas y pantalla), que nunca queda en el pasado."""
-    from .correos import fecha_prometida, parametros_tienda      # aquí y no arriba: correos importa este módulo
-    transito, horizonte = parametros_tienda(ctx)
-    for c in casos:
-        c["eta_ingram"] = fecha_prometida(c, ctx, transito, horizonte)[0] if c["pendiente"] else None
-    return casos
+    from . import eta                              # aquí y no arriba: eta usa correos, que importa este módulo
+    return eta.con_eta(casos, ctx)
 
 
 def load_cases(conn, ctx: Context, include_closed: bool = False, closed_days: int = 45) -> list:

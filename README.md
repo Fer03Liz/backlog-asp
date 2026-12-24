@@ -160,8 +160,8 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 **Fechas del caso.**
 - **Llegada:** la primera que exista, en este orden: recepción registrada, OH, EDD de la guía en el KGB y ETA de Apple.
 - **Despacho posible:** el día hábil siguiente a la llegada. Nunca el mismo día, ni fines de semana ni festivos de Colombia, que se calculan solos (Ley Emiliani y Semana Santa).
-- **ETA Ingram:** la que se comunica (pantalla, correos, reporte a Apple y Power BI). Nunca queda en el pasado: ETA de Apple + el plazo; si venció, el despacho según la guía o la compra vigente; si no hay, N días hábiles desde hoy. La ETA de Apple se conserva como referencia.
-- **Motivo:** una vez puesto no cambia solo. Un caso sin motivo se vuelve a evaluar en cada carga.
+- **ETA Ingram:** la que se comunica (pantalla, correos, reporte a Apple y Power BI). Toda línea abierta tiene una, en día hábil y nunca en el pasado. Queda fija: solo cambia si vence, si la guía llega después de lo prometido o si una persona cambia la fecha de despacho. Todo cambio guarda la fecha anterior y su causa (ALAC, ACM, cliente, compra, CEVA, Miami, Apple, aduana…).
+- **Motivo:** se define una sola vez y nadie lo edita. Un caso sin motivo se vuelve a evaluar en cada carga.
 - **Plazo de alertas:** ETA + 2 días (parámetro). Pasado ese día el caso queda en rojo.
 
 **Indicadores.**

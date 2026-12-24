@@ -81,7 +81,7 @@ async function iniciar() {
   S.me = await api('GET', '/api/me');
   avisoVersion();
   S.me.pestanas = S.me.pestanas || ['casos', 'guias', 'partes', 'ceva', 'correos', 'contactos', 'indicadores', 'reportes', 'cargas', 'admin', 'usuario'];   // servidor de otra versión
-  for (const k of ['motivos', 'tipos_upgrade', 'temas', 'propuestas', 'aprobacion', 'estados', 'roles']) S.me[k] = S.me[k] || [];   // servidor de otra versión
+  for (const k of ['motivos', 'causas_eta', 'tipos_upgrade', 'temas', 'propuestas', 'aprobacion', 'estados', 'roles']) S.me[k] = S.me[k] || [];   // servidor de otra versión
   aplicarTema(S.me.tema);
   S.hoy = S.me.hoy;
   $('#quien').textContent = `${S.me.full_name || S.me.username} (${S.me.rol_nombre || S.me.role})`;
@@ -156,12 +156,12 @@ function filtrados() {
     if (c.finalizado && !f.cerrados && f.estado !== c.estado) return false;
     if (f.motivo === '__sin__' && c.motivo) return false;
     if (f.motivo === '__miss__' && !c.posible_miss) return false;
-    if (f.motivo === '__distinto__' && !(c.motivo_sugerido && c.motivo_sugerido !== c.motivo)) return false;
     if (f.motivo && !f.motivo.startsWith('__') && c.motivo !== f.motivo) return false;
     if (f.superAsp && !c.super_asp) return false;
     if (f.letrero && !letreros(c).some((l) => !l.apagado && (f.letrero === 'cualquiera' || l.tipo === f.letrero))) return false;
     if (f.guia && !c.tracking_list.includes(f.guia)) return false;
     if (f.alerta === 'rojo' && c.nivel !== 'rojo') return false;
+    if (f.alerta === 'eta' && !(c.pendiente && c.eta_anterior && c.eta_causa)) return false;
     if (f.alerta === 'con' && !['rojo', 'ambar'].includes(c.nivel)) return false;
     if (f.alerta === 'sin' && ['rojo', 'ambar'].includes(c.nivel)) return false;
     if (f.alerta.startsWith('code:') && !c.alerts.some((a) => a.code === f.alerta.slice(5))) return false;
@@ -219,7 +219,7 @@ function pintarCasos() {
     h('label', { class: 'campo' }, 'Tienda', h('select', { onchange: set('tienda') }, opciones(unicos(S.casos.map((c) => c.list_name)), f.tienda, 'Todas'))),
     h('label', { class: 'campo' }, 'Estado', h('select', { onchange: set('estado') }, opciones(S.me.estados, f.estado, 'Todos'))),
     h('label', { class: 'campo' }, 'Motivo', h('select', { onchange: set('motivo') },
-      [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__miss__', 'Posible Miss por revisar'], ['__distinto__', 'Distinto al sugerido'], ...S.me.motivos.map((m) => [m, m])]
+      [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__miss__', 'Posible Miss por revisar'], ...S.me.motivos.map((m) => [m, m])]
         .map(([k, t]) => h('option', { value: k, selected: f.motivo === k }, t)))),
     h('label', { class: 'campo' }, 'Se puede resolver con', h('select', { id: 'f-letrero', onchange: set('letrero') },
       [['', 'Todos'], ['sustituto', 'Sustituto'], ['color', 'WUR por cambio de color'], ['ceva', 'Compra a CEVA Colombia'], ['cualquiera', 'Cualquiera de las tres']]
@@ -228,6 +228,7 @@ function pintarCasos() {
       h('option', { value: '' }, 'Todas'),
       h('option', { value: 'rojo', selected: f.alerta === 'rojo' }, 'Solo rojas'),
       h('option', { value: 'con', selected: f.alerta === 'con' }, 'Rojas y ámbar'),
+      h('option', { value: 'eta', selected: f.alerta === 'eta' }, 'ETA cambió'),
       h('option', { value: 'sin', selected: f.alerta === 'sin' }, 'Sin alertas'),
       h('option', { value: 'sustituto', selected: f.alerta === 'sustituto' }, 'Con sustituto oficial disponible'),
       codigos.map((c) => h('option', { value: `code:${c}`, selected: f.alerta === `code:${c}` }, ALERTAS_NOMBRE[c] || c)))),
@@ -358,6 +359,7 @@ function filaCaso(c) {
   h('td', {}, h('span', { class: `etiqueta${c.option_short === 'OH' ? ' oh' : ''}` }, c.option_short),
     c.compra_miami ? h('span', { class: 'sub' }, `Miami comprada ${fecha(c.compra_miami.fecha_compra)}`) : null),
   h('td', { class: 'fecha' }, fecha(c.eta_ingram || c.eta_jenny),
+  c.eta_ingram && c.eta_anterior && c.eta_causa ? h('span', { class: 'sub', title: c.eta_detalle || '' }, `Antes ${fecha(c.eta_anterior)}: ${c.eta_causa}`) : null,
   c.eta_ingram ? h('span', { class: `sub${dias !== null && dias < 0 ? ' dias-neg' : ''}`, title: 'Fecha original de Apple' }, c.eta_jenny ? `Apple ${fecha(c.eta_jenny)}${dias < 0 ? ' (vencida)' : ''}` : 'Apple sin fecha') : null),
   h('td', {}, carril(c)),
   h('td', { class: 'fecha c-despacho' }, fecha(c.despacho_posible), h('span', { class: 'sub' }, c.finalizado ? 'despachado' : c.despacho_comprometido ? 'comprometido' : c.llegada_fuente)),
@@ -443,6 +445,7 @@ const CAMPOS = {
   reemplazo_tipo: 'Motivo del Upgrade', motivo: 'Motivo del backlog', confirmacion_cliente: 'Confirmación del cliente', kam_enviado: 'Correo a la ACM',
   reserva_sku: 'Pieza reservada', reserva_at: 'Reservada el', reserva_por: 'Reservó', reserva_correo: 'Correo a logística',
   dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', css_linea: 'Respuesta de ALAC (línea nueva en GSX)', pns: 'PNS de la línea anterior', sap_editado: 'Nota de venta en SAP', justificacion_subs: 'Justificación para la ACM', cotizacion_desde: 'En cotización desde',
+  eta_ingram: 'ETA Ingram', eta_anterior: 'ETA anterior', eta_causa: 'Causa del cambio de ETA', eta_detalle: 'Detalle del cambio de ETA', eta_cambio_at: 'ETA cambiada el', eta_manual: 'ETA puesta por una persona',
 };
 
 // Bloqueo: mientras un caso está abierto en pantalla, nadie más lo cambia; el servidor lo vence a los 2 minutos sin señal.
@@ -593,10 +596,14 @@ async function abrirDetalle(key) {
   g.pns = h('input', { type: 'date', value: c.pns || '', max: S.hoy });
   g.sap_editado = h('input', { type: 'date', value: c.sap_editado || '', max: S.hoy });
   g.justificacion_subs = h('textarea', { maxlength: 500, rows: 2, value: c.justificacion_subs || '', placeholder: 'Vacío: el sistema la redacta si no es la opción de Apple' });
+  g.eta_causa = h('select', {}, h('option', { value: '' }, 'Sin cambio de ETA'), S.me.causas_eta.map((x) => h('option', { value: x, selected: x === c.eta_causa }, x)));
+  g.eta_detalle = h('input', { value: c.eta_detalle || '', maxlength: 500, placeholder: 'Qué pasó (obligatorio si elige «Otra»)' });
+  g.fecha_despacho.addEventListener('change', () => { g.eta_causa.value = ''; g.eta_detalle.value = ''; });   // otra fecha, otra justificación
   const editable = puedeEditar() && !ocupado;
   Object.values(g).forEach((el) => { el.disabled = !editable; });
   g.responsable.disabled = true; g.responsable.title = 'Queda a nombre de quien edita el caso.';
   if (S.me.puede_motivo === false) { g.motivo.disabled = true; g.motivo.title = 'El motivo no lo clasifica servicio al cliente.'; }
+  if (c.motivo) { g.motivo.disabled = true; g.motivo.title = 'El motivo ya está definido y no se edita.'; }
   if (!S.me.puede_aprobar) { if (c.fecha_recepcion) g.fecha_recepcion.disabled = true; if (c.fecha_despacho) g.fecha_despacho.disabled = true; }
   const texto = h('textarea', { maxlength: 2000, placeholder: 'Cómo se está solucionando este caso…' });
   const orig = Object.fromEntries(Object.entries(g).map(([k, el]) => [k, el.value]));
@@ -641,10 +648,11 @@ async function abrirDetalle(key) {
     h('div', { class: 'form' },
       campo('Estado', g.estado), campo('Responsable (quien lo editó)', g.responsable),
       campo('Motivo del backlog', g.motivo),
-      c.motivo_razon && S.me.puede_motivo !== false && (!c.motivo_sugerido || c.motivo_sugerido !== c.motivo)
-        ? h('p', { class: 'nota ancho' }, c.motivo_sugerido ? `El sistema sugiere «${c.motivo_sugerido}». ${c.motivo_razon} Elíjalo y guarde para confirmarlo.` : c.motivo_razon) : null,
+      !c.motivo && c.motivo_razon && S.me.puede_motivo !== false
+        ? h('p', { class: 'nota ancho' }, c.motivo_sugerido ? `El sistema sugiere «${c.motivo_sugerido}». ${c.motivo_razon} Elíjalo y guarde para confirmarlo; después no se edita.` : c.motivo_razon) : null,
       c.motivo && c.motivo === c.motivo_auto ? h('p', { class: 'nota ancho' }, `Puesto automáticamente el ${fechaLarga(c.motivo_auto_at.slice(0, 10))}. ${c.motivo_auto_razon || ''}`) : null,
-      campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
+      campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho (ETA Ingram)', g.fecha_despacho),
+      campo('Por qué cambió la ETA', g.eta_causa), campo('Detalle del cambio de ETA', g.eta_detalle),
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
       campo('Confirmación del cliente (después de la ACM)', g.confirmacion_cliente),
       campo('Dispatch ID (reparación en GSX; va en el correo a Apple)', g.dispatch_id),
@@ -692,7 +700,7 @@ async function abrirDetalle(key) {
   }
 
   panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Fechas'), h('dl', { class: 'datos' },
-    c.eta_ingram ? dato('ETA Ingram (siempre a futuro)', fechaLarga(c.eta_ingram)) : null,
+    c.eta_ingram ? dato('ETA Ingram', fechaLarga(c.eta_ingram), c.eta_anterior && c.eta_causa ? ` (antes ${fechaLarga(c.eta_anterior)}: ${c.eta_causa}${c.eta_detalle ? `. ${c.eta_detalle}` : ''})` : '') : null,
     dato('ETA de Apple', fechaLarga(c.eta_jenny), c.eta_changes ? ` (inicial ${fechaLarga(c.eta_first)}, ${c.eta_changes} cambio${c.eta_changes > 1 ? 's' : ''})` : ''),
     dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente}${c.llegada_vencida ? `; debía llegar el ${fechaLarga(c.llegada_vencida)}` : ''})`),
     dato(c.finalizado ? 'Despachado' : c.despacho_comprometido ? 'Despacho comprometido' : 'Despacho posible', fechaLarga(c.despacho_posible)),
@@ -1800,6 +1808,8 @@ function pintarLote() {
     estado: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.estados.map((e) => h('option', { value: e }, e))),
     responsable: h('input', { maxlength: 80, placeholder: 'Sin cambio' }),
     fecha_recepcion: h('input', { type: 'date' }), fecha_despacho: h('input', { type: 'date' }),
+    eta_causa: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.causas_eta.map((x) => h('option', { value: x }, x))),
+    eta_detalle: h('input', { maxlength: 500, placeholder: 'Sin cambio' }),
     novedad_despacho: h('input', { maxlength: 500, placeholder: 'Sin cambio' }),
     propuesta: h('select', {}, h('option', { value: '__' }, '— Sin cambio —'),
       h('optgroup', { label: 'Según el letrero de cada caso' }, h('option', { value: '__sustituto__' }, 'Usar el sustituto de cada caso'),
@@ -1853,7 +1863,7 @@ function pintarLote() {
     h('span', { class: 'separa' }), h('button', { class: 'btn sec', type: 'button', onclick: intentar(pintarTandas) }, 'Tandas de hoy')),
   h('p', { class: 'nota' }, 'Solo se aplica lo que llene. Las fechas de recepción y despacho que ya estén registradas no se cambian aquí (requieren solicitud).'),
   h('div', { class: 'form lote-form' }, campo('Estado', f.estado), campo('Responsable', f.responsable), campo('Fecha de recepción', f.fecha_recepcion),
-    campo('Fecha de despacho', f.fecha_despacho), campo('Novedad en despacho', f.novedad_despacho), campo('Cambio de solución', f.propuesta),
+    campo('Fecha de despacho (ETA Ingram)', f.fecha_despacho), campo('Por qué cambió la ETA', f.eta_causa), campo('Detalle del cambio de ETA', f.eta_detalle), campo('Novedad en despacho', f.novedad_despacho), campo('Cambio de solución', f.propuesta),
     campo('Aprobación ACM', f.aprobacion_kam), f.motivo ? campo('Motivo del backlog', f.motivo) : null),
   cierre,
   coment, h('div', { class: 'acciones' }, vis, h('button', { class: 'btn', type: 'button', onclick: previa }, 'Vista previa')), res,
@@ -1884,10 +1894,11 @@ function bloqueSolicitud(c, det, key) {
     c.fecha_recepcion ? h('option', { value: 'fecha_recepcion' }, 'Fecha de recepción') : null);
   const nueva = h('input', { type: 'date', class: 'solo' });
   const motivo = h('textarea', { maxlength: 500, placeholder: 'Motivo del cambio (obligatorio)' });
+  const causa = h('select', { class: 'solo' }, h('option', { value: '' }, 'Otra (la explico abajo)'), S.me.causas_eta.filter((x) => !x.startsWith('Otra')).map((x) => h('option', { value: x }, x)));
   const form = h('div', { class: 'solicitud-form', hidden: true },
-    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Fecha', campoSel), h('label', { class: 'campo' }, 'Nueva fecha (vacía = borrar)', nueva)), motivo,
+    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Fecha', campoSel), h('label', { class: 'campo' }, 'Nueva fecha (vacía = borrar)', nueva), h('label', { class: 'campo' }, 'Por qué cambia la ETA', causa)), motivo,
     h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
-      await api('POST', `/api/cases/${encodeURIComponent(key)}/solicitudes`, { campo: campoSel.value, valor_nuevo: nueva.value || null, motivo: motivo.value });
+      await api('POST', `/api/cases/${encodeURIComponent(key)}/solicitudes`, { campo: campoSel.value, valor_nuevo: nueva.value || null, motivo: motivo.value, causa: causa.value || null });
       aviso('Solicitud enviada al administrador.'); refrescarAvisos(); abrirDetalle(key);
     }) }, 'Enviar solicitud')));
   const protegidas = !S.me.puede_aprobar && (c.fecha_despacho || c.fecha_recepcion);

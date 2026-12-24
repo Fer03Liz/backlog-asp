@@ -161,6 +161,11 @@ MIGRACIONES: list = [
     ("cases", "finalizado_por", "NVARCHAR(64)"),
     ("caso_calculado", "finalizado", D),
     ("caso_calculado", "eta_ingram", D),                  # la ETA que se comunica: nunca queda en el pasado
+    ("caso_calculado", "eta_anterior", D), ("caso_calculado", "eta_causa", "NVARCHAR(80)"), ("caso_calculado", "eta_detalle", "NVARCHAR(500)"),
+    ("cases", "eta_ingram", D), ("cases", "eta_anterior", D), ("cases", "eta_causa", "NVARCHAR(80)"),   # último cambio de ETA y por qué
+    ("cases", "eta_detalle", "NVARCHAR(500)"), ("cases", "eta_cambio_at", D),
+    ("cases", "eta_manual", "INT"),                       # 1 = la fecha la puso una persona
+    ("solicitudes_fecha", "causa", "NVARCHAR(80)"),       # causa del cambio de ETA que se pide
     ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.

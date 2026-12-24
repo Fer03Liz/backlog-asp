@@ -8,7 +8,7 @@ import openpyxl
 import pytest
 
 from backlog_asp import config
-from backlog_asp.application import ceva, contexto, inventario, motivos, reporte_ingram
+from backlog_asp.application import calculado, ceva, contexto, inventario, motivos, reporte_ingram
 from backlog_asp.application.cargas import register_load
 from backlog_asp.application.correos import parametros_tienda
 from backlog_asp.domain.abastecimiento import fecha_archivo
@@ -201,5 +201,74 @@ def test_estados_de_compra_se_pierden_si_cambia_lo_aprobado():
 
 def test_ingram_status_del_fg():
     base = {"aprobacion_cliente": "FG", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada"}
-    assert reporte_ingram.estado_ingram({**base, "estado": "Esperando compra"}) == "New Line in Progress"
+    assert reporte_ingram.estado_ingram({**base, "estado": "Esperando compra"}) == "Other"
     assert reporte_ingram.estado_ingram({**base, "estado": "Compra enviada"}) == "FG in Transit"
+
+
+# ---------------------------------------------------------------- la ETA queda fija y todo cambio se justifica
+def _guardar(conn, monkeypatch=None, hoy=None):
+    if hoy:
+        monkeypatch.setenv("BACKLOG_HOY", hoy)
+    calculado.refrescar(conn)
+    return casos(conn)
+
+
+@solo_sqlite
+def test_la_eta_queda_fija_y_al_vencer_lleva_causa(conn, monkeypatch):
+    aprobado = {"option_jenny": "FG", "aprobacion_kam": "Aprobada", "sku_reemplazo": "MJXP4LZ/A"}
+    caso(conn, "alac", "661-1", confirmacion_cliente="Aprobada", apple_enviado="2026-12-20", **aprobado)
+    caso(conn, "compra", "661-1", confirmacion_cliente="Aprobada", estado="Esperando compra", **aprobado)
+    caso(conn, "ceva", "661-2", option_jenny="OH")
+    caso(conn, "miami", "661-3")
+    conn.execute("INSERT INTO miami_purchases(key_notif, part_norm, proveedor, estado, fecha_estado, fecha_compra, created_at) "
+                 "VALUES('ceva','661-2','CEVA Colombia','Comprada','2026-12-20','2026-12-20','2026-12-20')")
+    conn.commit()
+    antes = {k: c["eta_ingram"] for k, c in _guardar(conn).items()}
+    assert {k: c["eta_ingram"] for k, c in _guardar(conn, monkeypatch, "2026-12-24").items()} == antes     # no se corre sola
+    cs = _guardar(conn, monkeypatch, "2027-01-13")
+    assert {k: c["eta_causa"] for k, c in cs.items()} == {
+        "alac": "ALAC se demoró en responder", "compra": "La compra se demoró", "ceva": "CEVA se demoró en despachar",
+        "miami": "Miami se demoró en despachar"}
+    for k, c in cs.items():
+        assert c["eta_ingram"] >= "2027-01-13" and c["eta_anterior"] == antes[k]
+    ctx = contexto.Context(conn)
+    f = reporte_ingram.fila(cs["alac"], ctx, *parametros_tienda(ctx))
+    assert "waiting for ALAC response" in f["Observations / Action Plan"] and f["ETA Delay Reason"] == "Other (See Observations)"
+    assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE username='sistema' AND target='alac'").fetchone()["n"] == 1
+    fila = conn.execute("SELECT * FROM caso_calculado WHERE key_notif='miami'").fetchone()
+    assert fila["fecha_tienda"] == fila["eta_ingram"] == cs["miami"]["eta_ingram"] and fila["eta_causa"]
+
+
+@solo_sqlite
+def test_recepcion_con_la_guia_en_transito_no_adelanta_la_eta(conn):
+    """Casos reales del 23-dic: recepción y despacho registrados, pero la guía llega el 8 de enero."""
+    guia(conn, "661-1", "In Transit", "2027-01-08", "ACSP001111")
+    caso(conn, "a", "661-1", option_jenny="In Transit", tracking=json.dumps(["ACSP001111"]), estado="En gestión",
+         fecha_recepcion="2026-12-22", fecha_despacho="2026-12-24")
+    conn.commit()
+    c = _guardar(conn)["a"]
+    assert c["eta_ingram"] == "2027-01-12" and c["eta_anterior"] == "2026-12-24"            # el 11 es festivo
+    assert c["eta_causa"] == "La guía llega después de lo previsto" and "08/01/2027" in c["eta_detalle"]
+
+
+def test_cambiar_la_fecha_exige_causa(monkeypatch):
+    monkeypatch.setenv("BACKLOG_HOY", HOY)
+    old = fg(fecha_despacho="2026-12-24", eta_ingram="2026-12-24")
+    with pytest.raises(GestionError, match="causa"):
+        calcular(old, {"fecha_despacho": "2026-12-30"})
+    with pytest.raises(GestionError, match="Explique"):
+        calcular(old, {"fecha_despacho": "2026-12-30", "eta_causa": "Otra (explicar)"})
+    with pytest.raises(GestionError, match="pasado"):
+        calcular(old, {"fecha_despacho": "2026-12-22"})
+    diff = calcular(old, {"fecha_despacho": "2026-12-30", "eta_causa": "CEVA se demoró en despachar"})
+    assert diff["eta_ingram"]["ahora"] == "2026-12-30" and diff["eta_anterior"]["ahora"] == "2026-12-24"
+    assert diff["eta_causa"]["ahora"] == "CEVA se demoró en despachar" and diff["eta_manual"]["ahora"] == 1
+    assert calcular(old, {"fecha_despacho": HOY})["eta_causa"]["ahora"] == "Se adelantó la fecha"
+    assert "eta_causa" not in calcular(fg(), {"fecha_despacho": "2026-12-30"})               # primera fecha: no hay cambio
+
+
+def test_nunca_sale_new_line_in_progress():
+    for opcion in ("In Transit", "Miami", "OH", "To be Defined", "Refund", None):
+        for propuesta in (None, "Sustituto", "CEVA Colombia", "Miami", "In Transit", "Otra"):
+            for estado in ("Nuevo", "Esperando compra", "Aprobado"):
+                assert reporte_ingram.estado_ingram({"option_jenny": opcion, "propuesta": propuesta, "estado": estado}) != "New Line in Progress"

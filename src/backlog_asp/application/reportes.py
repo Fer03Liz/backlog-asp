@@ -17,7 +17,7 @@ from ..domain.calendario import d, fmt, iso
 from ..domain.errores import ErrorNegocio
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
 from . import contexto, motivos
-from .correos import fecha_prometida, grupo_tienda, parametros_tienda
+from .correos import grupo_tienda, parametros_tienda
 from .auditoria import audit
 
 MAX_DIAS = 31          # periodo máximo de los reportes por fecha
@@ -95,7 +95,9 @@ def periodo_defecto(ctx) -> tuple:
     return dia.isoformat(), dia.isoformat()
 
 
-_fecha_tienda = fecha_prometida          # la misma regla del correo diario y de la pantalla
+def _fecha_tienda(c, ctx, td, horizonte) -> tuple:
+    """(ETA Ingram, tipo): la misma del correo diario y de la pantalla (application/eta.py)."""
+    return c.get("eta_ingram"), c.get("eta_tipo")
 
 
 def _vieja(ctx, fecha_iso) -> bool:
@@ -156,6 +158,13 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
             sin_equivalente += 1
     avisos = []
     _aviso_fuente(ctx, fuentes, "backlog", "backlog", avisos)
+    hoy = ctx.today.isoformat()
+    if viejos := [f"{n} ({fmt(d(fuentes[k])) if fuentes.get(k) else 'sin cargar'})" for k, n in
+                  (("backlog", "backlog"), ("inventario", "inventario"), ("openorders", "Open Orders"), ("kgb", "KGB"),
+                   ("ceva", "ONHAND CEVA")) if (fuentes.get(k) or "")[:10] < hoy]:
+        avisos.append(f"Archivos que no son de hoy: {', '.join(viejos)}.")
+    if cambiaron := sum(c["pendiente"] and c.get("eta_cambio_at") == hoy for c in casos):
+        avisos.append(f"{cambiaron} líneas cambiaron hoy de ETA Ingram: revise la causa (filtro Alertas → «ETA cambió»).")
     if sin_motivo:
         avisos.append(f"{sin_motivo} líneas sin motivo (la columna Missed Reason sale en blanco)"
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
@@ -167,8 +176,8 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
         avisos.append(f"{miss} posibles Miss por revisar (filtro Motivo → «Posible Miss por revisar»).")
     _avisos_transito(ctx, casos, avisos)
     if sin_eta:
-        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): New ETA Ingram es estimada a "
-                      f"{ctx.settings.get('eta_sin_fecha_dias', '10')} días hábiles.")
+        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): New ETA Ingram es "
+                      "estimada según la solución.")
     avisos.append("Ingram Status, ETA Delay Reason, Missed Reason y Observations se arman con lo que sabe la herramienta: revíselas "
                   "en el Excel antes de enviarlo a Apple.")
     return cols, filas, avisos

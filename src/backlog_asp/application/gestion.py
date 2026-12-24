@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from ..domain.calendario import today
 from ..domain.casos import POSIBLE_MISS
+from ..domain.catalogos import CAUSAS_ETA, ETA_OTRA
 from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain import sustitutos as sustitutos_oficiales
@@ -36,6 +37,18 @@ def guardar(conn, user, key: str, diff: dict, origen: str = None) -> None:
 # Un caso que el sistema marcó como Posible Miss y se clasifica «No inventory» es justo ese caso, así que ese cambio
 # conserva la restricción de antes.
 MOTIVO_MISS = "No inventory / No inventory"
+
+
+def _exigir_motivo_fijo(user, old: dict, changes: dict) -> None:
+    """El motivo se define una sola vez y nadie lo edita. Un formulario abierto desde antes lo envía vacío: no cuenta."""
+    if "motivo" not in changes or not old.get("motivo"):
+        return
+    if changes["motivo"] in (None, old["motivo"]):
+        del changes["motivo"]
+        return
+    if user["role"] not in MOTIVO:
+        raise GestionError("Servicio al cliente no clasifica el motivo del backlog.", 403)
+    raise GestionError(f"El motivo ya está definido («{old['motivo']}») y no se edita.", 409)
 
 
 def _exigir_miss(conn, user, old: dict, changes: dict) -> None:
@@ -158,6 +171,7 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
     bloqueos.exigir(conn, user, key)
     old = dict(row)
     changes = normalizar(body)
+    _exigir_motivo_fijo(user, old, changes)
     _exigir_miss(conn, user, old, changes)
     _exigir_sustituto_oficial(conn, old, changes)
     _exigir_reemplazo_valido(conn, old, changes)
@@ -238,7 +252,9 @@ def reabrir(conn, user, key: str) -> None:
 
 
 # ---------------------------------------------------------------- solicitudes de cambio de fecha
-def solicitar(conn, user, key: str, campo: str, valor_nuevo, motivo: str) -> int:
+def solicitar(conn, user, key: str, campo: str, valor_nuevo, motivo: str, causa: str = None) -> int:
+    if causa and causa not in CAUSAS_ETA:
+        raise GestionError("Causa del cambio de ETA no válida.", 422)
     if campo not in PROTEGIDAS:
         raise GestionError("Solo se solicitan cambios de la fecha de recepción o de despacho.", 422)
     row, pendiente = conn.select_many([
@@ -260,8 +276,8 @@ def solicitar(conn, user, key: str, campo: str, valor_nuevo, motivo: str) -> int
     if pendiente:
         raise GestionError("Ya hay una solicitud pendiente para esta fecha.", 409)
     cur = conn.execute(
-        """INSERT INTO solicitudes_fecha(key_notif, campo, valor_actual, valor_nuevo, motivo, solicitado_por, solicitado_at)
-           VALUES(?,?,?,?,?,?,?)""", (key, campo, actual, nuevo, motivo[:500], user["username"], now_iso()))
+        """INSERT INTO solicitudes_fecha(key_notif, campo, valor_actual, valor_nuevo, motivo, solicitado_por, solicitado_at, causa)
+           VALUES(?,?,?,?,?,?,?,?)""", (key, campo, actual, nuevo, motivo[:500], user["username"], now_iso(), causa))
     audit(conn, user, "solicitud_fecha", key, {"id": cur.lastrowid, "campo": campo, "antes": actual, "ahora": nuevo, "motivo": motivo[:200]})
     return cur.lastrowid
 
@@ -296,6 +312,8 @@ def resolver(conn, admin, sid: int, aprobar: bool, respuesta: str) -> None:
     if aprobar:
         old = dict(conn.execute("SELECT * FROM cases WHERE key_notif=?", (s["key_notif"],)).fetchone())
         diff = {s["campo"]: {"antes": old[s["campo"]], "ahora": s["valor_nuevo"]}} if old[s["campo"]] != s["valor_nuevo"] else {}
+        if diff and s["campo"] == "fecha_despacho" and s["valor_nuevo"]:       # la ETA Ingram cambia con su justificación
+            diff = calcular(old, {"fecha_despacho": s["valor_nuevo"], "eta_causa": s["causa"] or ETA_OTRA, "eta_detalle": s["motivo"]})
         guardar(conn, admin, s["key_notif"], diff, f"solicitud #{sid} de {s['solicitado_por']}: {s['motivo'][:120]}")
     conn.defer("UPDATE solicitudes_fecha SET estado=?, resuelto_por=?, resuelto_at=?, respuesta=? WHERE id=?",
                ("Aprobada" if aprobar else "Rechazada", admin["username"], now_iso(), respuesta, sid))
@@ -415,16 +433,22 @@ def _plan(conn, user, keys: list, cambios: dict):
             propios.pop("sku_reemplazo", None)
             omitidos.append({"key": key, "motivo": str(exc)})
         try:
+            _exigir_motivo_fijo(user, old, propios)
             _exigir_miss(conn, user, old, propios)
         except GestionError as exc:
             propios.pop("motivo")
             omitidos.append({"key": key, "motivo": str(exc)})
         try:
             diff = _firmar(user, calcular(old, propios))
-        except GestionError as exc:                      # «Aprobado» en un caso que no es WUR, Upgrade ni FG
-            propios.pop("estado", None)
+        except GestionError as exc:                      # «Aprobado» en un caso que no es WUR, Upgrade ni FG, o ETA sin causa
             omitidos.append({"key": key, "motivo": str(exc)})
-            diff = _firmar(user, calcular(old, propios))
+            diff = {}
+            for quitar in (("estado",), ("fecha_despacho", "eta_causa", "eta_detalle"), ("estado", "fecha_despacho", "eta_causa", "eta_detalle")):
+                try:
+                    diff = _firmar(user, calcular(old, {k: v for k, v in propios.items() if k not in quitar}))
+                    break
+                except GestionError:
+                    continue
         plan.append({"key": key, "tienda": old["list_name"], "parte": old["assembly"], "diff": diff})
     if sugerido:
         cambios["motivo"] = "el sugerido"
@@ -514,6 +538,8 @@ def lote_deshacer(conn, user, lid: int) -> dict:
             continue
         diff = {}
         for campo, v in h["diff"].items():
+            if campo == "motivo":                     # el motivo no se edita: deshacer la tanda no lo quita
+                continue
             if cur[campo] == v["ahora"]:              # no se toca lo que alguien cambió después
                 diff[campo] = {"antes": v["ahora"], "ahora": v["antes"]}
             else:

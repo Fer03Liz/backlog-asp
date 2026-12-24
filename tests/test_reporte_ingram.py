@@ -69,12 +69,14 @@ def test_estado_de_ingram():
     assert e({"aprobacion_cliente": "FG", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada"}) == "FG in Transit"
     assert e({"aprobacion_cliente": "WUR", "aprobacion_kam": "Pendiente"}) == "Other"
     assert e({"aprobacion_cliente": "WUR", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada"}) == "Prepare to Ship"
-    assert e({"llegada_fuente": "Inventario propio"}) == "Prepare to Ship"
+    assert e({"llegada_fuente": "Inventario propio", "inventario": {"via": "parte"}}) == "Prepare to Ship"
+    assert e({"option_jenny": "In Transit", "llegada_fuente": "Recibido", "estado": "En gestión"}) == "Waiting Intransit AWB"
     assert e({"compra_miami": {"proveedor": "CEVA Colombia"}}) == "Prepare to Ship"
     assert e({"compra_miami": {"proveedor": None}}) == "In Transit to Miami"
     assert e({"option_jenny": "OH"}) == "Other"
     assert e({"option_jenny": "In Transit", "kgb_match": "guia_no_kgb"}) == "Waiting Intransit AWB"
-    assert e({"option_jenny": "In Transit", "kgb_match": "guia_parte"}) == "New Line in Progress"
+    assert e({"option_jenny": "In Transit", "kgb_match": "guia_parte"}) == "Waiting Intransit AWB"
+    assert e({"option_jenny": "Miami"}) == "In Transit to Miami"
 
 
 def test_missed_reason_es_el_motivo_del_backlog():
@@ -220,7 +222,7 @@ def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
     assert [f["Notifctn"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1", "2"]
     assert [f["Ship_to"] for f in grupos["MAC CENTER COLOMBIA SAS"]["plantilla"]] == ["1923001", "1923002"]
     assert {f["Ship_to"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]} == {"1923003"}
-    assert [f["Ingram Status"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]] == ["New Line in Progress", "Dispatched"]
+    assert [f["Ingram Status"] for f in grupos["ISHOP COLOMBIA SAS"]["plantilla"]] == ["In Transit to Miami", "Dispatched"]
     assert reporte_cuentas._tiendas(grupos["MAC CENTER COLOMBIA SAS"]) == ["1923001", "1923002"]
 
     wb = libro(reporte_cuentas._excel(grupos["MAC CENTER COLOMBIA SAS"]))
@@ -228,7 +230,7 @@ def test_un_correo_por_cuenta_con_el_excel_de_la_plantilla(conn):
     ws = wb["Backlog"]
     assert [c.value for c in ws[1]] == TITULOS_APPLE
     assert ws["H2"].value is None and ws["AD2"].value is None and ws["AH2"].value is None     # sin PO ni datos internos
-    assert ws["AA2"].value is not None and ws["Z2"].value == "New Line in Progress"
+    assert ws["AA2"].value is not None and ws["Z2"].value == "In Transit to Miami"
     assert libro(reporte_cuentas._excel(grupos["ISHOP COLOMBIA SAS"])).sheetnames == ["Casos", "Backlog", "Despachadas"]
 
     correo = reporte_cuentas._correo(conn, ctx, "MAC CENTER COLOMBIA SAS", grupos["MAC CENTER COLOMBIA SAS"], "Equipo")

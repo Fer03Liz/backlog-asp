@@ -14,10 +14,11 @@ import io
 from datetime import date
 
 from ..domain.calendario import d, iso
-from ..domain.catalogos import MOTIVOS
+from ..domain.catalogos import CAUSAS_ETA, ETA_ADELANTADA, MOTIVOS
 from ..domain.casos import CEVA
 from . import contexto
 from .correos import parametros_tienda
+from .eta import en_bodega
 from .reportes import _categoria, _fecha_tienda, _valor
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -66,7 +67,8 @@ def _letra(titulo: str) -> str:
 # ---------------------------------------------------------------- reglas de las columnas de Ingram
 def estado_ingram(c) -> str:
     """Ingram Status: en qué punto va el caso, según lo que ya sabe la herramienta. «Purchasing AC» sigue en la lista de la
-    plantilla de Apple, pero no se asigna: Apple pidió no usarlo (22-dic-2026). Lo comprado a CEVA es «Prepare to Ship»."""
+    plantilla de Apple, pero no se asigna: Apple pidió no usarlo (22-dic-2026). Lo comprado a CEVA es «Prepare to Ship».
+    «New Line in Progress» tampoco se asigna (Ferxxo, 23-dic-2026)."""
     if c.get("finalizado"):
         return "Dispatched"
     reemplazo = c.get("aprobacion_cliente")                       # WUR, Upgrade o FG
@@ -76,23 +78,24 @@ def estado_ingram(c) -> str:
             if not aprobado:
                 return "Quoting"
             if c.get("estado") == "Esperando compra":             # aprobado, pero el equipo aún no se compra
-                return "New Line in Progress"
+                return "Other"
             if c.get("estado") == "Compra enviada":
                 return "FG in Transit"
             return "FG in Transit" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
         if not aprobado:
             return "Other"                                        # espera a la ACM
         return "Prepare to Ship" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
-    if c.get("llegada_fuente") in ("Recibido", "En inventario", "Inventario propio"):
+    if en_bodega(c):
         return "Prepare to Ship"
     compra = c.get("compra_miami")
     if compra:
         return "Prepare to Ship" if compra.get("proveedor") == CEVA else "In Transit to Miami"
     if c.get("option_jenny") == "OH":                             # el OH es de CEVA y aún no se le compra
         return "Other"
-    if c.get("option_jenny") == "In Transit" and c.get("kgb_match") in ("sin_guia", "guia_no_kgb"):
+    solucion = c.get("propuesta") if c.get("propuesta") not in (None, "", "Mantener") else c.get("option_jenny")
+    if solucion == "In Transit":
         return "Waiting Intransit AWB"
-    return "New Line in Progress"
+    return "In Transit to Miami" if solucion == "Miami" else "Other"
 
 
 def razon_perdida(c) -> str | None:
@@ -105,6 +108,8 @@ def razon_retraso(c, estado, nueva, inicial) -> str | None:
     """ETA Delay Reason: solo cuando la fecha de Ingram pasa la ETA de Apple (y entonces hay que justificarla)."""
     if not (nueva and inicial and nueva[:10] > inicial[:10]) or estado == "Dispatched":
         return None
+    if c.get("eta_causa") in CAUSAS_ETA and c["eta_causa"] != ETA_ADELANTADA:      # la justificación registrada manda
+        return CAUSAS_ETA[c["eta_causa"]][0]
     if estado == "Quoting":
         return "Delay Quote"
     if estado == "Waiting Customer Confirmation":
@@ -138,8 +143,24 @@ def observaciones(c, ctx, estado, nueva, inicial) -> str | None:
             partes.append(f"Earliest possible dispatch is {_md(nueva)}, after the Apple ETA + {ctx.tol} days limit ({_md(iso(limite))}).")
         else:
             partes.append(f"Receiving and dispatch handling on the next business day after Apple ETA {_md(inicial)}: {_md(nueva)}.")
-    if estado == "Other" and c.get("option_jenny") == "OH" and not c.get("aprobacion_cliente"):
+    if estado == "Other" and c.get("option_jenny") == "OH" and not c.get("aprobacion_cliente") and c.get("propuesta") in (None, "", "Mantener", "OH"):
         partes.append("To be purchased from CEVA.")
+    if estado == "Other" and c.get("estado") == "Esperando compra":
+        partes.append("FG approved; purchase in progress.")
+    elif estado == "Other" and c.get("aprobacion_cliente"):
+        partes.append("Replacement pending ACM approval.")
+    elif estado == "Other" and c.get("propuesta") == "Sustituto":
+        partes.append(f"Will be fulfilled with substitute part {c.get('sku_reemplazo') or ''}".strip() + ".")
+    elif estado == "Other" and c.get("propuesta") == CEVA:
+        partes.append("To be purchased from CEVA.")
+    elif estado == "Other" and c.get("option_jenny") == "To be Defined":
+        partes.append("Solution to be defined by Apple.")
+    elif estado == "Other" and c.get("option_jenny") == "Refund":
+        partes.append("Refund option; pending Apple instructions.")
+    elif estado == "Other" and c.get("option_jenny") != "OH":
+        partes.append("Solution under review by Ingram.")
+    if estado != "Dispatched" and c.get("eta_causa") in CAUSAS_ETA and c.get("eta_anterior"):
+        partes.append(f"Ingram ETA changed from {_md(c['eta_anterior'])} to {_md(nueva)}: {CAUSAS_ETA[c['eta_causa']][1]}.")
     codigos = {a["code"] for a in c["alerts"]}
     guias = ", ".join(c.get("tracking_list") or [])
     if "GUIA_NO_KGB" in codigos:

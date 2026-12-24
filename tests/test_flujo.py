@@ -448,6 +448,16 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert ca.put("/api/me/perfil", json={"full_name": " ", "firma": ""}, headers=ha).status_code == 422
 
 
+def _sin_motivo(key):
+    """Deja el caso sin motivo para la prueba (en la app nadie lo quita)."""
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET motivo=NULL WHERE key_notif=?", (key,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_ajustes_sow1(app):
     """Cambios de la rama sow1: motivo Crédito, sin sustituto del Parts Data, precios protegidos y ETA + 2 días en el correo."""
     from backlog_asp.application.contexto import Context
@@ -469,8 +479,12 @@ def test_ajustes_sow1(app):
     # El motivo es el «Missed Reason» de Apple: lo acepta el catálogo y rechaza los nombres del catálogo anterior
     k = abierto["key_notif"]
     c.post(f"/api/cases/{k}/liberar", json={"forzar": True}, headers=H)
+    _sin_motivo(k)
     r = c.patch(f"/api/cases/{k}", json={"motivo": "Logistics / DC Apple"}, headers=H)
     assert r.status_code == 200, r.text
+    # Ya definido, nadie lo edita (ni el administrador); un formulario viejo que lo envía vacío no lo borra
+    assert c.patch(f"/api/cases/{k}", json={"motivo": "Demand_Increased / TSL=0"}, headers=H).status_code == 409
+    assert c.patch(f"/api/cases/{k}", json={"motivo": ""}, headers=H).status_code == 200
     assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Logistics / DC Apple"
     assert c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H).status_code in (400, 422)
 
@@ -564,7 +578,7 @@ def test_decisiones_ferxxo_28nov(app):
     try:
         previo = {r["key_notif"]: r["motivo_auto"] for r in conn.execute(
             "SELECT key_notif, motivo_auto FROM cases WHERE key_notif IN (?, ?)", marcados)}
-        conn.execute("UPDATE cases SET motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
+        conn.execute("UPDATE cases SET motivo=NULL, motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
         conn.commit()
     finally:
         conn.close()
@@ -574,7 +588,7 @@ def test_decisiones_ferxxo_28nov(app):
     k2 = libres[-4]["key_notif"]
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 403            # no autorizado
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": "Logistics / DC Apple"}, headers=HJ).status_code == 200   # otro motivo, sí
-    assert cj.patch(f"/api/cases/{k2}", json={"motivo": ""}, headers=HJ).status_code == 200
+    _sin_motivo(k2)
     assert c.put("/api/settings", json={"settings": {"miss_usuarios": uj}}, headers=H).status_code == 200
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 200            # ya autorizado
     conn = database.connect()                  # los casos quedan como estaban para las demás pruebas
