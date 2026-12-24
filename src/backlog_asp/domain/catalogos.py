@@ -68,18 +68,18 @@ SUPPLY_CHAIN_ANTERIOR = "Supply chain"
 ETA_ADELANTADA = "Se adelantó la fecha"
 ETA_OTRA = "Otra (explicar)"
 CAUSAS_ETA = {
-    "ALAC se demoró en responder": ("Other (See Observations)", "waiting for ALAC response"),
-    "La ACM se demoró en aprobar": ("Other (See Observations)", "waiting for ACM approval"),
+    "ALAC se demoró en responder": ("Delay Customer Confirmation", "waiting for ALAC response"),
+    "La ACM se demoró en aprobar": ("Delay Customer Confirmation", "waiting for ACM approval"),
     "El cliente se demoró en confirmar": ("Delay Customer Confirmation", "waiting for customer confirmation"),
     "La cotización se demoró": ("Delay Quote", "quotation delayed"),
     "La compra se demoró": ("Delay Execution Ingram", "purchase delayed"),
-    "CEVA se demoró en despachar": ("Other (See Observations)", "CEVA Colombia shipment delayed"),
-    "Miami se demoró en despachar": ("Other (See Observations)", "Miami shipment delayed"),
+    "CEVA se demoró en despachar": ("No Inventory", "CEVA Colombia shipment delayed"),
+    "Miami se demoró en despachar": ("Delay Shipping Apple", "Miami shipment delayed"),
     "Apple se demoró en despachar": ("Delay Shipping Apple", "Apple shipment delayed"),
     "La guía llega después de lo previsto": ("Delay Shipping Apple", "in-transit shipment arrives later than expected"),
     "Demora en aduana": ("Customs / Import Delay", "customs delay"),
     "Ingram se demoró en despachar": ("Delay Shipping Ingram", "Ingram dispatch delayed"),
-    "Apple no ha definido la solución": ("Other (See Observations)", "solution still to be defined by Apple"),
+    "Apple no ha definido la solución": ("Delay Shipping Apple", "solution still to be defined by Apple"),
     ETA_ADELANTADA: ("Other (See Observations)", "date moved up"),
     ETA_OTRA: ("Other (See Observations)", "see Ingram comments"),
 }

@@ -70,7 +70,10 @@ def _nueva(c, ctx, transito, horizonte) -> tuple:
     piso = _piso(c, ctx)
     if piso and piso > f:
         f, tipo = piso, "transito"
-    return ctx.cal.first_business_from(max(f, ctx.today)), tipo
+    f = ctx.cal.first_business_from(max(f, ctx.today))
+    if tipo != "comprometida" and iso(f) != c.get("eta_jenny"):      # si no es la fecha de Apple, nunca hoy ni mañana
+        f = max(f, ctx.cal.first_business_from(ctx.today + timedelta(days=2)))
+    return f, tipo
 
 
 def causa_sugerida(c, ctx) -> tuple:

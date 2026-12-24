@@ -201,7 +201,7 @@ def test_estados_de_compra_se_pierden_si_cambia_lo_aprobado():
 
 def test_ingram_status_del_fg():
     base = {"aprobacion_cliente": "FG", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada"}
-    assert reporte_ingram.estado_ingram({**base, "estado": "Esperando compra"}) == "Other"
+    assert reporte_ingram.estado_ingram({**base, "estado": "Esperando compra"}) == "FG in Transit"
     assert reporte_ingram.estado_ingram({**base, "estado": "Compra enviada"}) == "FG in Transit"
 
 
@@ -233,7 +233,7 @@ def test_la_eta_queda_fija_y_al_vencer_lleva_causa(conn, monkeypatch):
         assert c["eta_ingram"] >= "2027-01-13" and c["eta_anterior"] == antes[k]
     ctx = contexto.Context(conn)
     f = reporte_ingram.fila(cs["alac"], ctx, *parametros_tienda(ctx))
-    assert "waiting for ALAC response" in f["Observations / Action Plan"] and f["ETA Delay Reason"] == "Other (See Observations)"
+    assert "waiting for ALAC response" in f["Observations / Action Plan"] and f["ETA Delay Reason"] == "Delay Customer Confirmation"
     assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE username='sistema' AND target='alac'").fetchone()["n"] == 1
     fila = conn.execute("SELECT * FROM caso_calculado WHERE key_notif='miami'").fetchone()
     assert fila["fecha_tienda"] == fila["eta_ingram"] == cs["miami"]["eta_ingram"] and fila["eta_causa"]

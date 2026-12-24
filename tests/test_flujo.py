@@ -505,6 +505,8 @@ def test_ajustes_sow1(app):
             lim = d(x["limite_fr"])
             if lim and lim >= HOY:
                 habil = Calendar().first_business_from(lim)      # un plazo que cae en fin de semana o festivo pasa al día hábil
+                if habil.isoformat() != x["eta_jenny"]:          # si no es la fecha de Apple, nunca hoy ni mañana
+                    habil = max(habil, Calendar().first_business_from(HOY + timedelta(days=2)))
                 assert f"ETA estimada: {fmt(habil)}" in linea, linea
                 vistas += 1
             else:

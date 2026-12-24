@@ -78,24 +78,26 @@ def estado_ingram(c) -> str:
             if not aprobado:
                 return "Quoting"
             if c.get("estado") == "Esperando compra":             # aprobado, pero el equipo aún no se compra
-                return "Other"
+                return "FG in Transit"
             if c.get("estado") == "Compra enviada":
                 return "FG in Transit"
             return "FG in Transit" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
         if not aprobado:
-            return "Other"                                        # espera a la ACM
+            return "Waiting Customer Confirmation"                # espera las aprobaciones
         return "Prepare to Ship" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
     if en_bodega(c):
         return "Prepare to Ship"
     compra = c.get("compra_miami")
     if compra:
         return "Prepare to Ship" if compra.get("proveedor") == CEVA else "In Transit to Miami"
-    if c.get("option_jenny") == "OH":                             # el OH es de CEVA y aún no se le compra
-        return "Other"
     solucion = c.get("propuesta") if c.get("propuesta") not in (None, "", "Mantener") else c.get("option_jenny")
     if solucion == "In Transit":
         return "Waiting Intransit AWB"
-    return "In Transit to Miami" if solucion == "Miami" else "Other"
+    if solucion == "Miami":
+        return "In Transit to Miami"
+    if solucion in ("OH", CEVA, "Sustituto"):                     # se compra a CEVA o sale con el sustituto
+        return "Prepare to Ship"
+    return "Quoting" if solucion == "To be Defined" else "Other"  # «Other» solo para lo que no tiene equivalente (Refund)
 
 
 def razon_perdida(c) -> str | None:
@@ -123,7 +125,11 @@ def razon_retraso(c, estado, nueva, inicial) -> str | None:
         return "Customs / Import Delay"
     if any(a["code"] in ("GUIA_RETRASADA", "FUERA_SLA_APPLE") for a in c["alerts"]):
         return "Delay Shipping Apple"
-    return "Other (See Observations)"
+    if en_bodega(c):
+        return "Delay Shipping Ingram"
+    if c.get("aprobacion_cliente") == "FG":
+        return "Delay Execution Ingram"
+    return "Delay Shipping Apple" if c.get("option_jenny") in ("In Transit", "To be Defined") else "Other (See Observations)"
 
 
 def observaciones(c, ctx, estado, nueva, inicial) -> str | None:
@@ -143,17 +149,17 @@ def observaciones(c, ctx, estado, nueva, inicial) -> str | None:
             partes.append(f"Earliest possible dispatch is {_md(nueva)}, after the Apple ETA + {ctx.tol} days limit ({_md(iso(limite))}).")
         else:
             partes.append(f"Receiving and dispatch handling on the next business day after Apple ETA {_md(inicial)}: {_md(nueva)}.")
-    if estado == "Other" and c.get("option_jenny") == "OH" and not c.get("aprobacion_cliente") and c.get("propuesta") in (None, "", "Mantener", "OH"):
+    if estado == "Prepare to Ship" and c.get("option_jenny") == "OH" and not en_bodega(c) and not c.get("compra_miami") and not c.get("aprobacion_cliente") and c.get("propuesta") in (None, "", "Mantener", "OH"):
         partes.append("To be purchased from CEVA.")
-    if estado == "Other" and c.get("estado") == "Esperando compra":
+    if c.get("aprobacion_cliente") == "FG" and c.get("estado") == "Esperando compra":
         partes.append("FG approved; purchase in progress.")
-    elif estado == "Other" and c.get("aprobacion_cliente"):
+    elif estado != "Dispatched" and c.get("aprobacion_cliente") and c.get("aprobacion_kam") != "Aprobada":
         partes.append("Replacement pending ACM approval.")
-    elif estado == "Other" and c.get("propuesta") == "Sustituto":
+    elif estado == "Prepare to Ship" and c.get("propuesta") == "Sustituto":
         partes.append(f"Will be fulfilled with substitute part {c.get('sku_reemplazo') or ''}".strip() + ".")
-    elif estado == "Other" and c.get("propuesta") == CEVA:
+    elif estado == "Prepare to Ship" and c.get("propuesta") == CEVA and not c.get("compra_miami"):
         partes.append("To be purchased from CEVA.")
-    elif estado == "Other" and c.get("option_jenny") == "To be Defined":
+    elif estado == "Quoting" and c.get("option_jenny") == "To be Defined":
         partes.append("Solution to be defined by Apple.")
     elif estado == "Other" and c.get("option_jenny") == "Refund":
         partes.append("Refund option; pending Apple instructions.")
