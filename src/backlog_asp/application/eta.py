@@ -4,7 +4,8 @@
 - Queda fija en `cases.eta_ingram`: no se corre sola cada día. Solo cambia si venció, si ya es para hoy o mañana y la pieza no
   está en Ingram (no alcanza a salir), si el tránsito movió la entrega o si una persona cambia la fecha de despacho. La que
   coincide con la de Apple y la que puso una persona se respetan hasta que vencen.
-- Tránsito: cuando la pieza viene en una guía, la ETA es el día hábil siguiente a la entrega (EDD del KGB). `cases.eta_edd`
+- Tránsito: cuando la pieza viene en una guía a Ingram, la ETA es el día hábil siguiente a la entrega (EDD del KGB); si la guía
+  va a CEVA (Anovo), son DIAS_CEVA días hábiles, porque CEVA tiene que recibirla y entregarla. `cases.eta_edd`
   guarda la entrega con la que se calculó; si el KGB trae otra, la ETA se mueve sola, hacia adelante o hacia atrás. Una fecha
   puesta por una persona solo se mueve si la pieza ya no alcanza a llegar.
 - Todo cambio lleva su causa (`eta_causa`, catálogo CAUSAS_ETA). Cuando la fecha la mueve el sistema, la causa sale del punto en
@@ -21,6 +22,8 @@ from .correos import grupo_tienda, parametros_tienda
 TRANSITO, CEVA_TARDE, COMPRA, INGRAM, APROBACION, SIN_STOCK = (
     "El tránsito movió la entrega", "CEVA se demoró en entregar", "La compra se demoró", "Ingram se demoró en despachar",
     "Aprobación o cotización pendiente", "Sin inventario, en busca de solución")
+
+DIAS_CEVA = 3        # días hábiles entre la entrega de la guía a CEVA y la ETA (Ferxxo, 24-dic-2026: «por lo menos 3»)
 
 SIN_CAMBIO = (None, "", "Mantener", "In Transit")
 SISTEMA = {"id": None, "username": "sistema"}
@@ -40,12 +43,20 @@ def en_bodega(c) -> bool:
     return bool(c.get("inventario")) or c.get("estado") == "Recibido"
 
 
+def _entrega(c) -> str | None:
+    """Entrega (EDD) de la guía en que viene la pieza, a Ingram o a CEVA."""
+    if c.get("kgb_match") in ("guia_parte", "guia_sustituto") and c.get("kgb_edd"):
+        return c["kgb_edd"][:10]
+    return c.get("ceva_edd")
+
+
 def _piso(c, ctx):
     """Primer día en que se puede despachar lo que viene en una guía que aún no llega; None si no depende de una guía."""
-    edd = d(c.get("kgb_edd"))
+    edd = d(_entrega(c))
     if (c.get("option_jenny") == "In Transit" and c.get("propuesta") in SIN_CAMBIO and not en_bodega(c)
-            and c.get("kgb_match") in ("guia_parte", "guia_sustituto") and edd and edd >= ctx.today):
-        return ctx.cal.next_business_after(edd)
+            and edd and edd >= ctx.today):
+        a_ceva = edd == d(c.get("ceva_edd"))
+        return ctx.cal.add_business_days(edd, DIAS_CEVA) if a_ceva else ctx.cal.next_business_after(edd)
     return None
 
 
@@ -76,7 +87,7 @@ def _nueva(c, ctx, transito, horizonte) -> tuple:
     else:
         f, tipo = _estimada(c, ctx)
     piso = _piso(c, ctx)
-    if piso and (piso > f or tipo != "comprometida"):                # lo que viene en una guía sale al día hábil siguiente
+    if piso and (piso > f or tipo != "comprometida"):                # lo que viene en una guía fija la fecha
         f, tipo = piso, "transito"
     f = ctx.cal.first_business_from(max(f, ctx.today))
     if tipo != "comprometida" and iso(f) != c.get("eta_jenny"):      # si no es la fecha de Apple, nunca hoy ni mañana
@@ -107,7 +118,7 @@ def causa_sugerida(c, ctx) -> tuple:
     if "custom" in evento or "aduana" in evento:
         return TRANSITO, "Demora en aduana."
     if _piso(c, ctx):
-        return TRANSITO, f"Entrega según el KGB: {fmt(d(c['kgb_edd']))}."
+        return TRANSITO, f"Entrega según el KGB: {fmt(d(_entrega(c)))}."
     if sol == "Refund":
         return APROBACION, "Reembolso pendiente de cierre."
     if sol in ("Miami", "To be Defined"):
@@ -130,7 +141,7 @@ def con_eta(casos: list, ctx) -> list:
         nueva, tipo = _nueva(c, ctx, transito, horizonte)
         nueva = iso(nueva)
         piso = _piso(c, ctx)
-        edd = c["kgb_edd"][:10] if piso else c.get("eta_edd")        # sin guía vigente se conserva la última entrega conocida
+        edd = _entrega(c) if piso else c.get("eta_edd")        # sin guía vigente se conserva la última entrega conocida
         movida = bool(piso) and edd != c.get("eta_edd")
         no_llega = bool(piso and guardada and d(guardada) < piso)
         no_sale = bool(guardada) and guardada <= manana and guardada != (c.get("eta_jenny") or "")[:10] and not c.get("eta_manual") and not en_bodega(c)

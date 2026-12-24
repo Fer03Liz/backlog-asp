@@ -286,6 +286,23 @@ def test_si_el_transito_mueve_la_entrega_se_mueve_la_eta(conn, monkeypatch):
     assert conn.execute("SELECT COUNT(*) n FROM audit_log WHERE username='sistema' AND target='a'").fetchone()["n"] == 2
 
 
+@solo_sqlite
+def test_guia_a_ceva_da_tres_dias_habiles(conn):
+    """Ferxxo, 24-dic: guía a Ingram, un día después de la llegada; a CEVA/Anovo, por lo menos tres."""
+    guia(conn, "661-1", "In Transit", "2027-01-08", "ACSP001111")
+    guia(conn, "661-2", "In Transit", "2027-01-08", "ACSP002222", tabla="kgb_ceva")
+    guia(conn, "661-9", "In Transit", "2027-01-08", "ACSP003333", tabla="kgb_ceva")
+    for k, p, g in (("ingram", "661-1", "ACSP001111"), ("ceva", "661-2", "ACSP002222"), ("otra_parte", "661-3", "ACSP003333")):
+        caso(conn, k, p, option_jenny="In Transit", eta_jenny="2026-12-30", tracking=json.dumps([g]))
+    conn.commit()
+    cs = _guardar(conn)
+    assert cs["ingram"]["eta_ingram"] == "2027-01-12" and cs["ceva"]["eta_ingram"] == "2027-01-14"        # el 11 es festivo
+    assert cs["otra_parte"]["eta_ingram"] == "2027-01-04"                 # la guía no trae su pieza: ETA de Apple + tolerancia
+    conn.execute("UPDATE kgb_ceva SET edd='2027-01-04' WHERE tracking='ACSP002222'")
+    c = _guardar(conn)["ceva"]
+    assert (c["eta_ingram"], c["eta_anterior"], c["eta_causa"]) == ("2027-01-07", "2027-01-14", "El tránsito movió la entrega")
+
+
 def test_cambiar_la_fecha_exige_causa(monkeypatch):
     monkeypatch.setenv("BACKLOG_HOY", HOY)
     old = fg(fecha_despacho="2026-12-24", eta_ingram="2026-12-24")

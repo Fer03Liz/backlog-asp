@@ -219,6 +219,9 @@ def enrich(c: dict, ctx) -> dict:
         match = "guia_parte" if "parte" in trae else ("guia_sustituto" if trae else "guia_sin_parte")
     edds = sorted(r["edd"] for r in mine if r["edd"])
     kgb_edd = d(edds[0]) if edds else None
+    # La misma guía puede ir a CEVA (Anovo): esa entrega solo cuenta para la ETA
+    ceva_edds = sorted(r["edd"] for tk in tokens for r in ctx.kgb_ceva_by_trk.get(tk, [])
+                       if r["edd"] and (r["prod_norm"] == pnorm or r["prod_norm"] in subs_norm)) if not mine else []
     kgb_event = next((r["current_event"] for r in mine if r["current_event"]), None)
     # Retrasada = Apple reporta demora (evento Shipment Delay o issue). "Out of SLA" es el SLA interno de Apple:
     # solo informa, salvo que la EDD quede después de la ETA (eso lo cubre ETA_ANTES_KGB / GUIA_RETRASADA abajo).
@@ -490,6 +493,7 @@ def enrich(c: dict, ctx) -> dict:
         "descripcion_pd": master.get("description"),
         "kgb_match": match,
         "kgb_edd": iso(kgb_edd),
+        "ceva_edd": ceva_edds[0][:10] if ceva_edds else None,
         "kgb_evento": kgb_event,
         "parte_kgb_qty": part_ref["qty"] if part_ref else 0,
         "parte_kgb_edd": part_ref["edd"] if part_ref else None,
