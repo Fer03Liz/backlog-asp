@@ -442,8 +442,9 @@ const CAMPOS = {
   kam_solicitado: 'ACM solicitado', kam_respuesta: 'ACM respondió', sku_reemplazo: 'SKU de reemplazo',
   reemplazo_tipo: 'Motivo del Upgrade', motivo: 'Motivo del backlog', confirmacion_cliente: 'Confirmación del cliente', kam_enviado: 'Correo a la ACM',
   reserva_sku: 'Pieza reservada', reserva_at: 'Reservada el', reserva_por: 'Reservó', reserva_correo: 'Correo a logística',
-  dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', refund_enviado: 'Correo de reembolso (iPhone Duo)', css_linea: 'Respuesta de ALAC (línea nueva en GSX)', pns: 'PNS de la línea anterior', sap_editado: 'Nota de venta en SAP', justificacion_subs: 'Justificación para la ACM', cotizacion_desde: 'En cotización desde',
+  dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', css_linea: 'Respuesta de ALAC (línea nueva en GSX)', pns: 'PNS de la línea anterior', sap_editado: 'Nota de venta en SAP', justificacion_subs: 'Justificación para la ACM', cotizacion_desde: 'En cotización desde',
 };
+CAMPOS.refund_enviado = 'Correo de reembolso (iPhone Duo)';
 
 // Bloqueo: mientras un caso está abierto en pantalla, nadie más lo cambia; el servidor lo vence a los 2 minutos sin señal.
 const BLOQUEO = { key: null, timer: null };
