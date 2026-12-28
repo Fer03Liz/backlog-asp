@@ -129,7 +129,7 @@ def test_flujo_completo(app):
     assert c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}).status_code == 403
     r = c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}, headers=H)
     assert r.status_code == 200, r.text
-    assert r.json()["resultado"]["nuevas"] > 0 and r.json()["resultado"]["soldto_vigilados"] == []     # validación diaria: nada de PCMAC
+    assert r.json()["resultado"]["nuevas"] > 0 and r.json()["resultado"]["soldto_vigilados"] == []     # validación diaria: nada de PowerMac
     assert c.post("/api/upload/backlog", files={"file": (nombre_b, data_b)}, headers=H).status_code == 409
     r = c.post("/api/upload/kgb", files={"file": (nombre_k, data_k)}, headers=H)
     assert r.status_code == 200, r.text
@@ -1525,17 +1525,17 @@ def test_soldto_api_roles_y_asignacion(app):
     """Soldto de las tiendas: lo ve quien maneja los correos, lo asigna a mano, y solo el admin corrige el maestro."""
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
     r = c.get("/api/soldto").json()
-    assert [s["sap_id"] for s in r["soldtos"]][:3] == ["231081", "231042", "230838"] and "sin_soldto" in r
-    assert c.put("/api/soldto/3", json={"nombre": "NUEVO SOLDTO SAS", "sap_id": "111", "claves": "NUEVO"}, headers=H).status_code == 200
-    assert any(s["numero"] == 3 and s["tiendas"] == 0 for s in c.get("/api/soldto").json()["soldtos"])
-    assert c.put("/api/soldto/3", json={"nombre": "  "}, headers=H).status_code in (400, 422)
+    assert [s["sap_id"] for s in r["soldtos"]][:3] == ["231081", "231042", None] and "sin_soldto" in r
+    assert c.put("/api/soldto/20", json={"nombre": "NUEVO SOLDTO SAS", "sap_id": "111", "claves": "NUEVO"}, headers=H).status_code == 200
+    assert any(s["numero"] == 20 and s["tiendas"] == 0 for s in c.get("/api/soldto").json()["soldtos"])
+    assert c.put("/api/soldto/20", json={"nombre": "  "}, headers=H).status_code in (400, 422)
     assert c.post("/api/soldto/asignar", json={"ship_to": "1923999", "soldto": 99}, headers=H).status_code == 422
-    assert c.post("/api/soldto/asignar", json={"ship_to": "1923999", "soldto": 3}, headers=H).json() == {"ok": True}
+    assert c.post("/api/soldto/asignar", json={"ship_to": "1923999", "soldto": 20}, headers=H).json() == {"ok": True}
     assert c.delete("/api/soldto/asignar/1923999", headers=H).json() == {"ok": True}
     av = c.get("/api/avisos").json()
-    assert av["soldto"] == [] and av["total"] == len(av["solicitudes"])           # validación diaria: nada de PCMAC
+    assert av["soldto"] == [] and av["total"] == len(av["solicitudes"])           # validación diaria: nada de PowerMac
     a, HA = entrar(app, "atencion.test", "ClaveAtencion2026")
     assert a.get("/api/soldto").status_code == 200
-    assert a.put("/api/soldto/3", json={"nombre": "OTRO"}, headers=HA).status_code == 403
+    assert a.put("/api/soldto/20", json={"nombre": "OTRO"}, headers=HA).status_code == 403
     k, HK = entrar(app, "comprador.test", "ClaveCompra2026")
     assert k.get("/api/soldto").status_code == 403

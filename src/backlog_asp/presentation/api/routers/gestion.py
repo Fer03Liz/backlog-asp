@@ -42,7 +42,7 @@ def solicitud_resolver(sid: int, body: ResolverIn, user=Depends(APROBADORES), co
 @router.get("/api/avisos")
 def avisos(user=Depends(INTERNOS), conn=Depends(get_db)):
     out = gestion.avisos(conn, user)
-    out["soldto"] = soldto.validar(conn)          # validación diaria: tiendas en un soldto que no debe tener casos (PCMAC)
+    out["soldto"] = soldto.validar(conn)          # validación diaria: tiendas en un soldto que no debe tener casos (PowerMac)
     out["total"] += len(out["soldto"])
     return out
 

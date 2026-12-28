@@ -1884,7 +1884,7 @@ async function pintarAvisos() {
       a.mis_solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.key_notif} · ${s.estado} por ${s.resuelto_por}`),
         h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}${s.respuesta ? `. ${s.respuesta}` : ''}`)))] : null,
     !a.total && !a.mis_solicitudes.length ? h('p', { class: 'nota' }, 'No hay avisos.') : null));
-  // Validación diaria: no debe haber tiendas con casos abiertos en un soldto vigilado (PCMAC)
+  // Validación diaria: no debe haber tiendas con casos abiertos en un soldto vigilado (PowerMac)
   if ((a.soldto || []).length) {
     panel.append(h('div', { class: 'avisos-cab' }, h('b', {}, `Soldto que no debe tener casos (${a.soldto.length})`),
       h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; mostrar('contactos'); } }, 'Revisar en Contactos')),

@@ -13,7 +13,7 @@ pytestmark = pytest.mark.skipif(config.DB_ENGINE != "sqlite", reason="Crea y bor
 
 SAP = {"PUNTO DE SERVICIOS SA": "231081", "ISHOP COLOMBIA SAS": "231042", "MAC CENTER COLOMBIA SAS": "230838",
        "CARLOS ANDRES PINILLA MONTOYA": "231040", "WODEN COLOMBIA SAS": "318634", "PCMAC SERVICIOS Y VENTAS SA": "230523",
-       "NEXUS HUMBERTO BECERRA Y CIA LTDA": "231041", "APPLE COLOMBIA S.A.S.": "231083-283253", "ANOVO COLOMBIA": "238186"}
+       "NEXUS HUMBERTO BECERRA Y CIA LTDA": "231041", "APPLE COLOMBIA S.A.S.": "231083-283253", "ANOVO COLOMBIA": "238186", "POWERMAC": None}
 
 
 @pytest.fixture()
@@ -26,14 +26,14 @@ def conn(monkeypatch):
     c.close()
 
 
-def test_el_maestro_trae_los_nueve_soldto_con_su_sap_id(conn):
+def test_el_maestro_trae_los_diez_soldto_con_su_sap_id(conn):
     assert {s["nombre"]: s["sap_id"] for s in soldto.maestro(conn)} == SAP
-    assert [s["numero"] for s in soldto.maestro(conn)] == [1, 2, 4, 5, 6, 7, 8, 12, 13]
+    assert [s["numero"] for s in soldto.maestro(conn)] == [1, 2, 3, 4, 5, 6, 7, 8, 12, 13]
     esquema.sembrar_soldto(conn.execute, "2026-12-15")          # idempotente: no duplica ni pisa
     soldto.guardar(conn, USUARIO, 2, "ISHOP COLOMBIA SAS", "999", "ISHOP")
     conn.commit()
     esquema.sembrar_soldto(conn.execute, "2026-12-15")
-    assert {s["numero"]: s["sap_id"] for s in soldto.maestro(conn)}[2] == "999" and len(soldto.maestro(conn)) == 9
+    assert {s["numero"]: s["sap_id"] for s in soldto.maestro(conn)}[2] == "999" and len(soldto.maestro(conn)) == 10
 
 
 def test_la_tienda_se_asigna_por_su_nombre_y_nunca_se_adivina():
@@ -41,6 +41,7 @@ def test_la_tienda_se_asigna_por_su_nombre_y_nunca_se_adivina():
     por = lambda nombre, manual=None: regla.resolver([nombre], maestro, manual)
     assert por("ISHOP UNICENTRO") == 2 and por("MAC CENTER NORTE") == 4 and por("MACCENTER SUR") == 4
     assert por("PCMAC BOGOTA") == 7 and por("PC MAC CALLE 80") == 7 and por("NEXUS CENTRO") == 8
+    assert por("POWERMAC BOGOTA") == 3 and por("POWER MAC CALLE 80") == 3
     assert por("WODEN COLOMBIA") == 6 and por("ANOVO COLOMBIA") == 13
     assert por("PUNTO DE SERVICIOS NORTE") == 1 and por("PUNTO DE SERVICIO NORTE") == 1       # singular o plural: es el mismo
     assert por("COMPUDEMANO CENTRO") == 5 and por("COMPU DE MANO CENTRO") == 5 and por("CARLOS A. PINILLA") == 5
