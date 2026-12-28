@@ -27,7 +27,9 @@ from email.message import EmailMessage
 
 from ..domain import finishgoods
 from ..domain.calendario import d, fmt
+from ..domain.catalogos import ESPERA_GSX
 from ..domain.errores import GestionError
+from ..domain.seguimiento import MOVIBLES
 from ..domain.partes import cliente_conforme, norm_part
 from . import contexto
 from .auditoria import audit, now_iso
@@ -493,6 +495,7 @@ def preparar_envio(conn, ctx, user, key: str, firma: str, datos=None) -> dict:
     if falta := grupo["falta"] + grupo["faltan_datos"]:
         raise GestionError(f"Para el correo a Apple falta: {', '.join(falta)}.", 409)
     conn.defer("UPDATE cases SET apple_enviado=?, updated_at=? WHERE key_notif=?", (ctx.today.isoformat(), now_iso(), key))
+    conn.defer(f"UPDATE cases SET estado=? WHERE key_notif=? AND estado IN ({','.join('?' * len(MOVIBLES))})", (ESPERA_GSX, key, *MOVIBLES))
     audit(conn, user, "email_apple", key, {"para": grupo["para"], "asunto": grupo["subject"], "plantilla": grupo["plantilla"]})
     return grupo
 

@@ -25,6 +25,7 @@ DEFAULT_SETTINGS = {
     "recordatorio_acm_dias": "2",      # días hábiles sin respuesta de la ACM antes de recordarle
     "recordatorio_cotizacion_dias": "2",   # días hábiles «En cotización» antes del recordatorio
     "recordatorio_cliente_dias": "2",  # días calendario sin confirmación del cliente antes de recordarle
+    "recordatorio_gsx_dias": "2",      # días hábiles desde el correo a ALAC sin la línea nueva en GSX antes de reclamar
     "cotizacion_email": "",            # a quién se le recuerdan las cotizaciones pendientes (varios separados por ;)
     "acm_email": "",                   # correo de la ACM para pedir aprobación de reemplazos (varios separados por ;)
     "logistica_email": "",             # jefe de logística: reserva en IWM el SKU de los reemplazos
@@ -38,13 +39,20 @@ DEFAULT_SETTINGS = {
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
                     "email_transit_days", "oo_transit_days", "miami_lead_days", "ceva_lead_days", "precios_caida_max_pct",
                     "reserva_vence_dias", "eta_sin_fecha_dias", "cambio_solucion_dias",
-                    "recordatorio_acm_dias", "recordatorio_cotizacion_dias", "recordatorio_cliente_dias"}
+                    "recordatorio_acm_dias", "recordatorio_cotizacion_dias", "recordatorio_cliente_dias", "recordatorio_gsx_dias"}
 
-ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "Aprobado",
-           "Esperando compra", "Compra enviada", "En tránsito por Miami",
+# Camino de un WUR, Upgrade o FG (27-dic-2026). El sistema lo mueve solo con cada paso que se registra (domain/seguimiento.py).
+EN_AUTORIZACION, APROBADO_ACM, POR_CLIENTE, POR_ALAC, ESPERA_GSX, EN_GSX = FLUJO = (
+    "En autorización", "Aprobado por ACM", "Por aprobar cliente", "Por montar en ALAC", "Esperando GSX", "Línea en GSX")
+NUEVA_SOLUCION = "Nueva solución"     # la solución del caso cambió por otra: hay que hacerle el seguimiento a la nueva
+ESTADOS = ["Nuevo", "En gestión", NUEVA_SOLUCION, "En cotización", *FLUJO, "En tránsito por Miami",
            "Recibido", "Despachado", "Entregado", "Sin solución"]
-# Pasos de la compra de un FG ya aprobado por la ACM (23-dic-2026): no aplican a WUR ni Upgrade.
-ESTADOS_FG = ("Esperando compra", "Compra enviada")
+# Compra de un FG ya aprobado por la ACM: va en paralelo con ALAC, en su propio campo (cases.compra_fg). Sin la compra
+# y sin la línea en GSX, el FG no se despacha.
+COMPRAS_FG = ("Esperando compra", "Compra enviada", "No requiere compra")
+COMPRA_LISTA = ("Compra enviada", "No requiere compra")
+# Quién cierra un caso que sale del backlog de Apple sin que nadie lo finalice (cases.finalizado_por)
+CIERRE_AUTO, CIERRE_MIAMI = "Sistema (salió del backlog)", "Miami (salió del backlog)"
 # Nombres anteriores de los estados: la base los actualiza sola al arrancar (infrastructure/esquema.py).
 ESTADOS_RENOMBRADOS = {"Cotización enviada": "En cotización", "Pendiente aprobación ACM": "En autorización"}
 APROBACION_KAM = ["No requiere", "Pendiente", "Aprobada", "Rechazada"]

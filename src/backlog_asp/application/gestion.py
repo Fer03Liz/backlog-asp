@@ -16,8 +16,8 @@ from ..domain.errores import GestionError
 from ..domain.gestion import CAMPOS_LOTE, CON_DESPACHO, DEL_LETRERO, NOMBRE, PROTEGIDAS, SUGERIDO, calcular, fecha, normalizar, protegidas_bloqueadas
 from ..domain import sustitutos as sustitutos_oficiales
 from ..domain.partes import PART_RE, color_distinto, es_logic_board, es_pieza, es_unidad_completa, leer_equipo, norm_part, solucion_con_aprobacion
-from . import bloqueos, contexto, correos_apple, eta, guias_reportar, reemplazos
-from .acceso import APROBADORES, FINALIZAN, MOTIVO
+from . import a_miami, bloqueos, contexto, correos_apple, eta, guias_reportar, notificaciones, reemplazos
+from .acceso import APROBADORES, EDITORES, FINALIZAN, MOTIVO
 from .auditoria import audit, get_settings, now_iso
 
 
@@ -164,6 +164,38 @@ def _firmar(user, diff: dict) -> dict:
     return diff
 
 
+# Clasificar el motivo o mover la ETA (casi siempre en lote) no es empezar a resolver el caso
+NO_EMPIEZAN = {"motivo", "fecha_despacho", "eta_ingram", "eta_manual", "eta_anterior", "eta_causa", "eta_detalle", "eta_cambio_at"}
+
+
+def _con_responsable(user, old: dict, diff: dict) -> dict:
+    """El responsable es quien empezó a resolver el caso: lo pone el sistema con la primera edición y nadie lo escribe. Para
+    pasarlo a otra persona, ella lo toma (`tomar`)."""
+    if set(diff) - NO_EMPIEZAN and not old.get("responsable") and old["source_status"] == "abierto" and not old.get("finalizado"):
+        diff = {**diff, "responsable": {"antes": None, "ahora": bloqueos.nombre_de(user)},
+                "responsable_user": {"antes": old.get("responsable_user"), "ahora": user["username"]}}
+    return diff
+
+
+def registrar_pregunta(conn, user, key: str) -> None:
+    """Se le preguntó al cliente si acepta el reemplazo: el caso pasa a «Por aprobar cliente»."""
+    old = dict(conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone())
+    diff = calcular(old, {"cliente_enviado": today().isoformat()})
+    guardar(conn, user, key, _con_responsable(user, old, diff), "pregunta al cliente")
+
+
+def tomar(conn, user, key: str) -> None:
+    """La persona pasa a ser la responsable del caso (por ejemplo, si quien lo empezó no está)."""
+    row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
+    if not row:
+        raise GestionError("Caso no encontrado.", 404)
+    if row["source_status"] != "abierto" or row["finalizado"]:
+        raise GestionError("El caso ya no está pendiente.", 409)
+    bloqueos.exigir(conn, user, key)
+    nuevo = {"responsable": bloqueos.nombre_de(user), "responsable_user": user["username"]}
+    guardar(conn, user, key, {k: {"antes": row[k], "ahora": v} for k, v in nuevo.items() if row[k] != v}, "tomó el caso")
+
+
 def cambiar_caso(conn, user, key: str, body: dict) -> int:
     row = conn.execute("SELECT * FROM cases WHERE key_notif=?", (key,)).fetchone()
     if not row:
@@ -186,10 +218,7 @@ def cambiar_caso(conn, user, key: str, body: dict) -> int:
     problema = _problema_gsx(old, changes)
     if problema:
         raise GestionError(problema, 409)
-    diff = calcular(old, changes)
-    if diff and "responsable" not in changes and old["source_status"] == "abierto" and not old.get("finalizado"):
-        changes["responsable"] = bloqueos.nombre_de(user)      # quien edita un caso pendiente queda como responsable
-        diff = calcular(old, changes)
+    diff = _con_responsable(user, old, calcular(old, changes))
     guardar(conn, user, key, _firmar(user, diff))
     if any(k in diff for k in CAMPOS_RESERVA):
         if "sku_reemplazo" in diff or "propuesta" in diff:   # cambió el SKU o la solución: vale de nuevo la reserva automática
@@ -339,7 +368,11 @@ def avisos(conn, user) -> dict:
     out = {"solicitudes": [dict(r) for r in filas[1]] if len(filas) > 1 else [],
            "mis_solicitudes": [dict(s) for s in filas[0] if s["solicitado_por"] == user["username"] and s["estado"] != "Pendiente"]}
     out["guias_reportar"] = guias_reportar.listar(conn)       # guías con EDD y estado no oportuno: hay que reportarlas
-    out["total"] = len(out["solicitudes"]) + len(out["guias_reportar"])
+    out["seguimiento"] = notificaciones.listar(conn, user)    # los pasos que le tocan a quien empezó cada caso
+    if user["role"] in EDITORES:
+        r = a_miami.listar(conn)
+        out["a_miami"] = len(r["por_cancelar"]) + len(r["volver_a_crear"])      # contador de la pestaña, no suma en la campana
+    out["total"] = len(out["solicitudes"]) + len(out["guias_reportar"]) + len(out["seguimiento"])
     return out
 
 
@@ -459,6 +492,7 @@ def _plan(conn, user, keys: list, cambios: dict):
                     break
                 except GestionError:
                     continue
+        diff = _con_responsable(user, old, diff)
         plan.append({"key": key, "tienda": old["list_name"], "parte": old["assembly"], "diff": diff})
     if sugerido:
         cambios["motivo"] = "el sugerido"

@@ -177,32 +177,37 @@ def test_colombia_onhand_es_inventario_propio_y_mb52_se_explica(conn):
 # ---------------------------------------------------------------- estados de compra de un FG
 def fg(**x):
     return {"propuesta": "FG", "sku_reemplazo": "MJXP4LZ/A", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada",
-            "estado": "Aprobado", "apple_enviado": None, "css_linea": None, "pns": None, "sap_editado": None, "motivo": None,
+            "estado": "Por montar en ALAC", "apple_enviado": None, "compra_fg": "Esperando compra", "css_linea": None, "pns": None, "sap_editado": None, "motivo": None,
             "option_jenny": "Miami", "fecha_recepcion": None, "fecha_despacho": None, "finalizado": None, "kam_enviado": None, **x}
 
 
-def test_estados_de_compra_del_fg():
-    assert calcular(fg(), {"estado": "Esperando compra"})["estado"]["ahora"] == "Esperando compra"
-    assert calcular(fg(estado="Esperando compra"), {"estado": "Compra enviada"})["estado"]["ahora"] == "Compra enviada"
-    assert calcular(fg(estado="Compra enviada"), {"fecha_recepcion": HOY})["estado"]["ahora"] == "Recibido"
-    with pytest.raises(GestionError, match="solo aplica a FG"):
-        calcular(fg(propuesta="WUR"), {"estado": "Esperando compra"})
+def test_compra_del_fg_en_paralelo():
+    # la compra no mueve el estado: el caso sigue mostrando en qué va con ALAC
+    d = calcular(fg(), {"compra_fg": "Compra enviada"})
+    assert d["compra_fg"]["ahora"] == "Compra enviada" and "estado" not in d
+    # al aprobar la ACM, la compra queda pendiente sola
+    d = calcular(fg(aprobacion_kam="Pendiente", confirmacion_cliente="Pendiente", estado="En autorización", compra_fg=None), {"aprobacion_kam": "Aprobada"})
+    assert d["compra_fg"]["ahora"] == "Esperando compra" and d["estado"]["ahora"] == "Aprobado por ACM"
+    with pytest.raises(GestionError, match="solo aplica a un FG"):
+        calcular(fg(propuesta="WUR", compra_fg=None), {"compra_fg": "Compra enviada"})
     with pytest.raises(GestionError, match="ACM"):
-        calcular(fg(aprobacion_kam="Pendiente", estado="En autorización"), {"estado": "Compra enviada"})
+        calcular(fg(aprobacion_kam="Pendiente", estado="En autorización", compra_fg=None), {"compra_fg": "Compra enviada"})
 
 
-def test_estados_de_compra_se_pierden_si_cambia_lo_aprobado():
-    old = fg(estado="Compra enviada")
-    assert calcular(old, {"sku_reemplazo": "OTRO"})["estado"]["ahora"] == "En autorización"
+def test_la_compra_se_pierde_si_cambia_lo_aprobado():
+    old = fg(compra_fg="Compra enviada")
+    d = calcular(old, {"sku_reemplazo": "OTRO"})
+    assert d["estado"]["ahora"] == "En autorización" and d["compra_fg"]["ahora"] is None
     assert calcular(old, {"aprobacion_kam": "Rechazada"})["estado"]["ahora"] == "En gestión"
-    assert calcular(old, {"propuesta": "Miami"})["estado"]["ahora"] == "En gestión"
-    assert calcular(old, {"propuesta": "WUR"})["estado"]["ahora"] == "Aprobado"
+    for otra in ("Miami", "WUR"):
+        d = calcular(old, {"propuesta": otra})
+        assert d["estado"]["ahora"] == "Nueva solución" and d["compra_fg"]["ahora"] is None
 
 
 def test_ingram_status_del_fg():
     base = {"aprobacion_cliente": "FG", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada"}
-    assert reporte_ingram.estado_ingram({**base, "estado": "Esperando compra"}) == "FG in Transit"
-    assert reporte_ingram.estado_ingram({**base, "estado": "Compra enviada"}) == "FG in Transit"
+    assert reporte_ingram.estado_ingram({**base, "compra_fg": "Esperando compra"}) == "FG in Transit"
+    assert reporte_ingram.estado_ingram({**base, "compra_fg": "Compra enviada"}) == "FG in Transit"
 
 
 # ---------------------------------------------------------------- la ETA queda fija y todo cambio se justifica
@@ -217,7 +222,7 @@ def _guardar(conn, monkeypatch=None, hoy=None):
 def test_la_eta_queda_fija_y_al_vencer_lleva_causa(conn, monkeypatch):
     aprobado = {"option_jenny": "FG", "aprobacion_kam": "Aprobada", "sku_reemplazo": "MJXP4LZ/A"}
     caso(conn, "alac", "661-1", confirmacion_cliente="Aprobada", apple_enviado="2026-12-20", **aprobado)
-    caso(conn, "compra", "661-1", confirmacion_cliente="Aprobada", estado="Esperando compra", **aprobado)
+    caso(conn, "compra", "661-1", confirmacion_cliente="Aprobada", compra_fg="Esperando compra", **aprobado)
     caso(conn, "ceva", "661-2", option_jenny="OH")
     caso(conn, "miami", "661-3")
     conn.execute("INSERT INTO miami_purchases(key_notif, part_norm, proveedor, estado, fecha_estado, fecha_compra, created_at) "
@@ -323,7 +328,7 @@ def test_cambiar_la_fecha_exige_causa(monkeypatch):
 def test_nunca_sale_other_ni_new_line_in_progress():
     for opcion in ("In Transit", "Miami", "OH", "To be Defined", "Refund", None):
         for propuesta in (None, "Sustituto", "CEVA Colombia", "Miami", "In Transit", "Otra"):
-            for estado in ("Nuevo", "Esperando compra", "Aprobado"):
+            for estado in ("Nuevo", "Esperando GSX", "Aprobado por ACM"):
                 assert reporte_ingram.estado_ingram({"option_jenny": opcion, "propuesta": propuesta, "estado": estado}) in reporte_ingram.ESTADOS
 
 

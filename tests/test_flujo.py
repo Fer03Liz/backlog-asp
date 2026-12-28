@@ -232,7 +232,7 @@ def test_flujo_completo(app):
 
     # Selección múltiple y deshacer
     claves = [x["key_notif"] for x in casos[:5]]
-    r = c.post("/api/lote", json={"keys": claves, "cambios": {"responsable": "Lote"}, "comentario": "Revisado"}, headers=H)
+    r = c.post("/api/lote", json={"keys": claves, "cambios": {"novedad_despacho": "Lote"}, "comentario": "Revisado"}, headers=H)
     assert r.status_code == 200 and r.json()["comentarios"] == 5, r.text
     assert c.post(f"/api/lote/{r.json()['id']}/deshacer", headers=H).json()["casos"] == 5
 
@@ -369,7 +369,7 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert c.patch(f"/api/cases/{k1}", json={"propuesta": "Upgrade", "sku_reemplazo": " 661-40001 ", "reemplazo_tipo": "Modelo superior"},
                    headers=H).status_code == 200
     caso = c.get(f"/api/cases/{k1}").json()["caso"]
-    assert caso["sku_reemplazo"] == "661-40001" and caso["aprobacion_kam"] == "Pendiente" and caso["estado"] == "En autorización"
+    assert caso["sku_reemplazo"] == "661-40001" and caso["aprobacion_kam"] == "Pendiente" and caso["estado"] in ("En autorización", "Nueva solución")
     assert caso["confirmacion_cliente"] == "Pendiente" and caso["reemplazo_pendiente"]
     assert c.patch(f"/api/cases/{k1}", json={"reemplazo_tipo": "Otro"}, headers=H).status_code == 422
     # la ACM aún no aprueba: en la tienda sale como «en gestión» (sin fecha) y la ACM recibe su correo
@@ -437,7 +437,10 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     finally:
         conn.close()
     assert cc.patch(f"/api/cases/{k2}", json={"estado": "En cotización"}, headers=hc).status_code == 200
-    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Carlos Compras"       # quien edita queda como responsable
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Admin Prueba"        # sigue a nombre de quien lo empezó
+    assert cc.patch(f"/api/cases/{k2}", json={"responsable": "Otro nombre"}, headers=hc).json()["cambios"] == 0       # nadie lo escribe
+    assert cc.post(f"/api/cases/{k2}/tomar", headers=hc).status_code == 200
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Carlos Compras"
 
     # --- Perfil: nombre y firma propios en el correo
     r = ca.put("/api/me/perfil", json={"full_name": "Ana María Pérez", "firma": "Ana María Pérez\nAtención al cliente ASP\nTel. 300 000 0000"}, headers=ha)
@@ -845,7 +848,11 @@ def test_deshacer_carga_backlog(app):
         assert p["se_quitan"] == 3 and p["vuelven_a_abrir"] > 0 and p["exacto"] is not sin_copia
         assert c.post(f"/api/loads/backlog/deshacer/{p['id'] - 1}", headers=H).status_code == 409
         assert c.post(f"/api/loads/backlog/deshacer/{p['id']}", headers=H).status_code == 200
-        assert estado() == antes
+        if sin_copia:                       # sin la copia no se sabe qué estado tenía: vuelve abierto y sin finalizar
+            quitar = lambda e: {k: v[:5] + v[6:] for k, v in e.items()}
+            assert quitar(estado()) == quitar(antes)
+        else:
+            assert estado() == antes
         assert subir().status_code == 200                  # el registro se quitó: se puede volver a cargar
         assert c.post(f"/api/loads/backlog/deshacer/{c.get('/api/loads/backlog/deshacer').json()['id']}", headers=H).status_code == 200
     ca, HA = entrar(app, _usuario("atencion", "Atención Deshacer", "ClaveAtencion2031"), "ClaveAtencion2031")
@@ -1339,7 +1346,7 @@ def test_motivo_sugerido_lote_y_participacion(app):
 def test_aprobado_en_lote(app):
     """Aprobar varios a la vez: los WUR, Upgrade o FG pasan a «Aprobado» y lo demás se omite sin frenar el lote."""
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
-    assert "Aprobado" in c.get("/api/me").json()["estados"]
+    assert "Aprobado por ACM" in c.get("/api/me").json()["estados"]
     conn = database.connect()
     try:
         a, b = [r["key_notif"] for r in conn.execute("SELECT key_notif FROM cases ORDER BY key_notif")][:2]
@@ -1349,12 +1356,12 @@ def test_aprobado_en_lote(app):
         conn.commit()
     finally:
         conn.close()
-    r = c.post("/api/lote/vista-previa", json={"keys": [a, b], "cambios": {"estado": "Aprobado"}}, headers=H)
+    r = c.post("/api/lote/vista-previa", json={"keys": [a, b], "cambios": {"estado": "Aprobado por ACM"}}, headers=H)
     assert r.status_code == 200 and r.json()["con_cambios"] == 1 and any(o["key"] == b for o in r.json()["omitidos"])
-    assert c.patch(f"/api/cases/{a}", json={"estado": "Aprobado"}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{a}", json={"estado": "Aprobado por ACM"}, headers=H).status_code == 200
     caso = c.get(f"/api/cases/{a}").json()["caso"]
-    assert caso["estado"] == "Aprobado" and caso["aprobacion_kam"] == "Aprobada"
-    assert c.patch(f"/api/cases/{b}", json={"estado": "Aprobado"}, headers=H).status_code == 422
+    assert caso["estado"] == "Aprobado por ACM" and caso["aprobacion_kam"] == "Aprobada"
+    assert c.patch(f"/api/cases/{b}", json={"estado": "Aprobado por ACM"}, headers=H).status_code == 422
 
 
 def test_reglas_acm_logic_board(app):
@@ -1427,7 +1434,7 @@ def test_recordatorios_y_reporte_de_aprobaciones(app):
     try:
         for k in (acm, cliente, cotiza):
             conn.execute("UPDATE cases SET propuesta=NULL, sku_reemplazo=NULL, aprobacion_kam='No requiere', confirmacion_cliente=NULL, "
-                         "estado='Nuevo', reserva_sku=NULL, apple_enviado=NULL, option_jenny='In Transit', description='Parte de prueba' "
+                         "estado='Nuevo', reserva_sku=NULL, apple_enviado=NULL, cliente_enviado=NULL, option_jenny='In Transit', description='Parte de prueba' "
                          "WHERE key_notif=?", (k,))
         conn.commit()
     finally:
@@ -1440,7 +1447,7 @@ def test_recordatorios_y_reporte_de_aprobaciones(app):
     conn = database.connect()
     try:
         conn.execute("UPDATE cases SET kam_enviado=? WHERE key_notif=?", (viejo, acm))
-        conn.execute("UPDATE cases SET kam_respuesta=? WHERE key_notif=?", (viejo, cliente))
+        conn.execute("UPDATE cases SET kam_respuesta=?, cliente_enviado=? WHERE key_notif=?", (viejo, viejo, cliente))
         conn.execute("UPDATE cases SET cotizacion_desde=? WHERE key_notif=?", (viejo, cotiza))
         conn.commit()
     finally:

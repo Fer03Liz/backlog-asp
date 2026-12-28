@@ -15,7 +15,7 @@ from ..domain.catalogos import PROVEEDORES
 from ..domain.casos import enrich
 from ..domain.errores import MiamiError
 from ..domain.gestion import recepcion
-from ..domain.partes import norm_part
+from ..domain.partes import norm_part, solucion_con_aprobacion
 from . import bloqueos
 from .auditoria import audit, get_settings, now_iso
 
@@ -87,6 +87,8 @@ def registrar(conn, key, body: dict, user) -> dict:
         """INSERT INTO miami_purchases(key_notif, part, part_norm, cantidad, fecha_compra, eta, po, notas, estado,
            user_id, username, created_at, updated_at, proveedor) VALUES(?,?,?,?,?,?,?,?, 'Comprada', ?,?,?,?,?)""",
         (key, part, norm_part(part), cantidad, fecha, eta, po, notas, user["id"], user["username"], now, now, proveedor))
+    if solucion_con_aprobacion(case["option_jenny"], case["propuesta"]) == "FG" and case["aprobacion_kam"] == "Aprobada":
+        conn.execute("UPDATE cases SET compra_fg='Compra enviada', updated_at=? WHERE key_notif=?", (now, key))
     audit(conn, user, "ceva_compra" if proveedor != "Miami" else "miami_compra", key,
           {"id": cur.lastrowid, "proveedor": proveedor, "parte": part, "cantidad": cantidad, "fecha_compra": fecha, "eta": eta, "po": po})
     return {"id": cur.lastrowid, "eta": eta, "proveedor": proveedor}

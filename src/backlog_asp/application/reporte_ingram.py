@@ -77,9 +77,7 @@ def estado_ingram(c) -> str:
         if reemplazo == "FG":
             if not aprobado:
                 return "Quoting"
-            if c.get("estado") == "Esperando compra":             # aprobado, pero el equipo aún no se compra
-                return "FG in Transit"
-            if c.get("estado") == "Compra enviada":
+            if c.get("compra_fg") == "Compra enviada":
                 return "FG in Transit"
             return "FG in Transit" if c.get("apple_enviado") or c.get("confirmacion_cliente") == "Aprobada" else "Waiting Customer Confirmation"
         if not aprobado:
@@ -150,7 +148,7 @@ def observaciones(c, ctx, estado, nueva, inicial) -> str | None:
             partes.append(f"Receiving and dispatch handling on the next business day after Apple ETA {_md(inicial)}: {_md(nueva)}.")
     if estado == "Prepare to Ship" and c.get("option_jenny") == "OH" and not en_bodega(c) and not c.get("compra_miami") and not c.get("aprobacion_cliente") and c.get("propuesta") in (None, "", "Mantener", "OH"):
         partes.append("To be purchased from CEVA.")
-    if c.get("aprobacion_cliente") == "FG" and c.get("estado") == "Esperando compra":
+    if c.get("aprobacion_cliente") == "FG" and c.get("compra_fg") == "Esperando compra" and c.get("confirmacion_cliente") == "Aprobada":
         partes.append("FG approved; purchase in progress.")
     elif estado != "Dispatched" and c.get("aprobacion_cliente") and c.get("aprobacion_kam") != "Aprobada":
         partes.append("Replacement pending ACM approval.")

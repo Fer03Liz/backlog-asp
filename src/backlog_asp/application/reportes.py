@@ -14,6 +14,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
 from ..domain.calendario import d, fmt, iso
+from ..domain.catalogos import CIERRE_AUTO, CIERRE_MIAMI
 from ..domain.errores import ErrorNegocio
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
 from . import contexto, motivos
@@ -316,7 +317,13 @@ def _despachos(conn, ctx, fuentes, desde, hasta):
             ("Substitution type", "texto"), ("ACM approval", "texto"), ("Customer confirmation", "texto"),
             ("Order date", "fecha"), ("Days to ship", "num"), ("Shipping note", "texto")]
     filas, con_sust = [], 0
+    de_miami = sin_registro = 0
     for c in _casos_periodo(conn, ctx, desde, hasta, "finalizado"):
+        if c.get("finalizado_por") == CIERRE_MIAMI:        # los despachó Miami, no Ingram
+            de_miami += 1
+            continue
+        automatico = c.get("finalizado_por") == CIERRE_AUTO
+        sin_registro += automatico
         prop, sku = c.get("propuesta"), c.get("sku_reemplazo")
         enviada = sku if sku else c.get("assembly")
         if prop in APRUEBA_CLIENTE:
@@ -335,9 +342,14 @@ def _despachos(conn, ctx, fuentes, desde, hasta):
                       "ACM approval": c.get("aprobacion_kam") if prop in APRUEBA_CLIENTE else None,
                       "Customer confirmation": c.get("confirmacion_cliente") or None,
                       "Order date": iso(creado), "Days to ship": (d(c["finalizado"]) - creado).days if creado else None,
-                      "Shipping note": c.get("novedad_despacho")})
+                      "Shipping note": c.get("novedad_despacho") or ("Left the backlog; ship date not recorded by Ingram" if automatico else None)})
     filas.sort(key=lambda r: (r["Ship date"], r["Key_Notif"]))
     avisos = []
+    if sin_registro:
+        avisos.append(f"{sin_registro} despachos los marcó el sistema porque salieron del backlog: la fecha es la del archivo en que ya no "
+                      "aparecieron. Compárelos con las entregas de SAP antes de enviar.")
+    if de_miami:
+        avisos.append(f"{de_miami} casos que despachó Miami no se incluyen.")
     if con_sust:
         avisos.append(f"{con_sust} despachos con sustituto o reemplazo: Apple pide registrarlos (6.1.8).")
     sin_lista = [r for r in filas if r["Substitution type"] == "Substitute"]

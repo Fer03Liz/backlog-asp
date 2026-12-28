@@ -2,21 +2,23 @@
 from datetime import date
 
 from .calendario import Calendar, iso, today
-from .catalogos import APROBACION_KAM, CAUSAS_ETA, ESTADOS, ESTADOS_FG, ETA_ADELANTADA, MOTIVOS, PROPUESTAS, TIPOS_UPGRADE
+from .catalogos import (APROBACION_KAM, APROBADO_ACM, CAUSAS_ETA, COMPRAS_FG, EN_GSX, ESPERA_GSX, ESTADOS, ETA_ADELANTADA, FLUJO, MOTIVOS,
+                        NUEVA_SOLUCION, POR_ALAC, POR_CLIENTE, PROPUESTAS, TIPOS_UPGRADE)
 from .partes import APRUEBA_CLIENTE as REEMPLAZOS, solucion_con_aprobacion
 from .errores import GestionError
+from .seguimiento import DE_LA_SOLUCION, MOVIBLES, paso, solucion_efectiva
 
 PROTEGIDAS = ("fecha_recepcion", "fecha_despacho")
 NOMBRE = {"fecha_recepcion": "fecha de recepción", "fecha_despacho": "fecha de despacho"}
-CAMPOS_LOTE = ("estado", "responsable", "fecha_recepcion", "fecha_despacho", "novedad_despacho", "propuesta", "aprobacion_kam", "motivo",
+CAMPOS_LOTE = ("estado", "fecha_recepcion", "fecha_despacho", "novedad_despacho", "propuesta", "aprobacion_kam", "motivo",
                "eta_causa", "eta_detalle")
 SUGERIDO = "__sugerido__"             # en la selección múltiple: a cada caso, su motivo sugerido
 # En la selección múltiple: a cada caso, la solución de su letrero (con su propia parte)
 DEL_LETRERO = {"__sustituto__": "Sustituto de cada caso", "__color__": "WUR con el color libre de cada caso",
                "__ceva__": "CEVA Colombia (donde CEVA la tiene)"}
 # Estados en los que el caso aún no llegó: al registrar la recepción pasan a "Recibido".
-PRE_RECEPCION = ("Nuevo", "En gestión", "Aprobado", *ESTADOS_FG, "En tránsito por Miami")
-APROBADO = "Aprobado"                 # la ACM aprobó el WUR, Upgrade o FG; va siempre a la par de aprobacion_kam
+# Un reemplazo que aún está con la ACM, el cliente o ALAC conserva su estado: la recepción solo guarda la fecha.
+PRE_RECEPCION = ("Nuevo", "En gestión", NUEVA_SOLUCION, EN_GSX, "En tránsito por Miami")
 # Estados que suponen que el repuesto ya salió: elegirlos finaliza el caso (igual que el botón «Finalizar caso»).
 CON_DESPACHO = ("Despachado", "Entregado")
 
@@ -41,8 +43,11 @@ def normalizar(changes: dict) -> dict:
     for f in ("fecha_recepcion", "fecha_despacho"):
         if f in out:
             out[f] = fecha(out[f], f)
-    if "responsable" in out:
-        out["responsable"] = (out["responsable"] or "").strip()[:80] or None
+    out.pop("responsable", None)          # es quien empezó el caso: lo pone el sistema, nadie lo escribe
+    if "compra_fg" in out:
+        out["compra_fg"] = out["compra_fg"] or None
+        if out["compra_fg"] and out["compra_fg"] not in COMPRAS_FG:
+            raise GestionError("Estado de la compra no válido.", 422)
     if "novedad_despacho" in out:
         out["novedad_despacho"] = (out["novedad_despacho"] or "").strip()[:500] or None
     if "propuesta" in out:
@@ -59,7 +64,7 @@ def normalizar(changes: dict) -> dict:
         raise GestionError("Valor de confirmación no válido.", 422)
     if "sku_reemplazo" in out:
         out["sku_reemplazo"] = (out["sku_reemplazo"] or "").strip().upper()[:60] or None
-    for f in ("css_linea", "pns", "sap_editado"):
+    for f in ("cliente_enviado", "css_linea", "pns", "sap_editado"):
         if f in out:
             out[f] = fecha(out[f], f)
     if "justificacion_subs" in out:
@@ -101,22 +106,73 @@ def _eta_ingram(old: dict, changes: dict) -> None:
         changes.update(eta_causa=causa, eta_detalle=detalle)
 
 
+def _registrar_paso(old: dict, changes: dict, pedido: str, hoy: str) -> None:
+    """Elegir a mano un estado del camino registra ese paso, siempre que los anteriores ya estén."""
+    if not solucion_con_aprobacion(changes.get("option_jenny", old.get("option_jenny")), changes.get("propuesta", old["propuesta"])):
+        raise GestionError(f"«{pedido}» solo aplica a WUR, Upgrade o FG.", 422)
+    if pedido == APROBADO_ACM and changes.get("aprobacion_kam", old["aprobacion_kam"]) == old["aprobacion_kam"]:
+        changes["aprobacion_kam"] = "Aprobada"
+    elif pedido == POR_CLIENTE:
+        changes["cliente_enviado"] = changes.get("cliente_enviado") or old.get("cliente_enviado") or hoy
+    elif pedido == POR_ALAC:
+        changes["confirmacion_cliente"] = "Aprobada"
+    elif pedido == ESPERA_GSX:
+        changes["apple_enviado"] = old.get("apple_enviado") or hoy
+    elif pedido == EN_GSX:
+        changes["css_linea"] = changes.get("css_linea") or old.get("css_linea") or hoy
+    nuevo = {**old, **changes}
+    if pedido in (ESPERA_GSX, EN_GSX) and nuevo.get("confirmacion_cliente") != "Aprobada":
+        raise GestionError(f"«{pedido}» requiere que el cliente haya aprobado.", 422)
+    if pedido == EN_GSX and not nuevo.get("apple_enviado"):
+        raise GestionError(f"«{pedido}» requiere que el caso ya se haya montado en ALAC.", 422)
+    if paso({**nuevo, "fecha_recepcion": None}) != pedido:
+        raise GestionError(f"El caso no puede quedar en «{pedido}»: por lo registrado va en «{paso(nuevo)}».", 422)
+
+
+def _compra_fg(old: dict, changes: dict) -> None:
+    """La compra del FG va en paralelo con ALAC: empieza cuando la ACM aprueba y solo existe en un FG."""
+    nuevo = {**old, **changes}
+    solucion = solucion_con_aprobacion(nuevo.get("option_jenny"), nuevo.get("propuesta"))
+    if solucion == "FG" and nuevo.get("aprobacion_kam") == "Aprobada":
+        if not nuevo.get("compra_fg"):
+            changes["compra_fg"] = COMPRAS_FG[0]
+        return
+    if changes.get("compra_fg") and changes["compra_fg"] != old.get("compra_fg"):
+        raise GestionError("La compra solo aplica a un FG que la ACM ya aprobó.", 422)
+    if nuevo.get("compra_fg"):
+        changes["compra_fg"] = None
+
+
+def _seguir(old: dict, changes: dict, pedido, hoy: str) -> None:
+    """El estado sigue a lo registrado, salvo que la persona haya elegido otro en el mismo cambio."""
+    nuevo = {**old, **changes}
+    antes = solucion_efectiva(old.get("option_jenny"), old.get("propuesta"))
+    ahora = solucion_efectiva(nuevo.get("option_jenny"), nuevo.get("propuesta"))
+    if antes != ahora and ahora == "Miami":
+        changes.update(miami_desde=hoy, venta_cancelada=None, venta_cancelada_por=None)
+    if pedido:
+        if pedido == "En gestión" and old["estado"] == NUEVA_SOLUCION:      # ya la revisó: sigue por donde va la nueva solución
+            changes["estado"] = paso(nuevo) or pedido
+        return
+    if antes and ahora and antes != ahora:
+        changes.update(estado=NUEVA_SOLUCION, solucion_anterior=antes, solucion_cambio_at=hoy)
+        return
+    movio = any(k in changes and changes[k] != old.get(k)
+                for k in ("aprobacion_kam", "confirmacion_cliente", "cliente_enviado", "apple_enviado", "css_linea", "sku_reemplazo"))
+    if movio and old["estado"] in MOVIBLES and paso(nuevo):
+        if old["estado"] == NUEVA_SOLUCION and paso(nuevo) == FLUJO[0]:     # aún no se le pide a la ACM: sigue por revisar
+            changes.pop("estado", None)
+            return
+        changes["estado"] = paso(nuevo)
+
+
 def calcular(old: dict, changes: dict) -> dict:
     """Reglas automáticas entre campos. Devuelve el diff {campo: {antes, ahora}}."""
     changes = dict(changes)
     hoy = today().isoformat()
-    # Elegir «Aprobado» registra la aprobación de la ACM (el formulario siempre envía la aprobación, aunque no se toque)
-    if changes.get("estado") == APROBADO and old["estado"] != APROBADO:
-        if not solucion_con_aprobacion(changes.get("option_jenny", old.get("option_jenny")), changes.get("propuesta", old["propuesta"])):
-            raise GestionError("«Aprobado» solo aplica a WUR, Upgrade o FG.", 422)
-        if changes.get("aprobacion_kam", old["aprobacion_kam"]) == old["aprobacion_kam"]:
-            changes["aprobacion_kam"] = "Aprobada"
-    # «Esperando compra» y «Compra enviada»: solo un FG que la ACM ya aprobó
-    if changes.get("estado") in ESTADOS_FG and changes["estado"] != old["estado"]:
-        if solucion_con_aprobacion(changes.get("option_jenny", old.get("option_jenny")), changes.get("propuesta", old["propuesta"])) != "FG":
-            raise GestionError(f"«{changes['estado']}» solo aplica a FG.", 422)
-        if changes.get("aprobacion_kam", old["aprobacion_kam"]) != "Aprobada":
-            raise GestionError(f"«{changes['estado']}» requiere que la ACM haya aprobado el FG.", 422)
+    pedido = changes.get("estado") if changes.get("estado") != old["estado"] else None     # el formulario siempre envía el estado
+    if pedido in FLUJO[1:]:
+        _registrar_paso(old, changes, pedido, hoy)
     if changes.get("estado") in CON_DESPACHO and not (changes.get("finalizado") or old.get("finalizado")):
         changes["finalizado"] = hoy
     if changes.get("finalizado") and not (changes.get("fecha_despacho") or old["fecha_despacho"]):
@@ -145,10 +201,8 @@ def calcular(old: dict, changes: dict) -> dict:
         if antes and not ahora:        # la solución ya no necesita aprobación (p. ej. sustituto oficial o Miami)
             if changes.get("aprobacion_kam", old["aprobacion_kam"]) == "Pendiente":
                 changes["aprobacion_kam"] = "No requiere"
-            if changes.get("estado", old["estado"]) in ("En autorización", APROBADO, *ESTADOS_FG):
+            if changes.get("estado", old["estado"]) in FLUJO:
                 changes["estado"] = "En gestión"
-        if ahora and ahora != "FG" and changes.get("estado", old["estado"]) in ESTADOS_FG:
-            changes["estado"] = APROBADO      # dejó de ser FG: ya no hay equipo por comprar
     if changes.get("estado") == "En autorización" and "aprobacion_kam" not in changes:
         changes["aprobacion_kam"] = "Pendiente"
     if "aprobacion_kam" in changes and changes["aprobacion_kam"] != old["aprobacion_kam"]:
@@ -166,21 +220,16 @@ def calcular(old: dict, changes: dict) -> dict:
                 and changes.get("aprobacion_kam", "Aprobada") == "Aprobada"):
             changes.update(aprobacion_kam="Pendiente", kam_solicitado=hoy, kam_respuesta=None, kam_enviado=None,
                            confirmacion_cliente="Pendiente")
-    # El estado sigue a la respuesta de la ACM, salvo que en el mismo cambio se haya elegido otro estado
-    acm, estado = changes.get("aprobacion_kam", old["aprobacion_kam"]), changes.get("estado", old["estado"])
-    if acm != old["aprobacion_kam"]:
-        if acm == "Aprobada" and estado == old["estado"] and estado in ("Nuevo", "En gestión", "En cotización", "En autorización"):
-            changes["estado"] = APROBADO
-        elif acm != "Aprobada" and estado in (APROBADO, *ESTADOS_FG):
-            changes["estado"] = "En autorización" if acm == "Pendiente" else "En gestión"
+    # Otro SKU u otra solución: lo preguntado al cliente, lo enviado a ALAC, la compra y lo hecho en GSX y en SAP era para el anterior
+    if any(k in changes and changes[k] != old.get(k) for k in ("sku_reemplazo", "propuesta")):
+        for f in DE_LA_SOLUCION:
+            if old.get(f):
+                changes[f] = None
+    _compra_fg(old, changes)
+    _seguir(old, changes, pedido, hoy)
     if changes.get("estado") == "En cotización" and old["estado"] != "En cotización":
         changes["cotizacion_desde"] = hoy
     _eta_ingram(old, changes)
-    # Otro SKU u otra solución: lo enviado a ALAC, lo hecho en GSX y en SAP era para el reemplazo anterior
-    if any(k in changes and changes[k] != old.get(k) for k in ("sku_reemplazo", "propuesta")):
-        for f in ("apple_enviado", "css_linea", "pns", "sap_editado"):
-            if old.get(f):
-                changes[f] = None
     return {k: {"antes": old.get(k), "ahora": v} for k, v in changes.items() if old.get(k) != v}
 
 

@@ -8,7 +8,8 @@ import re
 from datetime import timedelta
 
 from .calendario import d, fmt, iso
-from .catalogos import ESTADOS_FG
+from .catalogos import FLUJO, NUEVA_SOLUCION
+from .seguimiento import solucion_efectiva
 from .partes import es_unidad_completa, APRUEBA_CLIENTE, OPTION_SHORT, norm_part, reemplazo_en_aprobacion, solucion_con_aprobacion, leer_equipo, mismo_equipo_otro_color, es_logic_board, color_distinto
 
 
@@ -445,6 +446,7 @@ def enrich(c: dict, ctx) -> dict:
     return {
         **c,
         "option_short": OPTION_SHORT.get(opt, opt or "—"),
+        "solucion_actual": solucion_efectiva(opt, c.get("propuesta")),
         "aprobacion_cliente": solucion_con_aprobacion(opt, c.get("propuesta")),
         "reemplazo_pendiente": reemplazo_en_aprobacion(solucion_con_aprobacion(opt, c.get("propuesta")), c.get("aprobacion_kam"),
                                                         c.get("confirmacion_cliente"), c.get("apple_enviado")),
@@ -514,7 +516,7 @@ def enrich(c: dict, ctx) -> dict:
 
 
 # ---------------------------------------------------------------- vista de la tienda
-EN_GESTION = {"En gestión", "En cotización", "En autorización", "Aprobado", *ESTADOS_FG, "En tránsito por Miami", "Sin solución"}
+EN_GESTION = {"En gestión", "En cotización", NUEVA_SOLUCION, *FLUJO, "En tránsito por Miami", "Sin solución"}
 
 
 def estado_tienda(c: dict, hoy: str):

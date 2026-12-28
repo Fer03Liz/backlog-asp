@@ -152,6 +152,13 @@ MIGRACIONES: list = [
     ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
     ("cases", "refund_enviado", D),                       # iPhone Duo: día del correo de reembolso a alac_css_escalations
+    ("cases", "cliente_enviado", D),                      # día en que se le preguntó al cliente si acepta el reemplazo
+    ("cases", "compra_fg", "NVARCHAR(30)"),               # compra del FG, en paralelo con ALAC (catálogo COMPRAS_FG)
+    ("cases", "responsable_user", "NVARCHAR(64)"),        # usuario que empezó el caso: a él le llegan los avisos
+    ("cases", "solucion_anterior", T), ("cases", "solucion_cambio_at", D),    # la solución que tenía y el día en que cambió
+    ("cases", "miami_desde", D),                          # día en que el caso pasó a Miami
+    ("cases", "nota_venta", "NVARCHAR(40)"),              # nota de venta en SAP
+    ("cases", "venta_cancelada", D), ("cases", "venta_cancelada_por", "NVARCHAR(80)"),   # se canceló porque lo envía Miami
     ("cases", "css_linea", D),                            # día en que CSS agregó la parte nueva en la orden de GSX
     ("cases", "pns", D),                                  # día en que la parte original se marcó PNS (Part Not Shipped)
     ("cases", "sap_editado", D),                          # día en que se editó la nota de venta en SAP para despachar
@@ -249,9 +256,15 @@ def migrar_finalizados(ejecutar, hoy: str) -> None:
 
 
 def migrar_aprobados(ejecutar) -> None:
-    """Estado «Aprobado» (23-dic-2026): lo que la ACM ya aprobó y seguía «En autorización» pasa a «Aprobado». Idempotente."""
-    ejecutar("UPDATE cases SET estado=? WHERE estado=? AND aprobacion_kam=? AND finalizado IS NULL",
-             ("Aprobado", "En autorización", "Aprobada"))
+    """Estados del 27-dic-2026: «Aprobado» (y los de la compra del FG, que ahora van en compra_fg) se reemplazan por el paso en
+    que va cada caso. Los casos de Miami abiertos entran a la lista de notas de venta por cancelar. Idempotente."""
+    ejecutar("UPDATE cases SET compra_fg=estado WHERE compra_fg IS NULL AND estado IN ('Esperando compra','Compra enviada')", ())
+    ejecutar("UPDATE cases SET estado=CASE WHEN css_linea IS NOT NULL THEN ? WHEN apple_enviado IS NOT NULL THEN ? "
+             "WHEN confirmacion_cliente=? THEN ? WHEN cliente_enviado IS NOT NULL THEN ? ELSE ? END "
+             "WHERE finalizado IS NULL AND aprobacion_kam=? AND estado IN ('Aprobado','Esperando compra','Compra enviada','En autorización')",
+             ("Línea en GSX", "Esperando GSX", "Aprobada", "Por montar en ALAC", "Por aprobar cliente", "Aprobado por ACM", "Aprobada"))
+    ejecutar("UPDATE cases SET miami_desde=first_seen WHERE miami_desde IS NULL AND source_status='abierto' "
+             "AND (propuesta='Miami' OR (option_jenny='Miami' AND (propuesta IS NULL OR propuesta IN ('','Mantener'))))", ())
 
 
 def sembrar_soldto(ejecutar, hoy: str) -> None:

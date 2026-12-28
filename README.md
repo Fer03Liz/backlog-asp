@@ -34,6 +34,7 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 | **Casos** | Todas las líneas del backlog con filtros (solución, tienda, estado, alertas, Super ASP), agrupación y orden. El detalle de cada caso muestra alertas, fechas calculadas, gestión, tránsito (KGB), pedido en Apple (Open Orders), datos de Apple, comentarios o notas, e historial. Permite selección múltiple para aplicar cambios a varios casos. |
 | **Guías** | Casos agrupados por número de guía, con su estado en el KGB. Al registrar la llegada de una guía, todos sus casos quedan recibidos. |
 | **Abastecimiento** | Incluye el porcentaje del KGB que va a Colombia. Por parte: demanda del backlog frente a lo que viene en el KGB, lo pedido en Open Orders, el inventario propio y las compras en Miami. Señala las partes que nadie está trayendo. |
+| **Enviados a Miami** | Casos que despacha Miami: su nota de venta se cancela en SAP y se marca aquí. |
 | **Correos** | Correo diario por cuenta (todas las tiendas de un cliente, con su EDD): HTML, Excel o envío. Plegado queda el correo por tienda. Correo diario por tienda (texto para copiar o borrador `.eml` para Outlook). Identifica cada línea por notificación y número de parte; nunca incluye precios, PO ni datos de otras tiendas. Tiene buscador por tienda, ship-to o correo, y el panel para asociar tiendas con el archivo de tiendas. |
 | **Indicadores** | Aging promedio del backlog y de despacho, fill rate, líneas en riesgo, OH por despachar, espera de la ACM, flujo diario y tiendas. |
 | **Cargas** | Subir los archivos y ver el historial de cargas. Hay plantillas para inventario, precios y tiendas. |
@@ -41,14 +42,18 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 
 ### Estados del caso
 
-`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado` → `Esperando compra` → `Compra enviada` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
-`Esperando compra` y `Compra enviada` son solo para un FG que la ACM ya aprobó. Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión`, `Aprobado`, `Esperando compra`, `Compra enviada` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
+`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado por ACM` → `Por aprobar cliente` → `Por montar en ALAC` → `Esperando GSX` → `Línea en GSX` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución` y `Nueva solución`).
+De `En autorización` a `Línea en GSX` es el camino de un WUR, Upgrade o FG: el sistema mueve el caso con cada paso registrado (`domain/seguimiento.py`).
+La compra de un FG va aparte, en paralelo (`compra_fg`): sin la compra y sin la línea en GSX no se despacha.
+Si la solución de un caso cambia por otra, queda en `Nueva solución` hasta que alguien la revise. Un caso que ya no aparece en el backlog queda `Despachado` solo
+(«Sistema (salió del backlog)»); si vuelve a aparecer, se reabre donde iba.
+Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión`, `Nueva solución`, `Línea en GSX` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
 sin fecha de despacho registra la de hoy. El campo **Novedad en despacho** (texto libre, 500 caracteres) guarda los inconvenientes del despacho;
 el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se eliminó: el estado de cada caso se comunica a diario por correo.
 
 ### Avisos
 
-- **Campana "Avisos"** (equipo interno). Muestra las solicitudes de cambio de fecha pendientes (para supervisor y administrador) y las respuestas recientes a las propias.
+- **Campana "Avisos"** (equipo interno). Muestra lo que sigue en los casos que cada persona empezó (`application/notificaciones.py`; los que no tienen responsable los ven atención y supervisor), las solicitudes de cambio de fecha pendientes (para supervisor y administrador) y las respuestas recientes a las propias.
 - **Solicitudes pendientes.** Ya no hay una pestaña aparte: el botón "Revisar y resolver" de la campana abre la lista para aprobar o rechazar (supervisor y administrador).
 
 ---
@@ -64,7 +69,7 @@ muestra lo permitido.
 | Ver guías, abastecimiento, indicadores, compras e inventario propio | Sí | Sí | Sí | Sí | No |
 | Ver precios, valor del backlog y exportar CSV | Sí | Sí | Sí | Sí | No |
 | Reportes del SOW (vista previa y descarga) | Sí | Sí | No | No | No |
-| Cambiar gestión del caso (estado, responsable, novedad, propuesta, aprobación) | Sí | Sí | Sí | No | No |
+| Cambiar gestión del caso (estado, novedad, propuesta, aprobación) | Sí | Sí | Sí | No | No |
 | Registrar recepción y despacho | Sí, y puede corregirlas | Sí, y puede corregirlas | Una sola vez; para cambiar, solicitud | No | No |
 | Aprobar o rechazar solicitudes de cambio de fecha | Sí | Sí | No | No | No |
 | Selección múltiple (cambios en bloque) y deshacer la tanda | Sí | Sí (también las ajenas) | Sí (solo las propias) | No | No |

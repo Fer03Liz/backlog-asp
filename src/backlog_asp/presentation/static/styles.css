@@ -305,6 +305,10 @@ body.sin-precios .c-precio { display: none; }
 .avisos-cab { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; }
 .aviso-item { border-top: 1px solid var(--linea-suave); padding: 8px 0; }
 .aviso-item small { color: var(--grafito); }
+button.aviso-caso { display: block; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--linea-suave); border-radius: 0; padding: 8px 6px; font: inherit; color: inherit; cursor: pointer; }
+button.aviso-caso:hover, button.aviso-caso:focus-visible { background: var(--linea-suave); }
+button.aviso-caso.vencido b { color: var(--rojo); }
+.responsable { display: flex; align-items: center; gap: 8px; min-height: 34px; flex-wrap: wrap; }
 .aviso-item p { margin: 4px 0 6px; }
 th.sel, td.sel { width: 30px; text-align: center; }
 .lote { margin-bottom: 12px; border-left: 4px solid var(--cobalto); }
@@ -419,3 +423,4 @@ button.letrero[aria-pressed="true"] { outline: 3px solid var(--tinta); outline-o
 .letrero.grande span { display: block; margin-top: 4px; font-weight: 400; font-size: 13px; line-height: 1.4; text-transform: none; }
 .letrero.apagado { background: var(--suave); color: var(--grafito); border: 1px solid var(--linea); }
 .sello { display: inline-block; margin: 3px 4px 0 0; padding: 2px 7px; border-radius: 4px; font-size: 11px; font-weight: 700; text-transform: uppercase; }
+#v-miami td input:not([type=checkbox]) { border: 1px solid var(--linea); border-radius: 4px; padding: 5px 8px; font: inherit; color: inherit; background: transparent; width: 160px; }

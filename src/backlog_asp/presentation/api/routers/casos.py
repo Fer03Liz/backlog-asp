@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import acceso, bloqueos, casos, contexto, finishgoods, gestion, reemplazos
+from ....application import a_miami, acceso, bloqueos, casos, contexto, finishgoods, gestion, reemplazos
 from ..dependencias import ABASTECIMIENTO, EDITORS, INTERNOS, LOGISTICA, PRECIOS, current_user, date_or_none, get_db
 
 router = APIRouter()
@@ -34,7 +34,6 @@ def case_detail(key: str, user=Depends(current_user), conn=Depends(get_db)):
 
 class CaseUpdate(BaseModel):
     estado: str | None = None
-    responsable: str | None = Field(None, max_length=80)
     fecha_recepcion: str | None = None
     fecha_despacho: str | None = None
     novedad_despacho: str | None = Field(None, max_length=500)
@@ -45,6 +44,8 @@ class CaseUpdate(BaseModel):
     confirmacion_cliente: str | None = None
     motivo: str | None = Field(None, max_length=60)
     dispatch_id: str | None = Field(None, max_length=40)
+    cliente_enviado: str | None = None
+    compra_fg: str | None = Field(None, max_length=30)
     css_linea: str | None = None
     pns: str | None = None
     sap_editado: str | None = None
@@ -136,10 +137,46 @@ def release_part(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
 
 @router.post("/api/cases/{key}/abrir")
 def open_case(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
-    """Toma el caso mientras se ve en pantalla (se repite cada ~40 s) y deja a quien lo abre como responsable."""
+    """Toma el caso mientras se ve en pantalla (se repite cada ~40 s)."""
     r = bloqueos.abrir(conn, user, key)
     conn.commit()
     return r
+
+
+@router.post("/api/cases/{key}/tomar")
+def take_case(key: str, user=Depends(EDITORS), conn=Depends(get_db)):
+    """Quien lo pide queda como responsable del caso y recibe sus avisos."""
+    gestion.tomar(conn, user, key)
+    conn.commit()
+    return {"ok": True}
+
+
+@router.get("/api/a-miami")
+def sent_to_miami(user=Depends(EDITORS), conn=Depends(get_db)):
+    return a_miami.listar(conn)
+
+
+class NotaIn(BaseModel):
+    nota_venta: str | None = Field(None, max_length=40)
+
+
+@router.put("/api/a-miami/{key}/nota")
+def sales_order(key: str, body: NotaIn, user=Depends(EDITORS), conn=Depends(get_db)):
+    a_miami.guardar_nota(conn, user, key, body.nota_venta)
+    conn.commit()
+    return {"ok": True}
+
+
+class CancelarIn(BaseModel):
+    keys: list[str] = Field(min_length=1, max_length=2000)
+    cancelada: bool = True
+
+
+@router.post("/api/a-miami/cancelar")
+def cancel_sales_orders(body: CancelarIn, user=Depends(EDITORS), conn=Depends(get_db)):
+    n = a_miami.cancelar(conn, user, body.keys, body.cancelada)
+    conn.commit()
+    return {"ok": True, "casos": n}
 
 
 class LiberarIn(BaseModel):

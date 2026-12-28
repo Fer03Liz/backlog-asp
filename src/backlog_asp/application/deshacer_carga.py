@@ -9,6 +9,7 @@ Solo la última; para ir más atrás se deshace una y después la anterior. Los 
 """
 import json
 
+from ..domain import seguimiento
 from ..domain.errores import LoadError
 from ..domain.partes import solucion_con_aprobacion
 from .auditoria import audit, now_iso
@@ -70,7 +71,7 @@ def _plan(conn, carga: dict):
             if h["new"] == "reabierto":
                 x.update(source_status="cerrado", closed_on=previa, close_reason="Salió del reporte", reopened=0)
             else:
-                x.update(source_status="abierto", closed_on=None, close_reason=None)
+                x.update(source_status="abierto", closed_on=None, close_reason=None, **seguimiento.al_volver(c))
             continue
         campo = _CAMPO_HIST.get(h["field"])
         if not campo:
