@@ -31,6 +31,9 @@ DEFAULT_SETTINGS = {
     # Equipo de soporte de Apple que procesa los reemplazos (WUR, Upgrade, cambio de color y FG); Mariana va en copia
     "apple_soporte_email": "alac_upgrades@apple.com",
     "apple_soporte_cc": "mzomperomonte@apple.com",
+    # Reembolso de iPhone Duo (V68): Customer Relations. No es el mismo buzón de los reemplazos
+    "refund_email": "alac_css_escalations@apple.com",
+    "refund_cc": "jgarnica@apple.com; mlarranaga@apple.com",
 }
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
                     "email_transit_days", "oo_transit_days", "miami_lead_days", "ceva_lead_days", "precios_caida_max_pct",

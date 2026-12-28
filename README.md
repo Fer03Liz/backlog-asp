@@ -183,11 +183,17 @@ por defecto es la compra + 2 días hábiles (parámetro).
 1. *Aprobación de la ACM:* un correo con todos los reemplazos por aprobar en el formato Template_Subs (notificación, parte,
    precio stocking, guía, EDD y aging; SKU de reemplazo, precio, diferencia, ETA y aging con el reemplazo). La tabla va
    en el cuerpo y en un Excel adjunto.
-2. *Con la aprobación:* un correo por caso a `alac_upgrades@apple.com` con copia a ALAC Field Service. WUR, Upgrade y
-   cambio de color: asunto `COL - Substitution - fecha - SRO` con las tablas «Pieza original (cancelar)» y «Pieza
-   sustituta» y la línea del KBB y el RMA. FG: asunto `Colombia: Finish Good Product Replacement: <Dispatch>` con la
-   plantilla del CRU; se adjunta a mano la aprobación de Field Services. Necesitan el **Dispatch ID** del caso
-   (reparación en GSX), que se escribe en Gestión o en la pestaña Correos.
+2. *Con la aprobación:* un correo por caso a `alac_upgrades@apple.com` con copia a ALAC Field Service y a la ACM. La
+   herramienta escoge la plantilla según la solución. Necesitan el **Dispatch ID** (reparación en GSX), que se escribe en
+   Gestión o en la pestaña Correos.
+   - WUR, Upgrade y cambio de color: asunto `COL - Substitution - fecha - SRO` (SRO es el número de reparación que empieza
+     por 3), tablas «Pieza Original (CANCELAR)» y «Pieza Sustituta (AGREGAR)» y la línea del KBB y el RMA.
+   - FG: asunto `Colombia: Finish Good Product Replacement: <Dispatch>` con las dos tablas y la plantilla del CRU. Trae
+     lleno lo que se sabe (tienda, Sold to, Ship to, serie, garantía, material, precio, like for like) y la persona escribe
+     el resto. No sale si falta un dato obligatorio. La aprobación de la ACM se adjunta a mano.
+3. *Reembolso de iPhone Duo (V68):* un correo por reparación a `alac_css_escalations@apple.com`, asunto
+   `cliente reparación - Refund Request V68`. Al descargarlo, la línea queda en «Escalados sin PNS» hasta marcarla.
+Los datos del cliente final van solo al borrador: no se guardan en la base ni en la bitácora.
 Todos salen como borradores `.eml` para revisar y enviar desde Outlook.
 
 **Prioridad.** OH primero, luego rojos, luego ámbar y, dentro de cada grupo, lo más cercano al plazo.
@@ -312,6 +318,8 @@ una referencia corta que la pantalla le muestra al usuario. Con esa referencia s
 | Lead time de CEVA Colombia | 2 | Días hábiles desde la compra hasta la llegada |
 | Correo del soporte de Apple | alac_upgrades@apple.com | Recibe los reemplazos aprobados |
 | Copia del correo a Apple | mzomperomonte@apple.com | ALAC Field Service; varios separados por ; |
+| Correo de reembolsos (iPhone Duo) | alac_css_escalations@apple.com | Customer Relations de Apple |
+| Copia del correo de reembolso | jgarnica@apple.com; mlarranaga@apple.com | Varios separados por ; |
 
 ---
 

@@ -3,18 +3,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from ....application import administracion, contexto, correos, correos_apple, correos_guardados, recordatorios, reemplazos, reporte_cuentas
+from ....application import administracion, contexto, correos, correos_apple, correos_guardados, recordatorios, reembolsos, reemplazos, reporte_cuentas
 from ....infrastructure import correo_smtp
 from ..dependencias import CORREOS, get_db
 
 router = APIRouter()
 
 
-def _descarga(tipo: str, data: bytes, nombre: str) -> Response:
+def _descarga(tipo: str, data: bytes, nombre: str, aviso: str = None) -> Response:
     """Los correos con tabla (ACM y Apple) bajan como página .html; el de logística, que es solo texto, como borrador .eml."""
     if tipo == "logistica":
         return Response(data, media_type="message/rfc822", headers={"Content-Disposition": f'attachment; filename="{nombre}.eml"'})
-    return Response(correos_apple.pagina(data), media_type="text/html; charset=utf-8",
+    return Response(correos_apple.pagina(data, aviso), media_type="text/html; charset=utf-8",
                     headers={"Content-Disposition": f'attachment; filename="{nombre}.html"'})
 
 
@@ -98,17 +98,47 @@ def apple_emails(user=Depends(CORREOS), conn=Depends(get_db)):
     """Reemplazos aprobados listos para el correo al equipo de soporte de Apple (alac_upgrades)."""
     ctx = contexto.Context(conn)
     return {"correos": correos_apple.pendientes_apple(conn, ctx, correos.signature(conn, user)),
-            "para": ctx.settings.get("apple_soporte_email"), "cc": ctx.settings.get("apple_soporte_cc")}
+            "para": ctx.settings.get("apple_soporte_email"), "cc": correos_apple.copia(ctx.settings.get("apple_soporte_cc"), ctx.settings.get("acm_email"))}
+
+
+class DatosIn(BaseModel):
+    """Lo que la persona completa en la plantilla (id del campo: valor). No se guarda: solo va al borrador."""
+    datos: dict[str, str | None] = Field(default_factory=dict, max_length=40)
+
+
+@router.post("/api/emails-apple/{key}/vista")
+def apple_email_preview(key: str, body: DatosIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    return correos_apple.vista(conn, contexto.Context(conn), key, correos.signature(conn, user), body.datos)
 
 
 @router.post("/api/emails-apple/{key}")
-def apple_email_register(key: str, user=Depends(CORREOS), conn=Depends(get_db)):
+def apple_email_register(key: str, body: DatosIn | None = None, user=Depends(CORREOS), conn=Depends(get_db)):
     """Descarga el borrador para Apple y deja el caso como enviado (no vuelve a salir en la lista)."""
     ctx = contexto.Context(conn)
-    grupo = correos_apple.preparar_envio(conn, ctx, user, key, correos.signature(conn, user))
+    grupo = correos_apple.preparar_envio(conn, ctx, user, key, correos.signature(conn, user), body.datos if body else None)
     conn.commit()
     nombre = "".join(ch for ch in grupo["notificacion"] if ch.isalnum() or ch in "-_")
-    return _descarga("apple", correos_apple.eml(grupo), f"apple_{nombre}")
+    return _descarga("apple", correos_apple.eml(grupo), f"apple_{nombre}", grupo["aviso"])
+
+
+@router.get("/api/emails-refund")
+def refund_emails(user=Depends(CORREOS), conn=Depends(get_db)):
+    """iPhone Duo (V68): reembolsos por pedir a Customer Relations y líneas escaladas sin PNS."""
+    return reembolsos.pendientes(conn, contexto.Context(conn))
+
+
+@router.post("/api/emails-refund/{reparacion}/vista")
+def refund_email_preview(reparacion: str, body: DatosIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    return reembolsos.vista(conn, contexto.Context(conn), reparacion, body.datos)
+
+
+@router.post("/api/emails-refund/{reparacion}")
+def refund_email_register(reparacion: str, body: DatosIn, user=Depends(CORREOS), conn=Depends(get_db)):
+    """Descarga el borrador del reembolso y deja las líneas de la reparación como escaladas."""
+    grupo = reembolsos.preparar_envio(conn, contexto.Context(conn), user, reparacion, body.datos)
+    conn.commit()
+    nombre = "".join(ch for ch in reparacion if ch.isalnum())
+    return _descarga("refund", correos_apple.eml(grupo), f"refund_{nombre}", grupo["aviso"])
 
 
 class EdicionIn(BaseModel):

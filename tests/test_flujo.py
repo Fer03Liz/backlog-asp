@@ -934,20 +934,44 @@ def test_correos_apple(app):
     r = c.post(f"/api/emails-apple/{wur}", headers=H)
     assert r.status_code == 200, r.text
     assert "<b>Para:</b> alac_upgrades@apple.com" in r.text and "<b>CC:</b> mzomperomonte@apple.com" in r.text
-    assert f"<b>Asunto:</b> COL - Substitution - {HOY:%d/%m/%Y} - G695280826" in r.text
+    caso_notif = c.get(f"/api/cases/{wur}").json()["caso"]["notifctn"]       # SRO: el número que empieza por 3, no el G...
+    assert f"<b>Asunto:</b> COL - Substitution - {HOY:%d/%m/%Y} - {caso_notif}" in r.text
     caso = c.get(f"/api/cases/{wur}").json()["caso"]
     texto = r.text
-    assert "Pieza Original (cancelar)" in texto and "opción (WUR)" in texto and "G695280826</td>" in texto
+    assert "Pieza Original (CANCELAR)" in texto and "Pieza Sustituta (AGREGAR)" in texto and "Service Notification</th>" in texto and "opción (WUR)" in texto and "G695280826</td>" in texto
     assert f"El KBB que se va a retornar es el 661-40011. Por favor cancelar el RMA de la parte {caso['assembly']}." in texto
     assert caso["apple_enviado"] == HOY.isoformat()
     assert wur not in {x["key"] for x in c.get("/api/emails-apple").json()["correos"]}
     # FG: plantilla del CRU (mismo SKU = like for like) y aviso de adjuntar la aprobación de Field Services
     assert ap[fg]["plantilla"] == "fg" and "Like for Like NO CUSTOMER CONTACT IS NEDDED" in ap[fg]["body"] and ap[fg]["aviso"]
     assert c.patch(f"/api/cases/{fg}", json={"dispatch_id": "G111"}, headers=H).status_code == 200
-    pag = c.post(f"/api/emails-apple/{fg}", headers=H).text
+    r = c.post(f"/api/emails-apple/{fg}", headers=H)
+    assert r.status_code == 409 and "NOMBRE DEL CLIENTE" in r.json()["detail"]                 # sin los datos del cliente no sale
+    datos = {"aasp_tel": "6010000000", "aasp_correo": "tienda@ejemplo.com", "sold_to": "231042", "cliente": "Cliente De Prueba",
+             "cliente_tel": "3000000000", "cliente_correo": "cliente@ejemplo.com", "serie": "SERIE1", "compra": "2026-12-01",
+             "teclado": "Español", "situado": "EL AASP", "caso_gsx": "CASO1", "problema": "No enciende", "valor": "COP 100"}
+    assert c.post(f"/api/emails-apple/{fg}/vista", json={"datos": {"teclado": "Klingon"}}, headers=H).status_code == 422
+    v = c.post(f"/api/emails-apple/{fg}/vista", json={"datos": datos}, headers=H).json()
+    assert v["faltan_datos"] == [] and "NOMBRE DEL CLIENTE: Cliente De Prueba" in v["body"]
+    # Otro equipo: exige la fecha en que el cliente aprobó
+    v = c.post(f"/api/emails-apple/{fg}/vista", json={"datos": {**datos, "tipo": "NOT LIKE FOR LIKE"}}, headers=H).json()
+    assert v["faltan_datos"] == ["Fecha en que el cliente aprobó"]
+    v = c.post(f"/api/emails-apple/{fg}/vista", json={"datos": {**datos, "tipo": "NOT LIKE FOR LIKE", "aprobado_el": "2026-12-20"}}, headers=H).json()
+    assert v["faltan_datos"] == [] and "Outreach Date of Approval: 20/12/2026" in v["body"]
+    assert c.get(f"/api/cases/{fg}").json()["caso"]["apple_enviado"] is None                   # la vista no marca nada
+    r = c.post(f"/api/emails-apple/{fg}", json={"datos": datos}, headers=H)
+    assert r.status_code == 200, r.text
+    pag = r.text
     assert "<b>Asunto:</b> Colombia: Finish Good Product Replacement: G111" in pag
-    assert "NUMERO DE REPARACIÓN: <b>G111</b>" in pag
+    notif = c.get(f"/api/cases/{fg}").json()["caso"]["notifctn"]
+    assert f"NUMERO DE REPARACIÓN: <b>{notif}</b>" in pag and "FECHA DE COMPRA: <b>01/12/2026</b>" in pag
+    assert "Pieza Original (CANCELAR)" in pag and "opción (FG)" in pag and "Adjunte el correo con la aprobación" in pag
     assert "Nombre del Modelo: <b>Parte de prueba" in pag   # descripción tomada del backlog
+    conn = database.connect()
+    try:                                                    # los datos del cliente no quedan en la bitácora
+        assert not [x for x in conn.execute("SELECT detail FROM audit_log") if "Cliente De Prueba" in (x["detail"] or "")]
+    finally:
+        conn.close()
     # Upgrade de color: con la confirmación del cliente sale como «Cambio de Color»
     assert c.patch(f"/api/cases/{upg}", json={"confirmacion_cliente": "Aprobada", "dispatch_id": "G222"}, headers=H).status_code == 200
     g = next(x for x in c.get("/api/emails-apple").json()["correos"] if x["key"] == upg)
@@ -956,6 +980,45 @@ def test_correos_apple(app):
     ca, HA = entrar(app, _usuario("atencion", "Atención Apple", "ClaveAtencion2032"), "ClaveAtencion2032")
     assert ca.get("/api/emails-apple").status_code == 200
     assert ca.patch(f"/api/cases/{upg}", json={"dispatch_id": "G9"}, headers=HA).status_code == 200
+
+
+def test_reembolso_duo(app):
+    """iPhone Duo: un correo por reparación a Customer Relations, con la plantilla exacta, y después el PNS."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    conn = database.connect()
+    try:
+        filas = [r["key_notif"] for r in conn.execute("SELECT key_notif FROM cases WHERE source_status='abierto' AND finalizado IS NULL "
+                                                      "AND fecha_recepcion IS NULL AND sku_reemplazo IS NULL ORDER BY key_notif")][:3]
+        duo1, duo2, otro = filas
+        for k, linea in ((duo1, 1), (duo2, 2)):             # dos líneas de la misma reparación
+            conn.execute("UPDATE cases SET notifctn='30999999999', line_item=?, pns=NULL, estado='Nuevo', "
+                         "product_description='IPHONE DUO,ROW,256GB,SWHT' WHERE key_notif=?", (linea, k))
+        conn.commit()
+    finally:
+        conn.close()
+    r = c.get("/api/emails-refund").json()
+    g = next(x for x in r["correos"] if x["reparacion"] == "30999999999")
+    assert sorted(g["casos"]) == sorted([duo1, duo2]) and not any(otro in x["casos"] for x in r["correos"])
+    assert g["para"] == "alac_css_escalations@apple.com" and "alac_upgrades" not in g["para"] + g["cc"]
+    url = "/api/emails-refund/30999999999"
+    assert c.post(url, json={"datos": {}}, headers=H).status_code == 409
+    datos = {"cliente": "Cliente\nDuo", "telefono": "3000000001", "correo": "duo@ejemplo.com", "monto": "USD 1.999"}
+    v = c.post(f"{url}/vista", json={"datos": datos}, headers=H).json()
+    assert v["subject"] == "Cliente Duo 30999999999 - Refund Request V68"
+    assert v["body"].splitlines()[0] == "- Refund reason: backlog - KGB part unavailable with no alternative fulfillment options."
+    r = c.post(url, json={"datos": datos}, headers=H)
+    assert r.status_code == 200 and "Total Refund Amount: USD 1.999" in r.text and "Saludos" not in r.text
+    r = c.get("/api/emails-refund").json()
+    assert not any(x["reparacion"] == "30999999999" for x in r["correos"])
+    assert {duo1, duo2} <= {x["key"] for x in r["falta_pns"]}
+    for k in (duo1, duo2):
+        assert c.patch(f"/api/cases/{k}", json={"pns": HOY.isoformat()}, headers=H).status_code == 200
+    assert not {duo1, duo2} & {x["key"] for x in c.get("/api/emails-refund").json()["falta_pns"]}
+    conn = database.connect()
+    try:
+        assert not [x for x in conn.execute("SELECT detail FROM audit_log") if "duo@ejemplo.com" in (x["detail"] or "") or "Cliente Duo" in (x["detail"] or "")]
+    finally:
+        conn.close()
 
 
 def test_version_errores_y_diagnostico(app, tmp_path, monkeypatch):

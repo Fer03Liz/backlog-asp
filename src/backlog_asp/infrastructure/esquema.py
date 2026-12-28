@@ -151,6 +151,7 @@ MIGRACIONES: list = [
     ("miami_purchases", "proveedor", "NVARCHAR(30)"),     # Miami (vacío, compras anteriores) o CEVA Colombia
     ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
+    ("cases", "refund_enviado", D),                       # iPhone Duo: día del correo de reembolso a alac_css_escalations
     ("cases", "css_linea", D),                            # día en que CSS agregó la parte nueva en la orden de GSX
     ("cases", "pns", D),                                  # día en que la parte original se marcó PNS (Part Not Shipped)
     ("cases", "sap_editado", D),                          # día en que se editó la nota de venta en SAP para despachar

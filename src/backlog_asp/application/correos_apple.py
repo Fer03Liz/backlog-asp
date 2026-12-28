@@ -6,13 +6,15 @@ función, otro número): esos no los aprueba Apple y no pasan por aquí.
 1. Aprobación de la ACM: un correo con todos los reemplazos por aprobar en el formato de Apple (Template_Subs): datos de la
    reparación (notificación, parte, precio stocking, guía, EDD y aging con esa EDD) y del reemplazo (SKU, precio, diferencia,
    ETA y aging con el reemplazo). La tabla va en el cuerpo y en un Excel adjunto.
-2. Con la aprobación de la ACM (y, si es Upgrade, la confirmación del cliente): un correo por caso al equipo de soporte de
-   Apple (alac_upgrades@apple.com) con copia a Mariana Zompero (ALAC Field Service), con las plantillas que ella compartió
-   el 4 de diciembre de 2026:
-   - WUR, Upgrade o cambio de color: asunto «COL - Substitution - fecha - SRO», tablas «Pieza original (cancelar)» y
-     «Pieza sustituta», y la línea del KBB que se retorna y del RMA que se cancela.
+2. Con la aprobación de la ACM y del cliente: un correo por caso (ALAC pide una sola solicitud por trámite y no mezclar FG
+   con WUR o Upgrade) a alac_upgrades@apple.com, con copia a Mariana Zompero (ALAC Field Service) y a la ACM. Las plantillas
+   son las que Mariana compartió el 4 de diciembre de 2026, con las aclaraciones de la ACM del 15 de diciembre:
+   - WUR, Upgrade o cambio de color: asunto «COL - Substitution - fecha - SRO» (SRO es el número de reparación que empieza
+     por 3), tablas «Pieza Original (CANCELAR)» y «Pieza Sustituta (AGREGAR)», y la línea del KBB y del RMA.
    - FG: asunto «Colombia: Finish Good Product Replacement: <Dispatch>», con la plantilla del CRU (like for like o no).
-     Antes de enviarlo se adjunta a mano el correo con la aprobación de Field Services.
+     Se adjunta a mano el correo con la aprobación de la ACM: sin él, ALAC lo devuelve.
+El reembolso de iPhone Duo (V68) va a otro buzón y con otra plantilla: application/reembolsos.py.
+Lo que se escribe del cliente final (nombre, teléfono, correo) va al borrador y no se guarda en la base ni en la bitácora.
 Los correos salen como borradores .eml (X-Unsent) para abrir y enviar desde Outlook: el tablero no envía correos.
 """
 import base64
@@ -23,6 +25,7 @@ from datetime import date
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 
+from ..domain import finishgoods
 from ..domain.calendario import d, fmt
 from ..domain.errores import GestionError
 from ..domain.partes import cliente_conforme, norm_part
@@ -277,12 +280,18 @@ def solicitud_acm(conn, ctx, casos: list, para: str, firma: str, intro: str = No
     cierre = f"Quedamos atentos a su respuesta.\n\nSaludos,\n{firma}"
     return {
         "para": para, "casos": [c["key_notif"] for c in casos], "filas": len(filas),
-        "subject": asunto or f"Solicitud de aprobación de reemplazos – {fmt(ctx.today)}",
+        "subject": asunto or f"SOLICITUD APROBACIÓN {_que_se_aprueba(casos)} BACKLOG {fmt(ctx.today)}",
         "body": f"{intro}\n\n{texto_template(filas, ctx.currency)}\n\n{cierre}",
         "html": _html_doc(_parrafos(intro) + html_template(filas, ctx.currency) + _parrafos(cierre)),
         "_filas": filas,
         "adjunto_nombre": f"Reemplazos_por_aprobar_{ctx.today.isoformat()}.xlsx",
     }
+
+
+def _que_se_aprueba(casos: list) -> str:
+    """WUR, FG, UPGRADE o CAMBIO DE COLOR si todos los casos son de lo mismo; si no, REEMPLAZOS."""
+    tipos = {opcion_texto(c).upper() for c in casos}
+    return tipos.pop() if len(tipos) == 1 else "REEMPLAZOS"
 
 
 def adjunto_acm(grupo: dict, moneda: str) -> bytes:
@@ -306,79 +315,160 @@ def _tabla_pieza(titulo: str, columnas: list, valores: list) -> str:
     return f'{rotulo}<table style="border-collapse:collapse"><tr>{cab}</tr><tr>{fila}</tr></table>'
 
 
-def _plantilla_sustitucion(conn, ctx, c, firma) -> tuple:
-    op = opcion_texto(c)
+COLS_PIEZA = ["Service Notification", "Dispatch ID", "Part Number", "Description", "Cobertura", "Ship To"]
+
+
+def _piezas(conn, ctx, c, opcion: str) -> tuple:
+    """Lo que comparten las dos plantillas: la frase de entrada y las tablas de la pieza a cancelar y la que se agrega."""
     sku, original = c.get("sku_reemplazo") or "", c.get("assembly") or ""
-    tienda = c.get("list_name") or c.get("ship_to") or ""
-    wc, rep, notif = c.get("warranty") or "", c.get("dispatch_id") or "", c.get("notifctn") or ""
+    comunes = c.get("warranty") or "", c.get("list_name") or c.get("ship_to") or ""
+    ref = c.get("notifctn") or "", c.get("dispatch_id") or ""
     desc_sub = ctx.descripcion(sku) or _descripcion(conn, ctx, sku) or ""
-    intro = (f"Buen día, equipo:\n\nDebido a la no disponibilidad de pieza solicitada en la reparación, se ofrece opción ({op}) "
+    intro = (f"Buen día, equipo:\n\nDebido a la no disponibilidad de pieza solicitada en la reparación, se ofrece opción ({opcion}) "
              "para dar solución al siguiente caso:")
-    kbb = f"El KBB que se va a retornar es el {sku}. Por favor cancelar el RMA de la parte {original}."
+    tablas = (("Pieza Original (CANCELAR)", [*ref, original, _descripcion_original(ctx, c), *comunes]),
+              ("Pieza Sustituta (AGREGAR)", [*ref, sku, desc_sub, *comunes]))
+    texto = intro + "".join(f"\n\n{t}\n" + " | ".join(f"{k}: {v}" for k, v in zip(COLS_PIEZA, val)) for t, val in tablas)
+    return texto, _parrafos(intro) + "".join(_tabla_pieza(t, COLS_PIEZA, val) for t, val in tablas) + "<br>"
+
+
+def _plantilla_sustitucion(conn, ctx, c, firma) -> tuple:
+    texto, cuerpo = _piezas(conn, ctx, c, opcion_texto(c))
+    kbb = (f"El KBB que se va a retornar es el {c.get('sku_reemplazo') or ''}. "
+           f"Por favor cancelar el RMA de la parte {c.get('assembly') or ''}.")
     cierre = f"Saludos,\n{firma}"
-    cols_o = ["Notificación", "Reparación", "Pieza (cancelar)", "Descripción parte original", "WC", "Tienda"]
-    cols_s = ["Notificación", "Reparación", "Pieza sustituta (Apple)", "Descripción sustituto", "WC", "Tienda"]
-    val_o = [notif, rep, original, _descripcion_original(ctx, c), wc, tienda]
-    val_s = [notif, rep, sku, desc_sub, wc, tienda]
-    texto = (f"{intro}\n\nPieza Original (cancelar)\n" + " | ".join(f"{k}: {v}" for k, v in zip(cols_o, val_o))
-             + f"\n\nPieza Sustituta ({op})\n" + " | ".join(f"{k}: {v}" for k, v in zip(cols_s, val_s)) + f"\n\n{kbb}\n\n{cierre}")
-    cuerpo = (_parrafos(intro) + _tabla_pieza("Pieza Original (cancelar)", cols_o, val_o)
-              + _tabla_pieza(f"Pieza Sustituta ({op})", cols_s, val_s) + "<br>" + _parrafos(kbb) + _parrafos(cierre))
-    return f"COL - Substitution - {fmt(ctx.today)} - {rep}", texto, _html_doc(cuerpo)
+    return (f"COL - Substitution - {fmt(ctx.today)} - {c.get('notifctn') or ''}", f"{texto}\n\n{kbb}\n\n{cierre}",
+            _html_doc(cuerpo + _parrafos(kbb) + _parrafos(cierre)))
 
 
-def _plantilla_fg(conn, ctx, c, firma) -> tuple:
-    sku = c.get("sku_reemplazo") or ""
-    igual = norm_part(sku) == norm_part(c.get("assembly"))
+# ---------------------------------------------------------------- datos que escribe la persona en la pestaña Correos
+def campo(id_, etiqueta, valor="", obligatorio=True, tipo="text", opciones=None) -> dict:
+    return {"id": id_, "etiqueta": etiqueta, "valor": valor or "", "obligatorio": obligatorio, "tipo": tipo, "opciones": opciones}
+
+
+def completar(campos: list, datos: dict) -> list:
+    """Los campos con lo que escribió la persona; lo que no vino queda con el valor que ya conocía la herramienta."""
+    datos = datos or {}
+    out = []
+    for x in campos:
+        valor = " ".join(str(datos[x["id"]] or "").split())[:500] if x["id"] in datos else x["valor"]
+        if x["opciones"] and valor and valor not in x["opciones"]:
+            raise GestionError(f"Valor no válido en «{x['etiqueta']}».", 422)
+        if x["tipo"] == "date" and valor and not _es_fecha(valor):
+            raise GestionError(f"Fecha no válida en «{x['etiqueta']}».", 422)
+        out.append({**x, "valor": valor})
+    return out
+
+
+def _es_fecha(valor) -> bool:
+    try:
+        return bool(date.fromisoformat(valor))
+    except ValueError:
+        return False
+
+
+IGUAL, DISTINTO = "LIKE FOR LIKE", "NOT LIKE FOR LIKE"
+
+
+def tipo_fg(ctx, c):
+    """¿El FG es idéntico al equipo del cliente? None si las descripciones no alcanzan para saberlo: lo decide la persona."""
+    if norm_part(c.get("sku_reemplazo")) == norm_part(c.get("assembly")):
+        return IGUAL
+    nuevo = finishgoods.leer(ctx.descripcion(c.get("sku_reemplazo")))
+    cliente = next((x for x in map(finishgoods.leer, (c.get("product_description"), c.get("material_desc"), c.get("description"))) if x), None)
+    if not nuevo or not cliente:
+        return None
+    rasgos = set(nuevo) | set(cliente)
+    if any(nuevo.get(k) and cliente.get(k) and nuevo[k] != cliente[k] for k in rasgos):
+        return DISTINTO
+    return IGUAL if all(nuevo.get(k) == cliente.get(k) for k in rasgos) else None
+
+
+def campos_fg(conn, ctx, c) -> list:
+    """Los datos de la plantilla del CRU, con lo que la herramienta ya sabe."""
     tienda = ctx.shipto.get(c.get("ship_to")) or {}
-    correo_tienda = (tienda.get("email") or "").replace(",", ";").split(";")[0].strip()
+    sku, nombre = c.get("sku_reemplazo") or "", c.get("list_name") or tienda.get("name") or ""
+    garantia = (c.get("warranty") or "").upper()
     precio = _precio(ctx, sku)
-    campos = [
-        ("NOMBRE DEL SOLICITANTE (AASP)", c.get("list_name") or ""),
-        ("TELÉFONO DEL SOLICITANTE", ""),
-        ("CORREO ELECTRÓNICO DEL SOLICITANTE", correo_tienda),
-        ("NOMBRE Y UBICACIÓN DEL CENTRO DE SERVICIO", ", ".join(x for x in (c.get("list_name"), tienda.get("city")) if x)),
-        ("SOLD TO", ""), ("SHIP TO", c.get("ship_to") or ""), None,
-        ("NOMBRE DEL CLIENTE", ""), ("TELÉFONO DEL CLIENTE", ""), ("CORREO ELECTRÓNICO DEL CLIENTE", ""), None,
-        ("NUMERO DE SERIE", c.get("serial_no") or ""), ("NUMERO DE REPARACIÓN", c.get("dispatch_id") or ""),
-        ("ESTADO DE GARANTIA", c.get("warranty") or ""), ("FECHA DE COMPRA", ""),
-        ("TIPO DE TECLADO", "(Ingles, Español, N/A)"), ("DISPOSITIVO SITUADO CON", "(EL CLIENTE o con EL AASP)"),
-        ("NUMERO DE CASO GSX", ""), ("DESCRIPCIÓN BREVE DEL PROBLEMA", ""),
+    return [
+        campo("tipo", "Tipo de reemplazo", tipo_fg(ctx, c), opciones=[IGUAL, DISTINTO]),
+        campo("aprobado_el", "Fecha en que el cliente aprobó (solo NOT LIKE FOR LIKE)", obligatorio=False, tipo="date"),
+        campo("aasp", "NOMBRE DEL SOLICITANTE (AASP)", nombre),
+        campo("aasp_tel", "TELÉFONO DEL SOLICITANTE"),
+        campo("aasp_correo", "CORREO ELECTRÓNICO DEL SOLICITANTE", (tienda.get("email") or "").replace(",", ";").split(";")[0].strip()),
+        campo("centro", "NOMBRE Y UBICACIÓN DEL CENTRO DE SERVICIO", ", ".join(x for x in (nombre, tienda.get("city")) if x)),
+        campo("sold_to", "SOLD TO", (ctx.soldto_de(c.get("ship_to"), c.get("list_name")) or {}).get("sap_id")),
+        campo("ship_to", "SHIP TO", c.get("ship_to")),
+        campo("cliente", "NOMBRE DEL CLIENTE"), campo("cliente_tel", "TELÉFONO DEL CLIENTE"),
+        campo("cliente_correo", "CORREO ELECTRÓNICO DEL CLIENTE"),
+        campo("serie", "NUMERO DE SERIE", c.get("serial_no")),
+        campo("reparacion", "NUMERO DE REPARACIÓN", c.get("notifctn"), obligatorio=False),
+        campo("garantia", "ESTADO DE GARANTIA", ("Fuera de garantía" if garantia in ctx.exchange_codes else "En garantía") if garantia else ""),
+        campo("compra", "FECHA DE COMPRA", tipo="date"),
+        campo("teclado", "TIPO DE TECLADO", opciones=["Ingles", "Español", "N/A"]),
+        campo("situado", "DISPOSITIVO SITUADO CON", opciones=["EL CLIENTE", "EL AASP"]),
+        campo("caso_gsx", "NUMERO DE CASO GSX"), campo("problema", "DESCRIPCIÓN BREVE DEL PROBLEMA"),
+        campo("material", "Número de Material", sku), campo("modelo", "Nombre del Modelo", _descripcion(conn, ctx, sku) or ctx.descripcion(sku)),
+        campo("valor", "Valor de la unidad nueva", _valor_texto(precio, "dinero", ctx.currency)),
+        campo("flete", "Valor de Envío / Flete", obligatorio=False), campo("impuestos", "Impuestos de importación/ Duties", obligatorio=False),
     ]
-    ingram = [("Número de Material", sku), ("Nombre del Modelo", _descripcion(conn, ctx, sku) or ""),
-              ("Valor de la unidad nueva", _valor_texto(precio, "dinero", ctx.currency)),
-              ("Valor de Envío / Flete", ""), ("Impuestos de importación/ Duties", "")]
-    if igual:
-        titulo, nota = "LIKE FOR LIKE", ["Like for Like NO CUSTOMER CONTACT IS NEDDED"]
+
+
+def _plantilla_fg(conn, ctx, c, firma, campos) -> tuple:
+    x = {k["id"]: k for k in campos}
+    def par(id_):
+        valor = x[id_]["valor"]
+        return x[id_]["etiqueta"], fmt(d(valor)) if x[id_]["tipo"] == "date" and valor else valor
+    datos = [par(k) for k in ("aasp", "aasp", "aasp_tel", "aasp_correo", "centro", "sold_to", "ship_to")]      # el AASP va dos veces
+    datos += [None, *(par(k) for k in ("cliente", "cliente_tel", "cliente_correo")), None]
+    datos += [par(k) for k in ("serie", "reparacion", "garantia", "compra", "teclado", "situado", "caso_gsx", "problema")]
+    ingram = [par(k) for k in ("material", "modelo", "valor", "flete", "impuestos")]
+    titulo = x["tipo"]["valor"] or f"{IGUAL} / {DISTINTO} (por definir)"
+    if titulo == IGUAL:
+        nota = ["Like for Like NO CUSTOMER CONTACT IS NEDDED"]                       # escrito así en la plantilla de Apple
     else:
-        titulo = "NOT LIKE FOR LIKE"
-        nota = ["El Cliente ha aprobado el siguiente material disponible de Ingram.", "Outreach Date of Approval: ",
-                "NO CUSTOMER CONTACT IS NEDDED"]
-    lineas = ["Hola,", "", "Esta es la plantilla que se requiere para el pedido del CRU:", ""]
-    lineas += ["" if x is None else f"{x[0]}: {x[1]}" for x in campos]
+        nota = ["El Cliente ha aprobado el siguiente material disponible de Ingram.",
+                f"Outreach Date of Approval: {par('aprobado_el')[1]}", "NO CUSTOMER CONTACT IS NEDDED"]
+    piezas_txt, piezas_html = _piezas(conn, ctx, c, "FG")
+    lineas = [piezas_txt, "", titulo, "", "Esta es la plantilla que se requiere para el pedido del CRU:", ""]
+    lineas += ["" if p is None else f"{p[0]}: {p[1]}" for p in datos]
     lineas += ["", "FOR INGRAM ONLY", *nota, "", *(f"{k}: {v}" for k, v in ingram), "", "Saludos,", firma]
-    texto = "\n".join(lineas)
     e = html.escape
     def bloque(pares):
-        return "<br>".join("" if x is None else f"{e(x[0])}: <b>{e(x[1])}</b>" for x in pares)
-    cuerpo = (f"<p><b>{titulo}</b></p><p>Hola,</p><p>Esta es la plantilla que se requiere para el pedido del CRU:</p>"
-              f"<p>{bloque(campos)}</p><p style=\"color:#d00000\"><b>FOR INGRAM ONLY</b></p>"
-              f"<p>{'<br>'.join(e(x) for x in nota)}</p><p>{bloque(ingram)}</p>" + _parrafos(f"Saludos,\n{firma}"))
-    return f"Colombia: Finish Good Product Replacement: {c.get('dispatch_id') or ''}", texto, _html_doc(cuerpo)
+        return "<br>".join("" if p is None else f"{e(p[0])}: <b>{e(p[1])}</b>" for p in pares)
+    cuerpo = (f"{piezas_html}<p style=\"color:#d00000\"><b>{e(titulo)}</b></p>"
+              f"<p>Esta es la plantilla que se requiere para el pedido del CRU:</p>"
+              f"<p>{bloque(datos)}</p><p style=\"color:#d00000\"><b>FOR INGRAM ONLY</b></p>"
+              f"<p>{'<br>'.join(e(n) for n in nota)}</p><p>{bloque(ingram)}</p>" + _parrafos(f"Saludos,\n{firma}"))
+    return f"Colombia: Finish Good Product Replacement: {c.get('dispatch_id') or ''}", "\n".join(lineas), _html_doc(cuerpo)
 
 
-def correo_apple(conn, ctx, c, firma) -> dict:
+def copia(*listas) -> str:
+    """Une listas de correos separados por ; sin repetir."""
+    vistos = {}
+    for x in ";".join(t or "" for t in listas).replace(",", ";").split(";"):
+        if x.strip():
+            vistos.setdefault(x.strip().lower(), x.strip())
+    return "; ".join(vistos.values())
+
+
+def correo_apple(conn, ctx, c, firma, datos=None) -> dict:
     """Borrador para alac_upgrades de un caso aprobado. `falta` dice qué dato impide generarlo."""
     falta = [x for x, ok in (("Dispatch ID (reparación)", c.get("dispatch_id")), ("SKU de reemplazo", c.get("sku_reemplazo"))) if not ok]
     fg = c.get("aprobacion_cliente") == "FG"
-    subject, texto, cuerpo = (_plantilla_fg if fg else _plantilla_sustitucion)(conn, ctx, c, firma)
+    campos = completar(campos_fg(conn, ctx, c), datos) if fg else []
+    faltan_datos = [x["etiqueta"] for x in campos if x["obligatorio"] and not x["valor"]]
+    if fg and next(x["valor"] for x in campos if x["id"] == "tipo") == DISTINTO and not next(x["valor"] for x in campos if x["id"] == "aprobado_el"):
+        faltan_datos.append("Fecha en que el cliente aprobó")
+    subject, texto, cuerpo = _plantilla_fg(conn, ctx, c, firma, campos) if fg else _plantilla_sustitucion(conn, ctx, c, firma)
     return {
         "key": c["key_notif"], "notificacion": f"{c['notifctn']}-{int(c['line_item'] or 0):02d}",
         "tienda": c.get("list_name") or c.get("ship_to"), "parte": c.get("assembly"), "sku": c.get("sku_reemplazo"),
         "tipo": opcion_texto(c), "plantilla": "fg" if fg else "sustitucion", "dispatch_id": c.get("dispatch_id"),
-        "para": ctx.settings.get("apple_soporte_email") or "", "cc": ctx.settings.get("apple_soporte_cc") or "",
-        "subject": subject, "body": texto, "html": cuerpo, "falta": falta,
-        "aviso": ("Adjunte el correo con la aprobación de Field Services antes de enviarlo." if fg else None),
+        "para": ctx.settings.get("apple_soporte_email") or "",
+        "cc": copia(ctx.settings.get("apple_soporte_cc"), ctx.settings.get("acm_email")),
+        "subject": subject, "body": texto, "html": cuerpo, "falta": falta, "campos": campos, "faltan_datos": faltan_datos,
+        "aviso": ("Adjunte el correo con la aprobación de la ACM (Field Services) antes de enviarlo: sin él, ALAC lo devuelve." if fg else None),
     }
 
 
@@ -386,13 +476,22 @@ def pendientes_apple(conn, ctx, firma) -> list:
     return [correo_apple(conn, ctx, c, firma) for c in contexto.load_cases(conn, ctx) if listo_para_apple(c)]
 
 
-def preparar_envio(conn, ctx, user, key: str, firma: str) -> dict:
+def _caso_listo(conn, ctx, key: str) -> dict:
     c = next((c for c in contexto.load_cases(conn, ctx) if c["key_notif"] == key), None)
     if not c or not listo_para_apple(c):
         raise GestionError("Este caso no tiene un reemplazo aprobado pendiente de enviar a Apple.", 404)
-    grupo = correo_apple(conn, ctx, c, firma)
-    if grupo["falta"]:
-        raise GestionError(f"Falta {' y '.join(grupo['falta'])} para el correo a Apple.", 409)
+    return c
+
+
+def vista(conn, ctx, key: str, firma: str, datos=None) -> dict:
+    """El correo como quedaría con esos datos, sin marcar nada."""
+    return correo_apple(conn, ctx, _caso_listo(conn, ctx, key), firma, datos)
+
+
+def preparar_envio(conn, ctx, user, key: str, firma: str, datos=None) -> dict:
+    grupo = vista(conn, ctx, key, firma, datos)
+    if falta := grupo["falta"] + grupo["faltan_datos"]:
+        raise GestionError(f"Para el correo a Apple falta: {', '.join(falta)}.", 409)
     conn.defer("UPDATE cases SET apple_enviado=?, updated_at=? WHERE key_notif=?", (ctx.today.isoformat(), now_iso(), key))
     audit(conn, user, "email_apple", key, {"para": grupo["para"], "asunto": grupo["subject"], "plantilla": grupo["plantilla"]})
     return grupo
@@ -422,7 +521,7 @@ _COPIAR = ("var r=document.createRange();r.selectNodeContents(document.getElemen
            "s.removeAllRanges();s.addRange(r);document.execCommand('copy');this.textContent='Correo copiado: péguelo en Outlook'")
 
 
-def pagina(data: bytes) -> bytes:
+def pagina(data: bytes, aviso: str = None) -> bytes:
     """El borrador como página web, para que la tabla no se deforme: destinatarios y asunto, botón para copiar el cuerpo
     con su formato y los adjuntos para descargar. Se arma a partir del .eml (así sirve para los correos ya guardados)."""
     msg = message_from_bytes(data, policy=policy.default)
@@ -438,31 +537,7 @@ def pagina(data: bytes) -> bytes:
     return (f'<!doctype html><html lang="es"><head><meta charset="utf-8"><title>{e(str(msg["Subject"]))}</title></head>'
             '<body style="font-family:Calibri,Arial,sans-serif;font-size:11pt;margin:16px">'
             f'<div style="border-bottom:1px solid #999;padding-bottom:10px;margin-bottom:14px">{datos}{adjuntos}'
-            f'<button type="button" style="margin-top:8px;padding:6px 14px" onclick="{_COPIAR}">Copiar correo</button></div>'
-            f'<div id="correo">{cuerpo}</div></body></html>').encode("utf-8")
-
-
-# ---------------------------------------------------------------- descarga en HTML
-_COPIAR = ("var r=document.createRange();r.selectNodeContents(document.getElementById('correo'));var s=getSelection();"
-           "s.removeAllRanges();s.addRange(r);document.execCommand('copy');this.textContent='Correo copiado: péguelo en Outlook'")
-
-
-def pagina(data: bytes) -> bytes:
-    """El borrador como página web, para que la tabla no se deforme: destinatarios y asunto, botón para copiar el cuerpo
-    con su formato y los adjuntos para descargar. Se arma a partir del .eml (así sirve para los correos ya guardados)."""
-    msg = message_from_bytes(data, policy=policy.default)
-    e = html.escape
-    cuerpo = msg.get_body(("html",)).get_content()
-    cuerpo = cuerpo[cuerpo.find(">", cuerpo.find("<body")) + 1:cuerpo.rfind("</body>")]
-    datos = "".join(f"<div><b>{rotulo}:</b> {e(str(msg[campo]))}</div>"
-                    for rotulo, campo in (("Para", "To"), ("CC", "Cc"), ("Asunto", "Subject")) if msg[campo])
-    adjuntos = "".join(
-        f'<div><a download="{e(a.get_filename())}" href="data:{a.get_content_type()};base64,'
-        f'{base64.b64encode(a.get_payload(decode=True)).decode("ascii")}">Descargar adjunto: {e(a.get_filename())}</a></div>'
-        for a in msg.iter_attachments())
-    return (f'<!doctype html><html lang="es"><head><meta charset="utf-8"><title>{e(str(msg["Subject"]))}</title></head>'
-            '<body style="font-family:Calibri,Arial,sans-serif;font-size:11pt;margin:16px">'
-            f'<div style="border-bottom:1px solid #999;padding-bottom:10px;margin-bottom:14px">{datos}{adjuntos}'
+            + (f'<div style="margin-top:8px;color:#b00000"><b>{e(aviso)}</b></div>' if aviso else "") +
             f'<button type="button" style="margin-top:8px;padding:6px 14px" onclick="{_COPIAR}">Copiar correo</button></div>'
             f'<div id="correo">{cuerpo}</div></body></html>').encode("utf-8")
 
