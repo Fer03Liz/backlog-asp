@@ -175,7 +175,7 @@ MIGRACIONES: list = [
     ("cases", "eta_manual", "INT"),                       # 1 = la fecha la puso una persona
     ("cases", "eta_edd", D),                              # entrega del tránsito (EDD del KGB) con la que se calculó la ETA Ingram
     ("solicitudes_fecha", "causa", "NVARCHAR(80)"),       # causa del cambio de ETA que se pide
-    ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
+    ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PowerMac)
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
 
@@ -270,9 +270,16 @@ def migrar_aprobados(ejecutar) -> None:
 def sembrar_soldto(ejecutar, hoy: str) -> None:
     """Los soldto de Ingram (con su SAP ID) que aún no estén: lo que se edite en la pantalla no se pisa. Idempotente."""
     from ..domain.soldto import MAESTRO
+    # El que no debe existir es PowerMac, no PCMAC (28-dic-2026): se apaga la marca que quedó sembrada en PCMAC. Solo
+    # mientras PowerMac no esté creado, así corre una vez y lo que el admin decida después se respeta
+    ejecutar("UPDATE soldto SET sin_casos=0 WHERE numero=7 AND sin_casos=1 "
+             "AND NOT EXISTS (SELECT 1 FROM soldto WHERE UPPER(claves)='POWERMAC|POWER MAC' OR UPPER(nombre)='POWERMAC')")
     for numero, nombre, sap_id, claves, sin_casos in MAESTRO:
+        # Tampoco se repite si alguien ya lo creó a mano con otro número: dos soldto con las mismas claves dejarían
+        # sus tiendas sin soldto y el aviso no saldría
         ejecutar("INSERT INTO soldto(numero, nombre, sap_id, claves, updated_at) SELECT ?, ?, ?, ?, ? "
-                 "WHERE NOT EXISTS (SELECT 1 FROM soldto WHERE numero=?)", (numero, nombre, sap_id, claves, hoy, numero))
+                 "WHERE NOT EXISTS (SELECT 1 FROM soldto WHERE numero=? OR UPPER(nombre)=UPPER(?) OR UPPER(claves)=UPPER(?))",
+                 (numero, nombre, sap_id, claves, hoy, numero, nombre, claves))
         # Solo si nadie lo decidió todavía (NULL): lo que el admin ponga en la pantalla, incluso 0, no se pisa
         ejecutar("UPDATE soldto SET sin_casos=? WHERE numero=? AND sin_casos IS NULL", (sin_casos, numero))
 

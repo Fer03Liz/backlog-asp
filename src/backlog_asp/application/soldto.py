@@ -68,7 +68,7 @@ def _validar(soldtos, tiendas, en_archivo) -> list:
 
 
 def validar(conn) -> list:
-    """Validación diaria: tiendas en un soldto que no debe tener ninguna (PCMAC). Se mira el backlog (casos abiertos) y el
+    """Validación diaria: tiendas en un soldto que no debe tener ninguna (PowerMac). Se mira el backlog (casos abiertos) y el
     archivo de tiendas de Ingram. Se calcula cada vez que se pide —con cada carga del backlog y cada vez que se abre el
     panel de avisos—, así que nunca queda desactualizada."""
     return _validar(*_tiendas(conn))

@@ -164,7 +164,7 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
     conn.defer("UPDATE loads SET summary=?, antes=? WHERE id=?",
                (json.dumps(stats), deshacer_carga.foto(conn, existing, file_date, fotos_antes), load_id))
     audit(conn, user, "load_backlog", name, {"fecha": file_date, **stats})
-    # Validación diaria: no debe haber tiendas con casos abiertos en un soldto vigilado (PCMAC). No frena la carga.
+    # Validación diaria: no debe haber tiendas con casos abiertos en un soldto vigilado (PowerMac). No frena la carga.
     vigilados = soldto.validar(conn)
     if vigilados:
         audit(conn, user, "validacion_soldto", name, {"tiendas": [(t["ship_to"], t["nombre"], t["soldto_nombre"], t["abiertos"]) for t in vigilados]})
