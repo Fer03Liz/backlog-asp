@@ -431,10 +431,10 @@ async function insigniaCorreos() {
   const b = document.querySelector('#tabs button[data-tab=correos]');
   if (!b || !S.me.puede_correos) return;
   try {
-    const [r, ap, rec] = await Promise.all([api('GET', '/api/emails-internos'), api('GET', '/api/emails-apple'), api('GET', '/api/recordatorios')]);
-    const n = (r.acm ? r.acm.casos.length : 0) + (r.logistica ? r.logistica.casos.length : 0) + ap.correos.length + rec.length;
+    const [r, ap, rec, ref] = await Promise.all([api('GET', '/api/emails-internos'), api('GET', '/api/emails-apple'), api('GET', '/api/recordatorios'), api('GET', '/api/emails-refund')]);
+    const n = (r.acm ? r.acm.casos.length : 0) + (r.logistica ? r.logistica.casos.length : 0) + ap.correos.length + rec.length + ref.correos.length + ref.falta_pns.length;
     b.querySelector('.cuenta-tab')?.remove();
-    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Correos por enviar (ACM, logística, ALAC) y recordatorios' }, n));
+    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Correos por enviar (ACM, logística, ALAC, reembolsos) y recordatorios' }, n));
   } catch (e) { /* la insignia no es esencial */ }
 }
 const dato = (label, ...val) => [h('dt', {}, label), h('dd', {}, ...val)];
@@ -447,6 +447,7 @@ const CAMPOS = {
   dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', css_linea: 'Respuesta de ALAC (línea nueva en GSX)', pns: 'PNS de la línea anterior', sap_editado: 'Nota de venta en SAP', justificacion_subs: 'Justificación para la ACM', cotizacion_desde: 'En cotización desde',
   eta_ingram: 'ETA Ingram', eta_anterior: 'ETA anterior', eta_causa: 'Causa del cambio de ETA', eta_detalle: 'Detalle del cambio de ETA', eta_cambio_at: 'ETA cambiada el', eta_manual: 'ETA puesta por una persona',
 };
+CAMPOS.refund_enviado = 'Correo de reembolso (iPhone Duo)';
 
 // Bloqueo: mientras un caso está abierto en pantalla, nadie más lo cambia; el servidor lo vence a los 2 minutos sin señal.
 const BLOQUEO = { key: null, timer: null };
@@ -854,7 +855,7 @@ async function pintarCorreos() {
   if (internos) v.append(internos);
   const guardados = await panelCorreosGuardados();
   if (guardados) v.append(guardados);
-  if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
+  if (S.me.puede_correos) { for (const panel of [await panelCorreosApple(), await panelReembolsos()]) if (panel) v.append(panel); }
   if (!v.children.length) v.append(h('div', { class: 'vacio' }, 'No hay correos para mostrar con su rol.'));
 }
 
@@ -1011,29 +1012,81 @@ async function pintarReservas() {
     seccion('Sin unidades libres', `Necesitan la pieza pero no quedan unidades en el inventario propio${r.inventario_fecha ? ` del ${fecha(r.inventario_fecha)}` : ' (sin cargar)'}.`, r.sin_unidades));
 }
 
+// Formulario de una plantilla de Apple: cuadros con lo que la herramienta ya sabe, vista previa y descarga del borrador.
+// Lo que se escribe no se guarda en el servidor: va solo al correo. Queda en memoria mientras la página siga abierta, para no
+// perderlo si la pestaña se vuelve a pintar (por ejemplo, al guardar el Dispatch ID).
+const ESCRITO_PLANTILLAS = {};
+function formularioPlantilla(g, url, alDescargar) {
+  const escrito = ESCRITO_PLANTILLAS[url] || {};
+  const cuadros = Object.fromEntries((g.campos || []).map((x) => ({ ...x, valor: escrito[x.id] ?? x.valor })).map((x) => [x.id, x.opciones
+    ? h('select', {}, [h('option', { value: '' }, 'Elegir'), ...x.opciones.map((o) => h('option', { value: o, selected: o === x.valor }, o))])
+    : h('input', { type: x.tipo, value: x.valor, maxlength: 500 })]));
+  const datos = () => Object.fromEntries(Object.entries(cuadros).map(([id, el]) => [id, el.value]));
+  Object.values(cuadros).forEach((el) => el.addEventListener('input', () => { ESCRITO_PLANTILLAS[url] = datos(); }));
+  const pre = h('pre', {});
+  const faltan = h('div', { class: 'alerta ambar' });
+  const mostrar = (x) => {
+    pre.textContent = `Para: ${x.para || '—'}\nCC: ${x.cc || '—'}\nAsunto: ${x.subject}\n\n${x.body}`;
+    const lista = x.faltan_datos || [];
+    faltan.textContent = lista.length ? `Por completar: ${lista.join(', ')}.` : '';
+    faltan.hidden = !lista.length;
+  };
+  mostrar(g);
+  return {
+    cuerpo: [g.aviso ? h('div', { class: 'alerta ambar' }, g.aviso) : null, faltan,
+      (g.campos || []).length ? h('div', { class: 'correo-edicion' }, g.campos.map((x) => h('label', { class: 'campo' }, `${x.etiqueta}${x.obligatorio ? ' *' : ''}`, cuadros[x.id]))) : null, pre],
+    botones: [
+      (g.campos || []).length ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => mostrar(await api('POST', `${url}/vista`, { datos: datos() }))) }, 'Ver cómo queda') : null,
+      h('button', { class: 'btn', type: 'button', disabled: (g.falta || []).length ? true : null, onclick: intentar(async () => {
+        const resp = await api('POST', url, { datos: datos() }, true);
+        const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo_apple.html';
+        delete ESCRITO_PLANTILLAS[url];
+        descargar(await resp.blob(), nombre); aviso(alDescargar); insigniaCorreos(); pintarCorreos();
+      }) }, 'Descargar borrador')],
+  };
+}
+
+const PLANTILLAS = { sustitucion: 'Plantilla Substitution', fg: 'Plantilla Finish Good (CRU)', refund: 'Plantilla Refund V68' };
+
 // Reemplazos aprobados: un correo por caso al equipo de soporte de Apple (alac_upgrades) con copia a ALAC Field Service.
 async function panelCorreosApple() {
   const r = await api('GET', '/api/emails-apple');
   if (!r.correos.length) return null;
   return h('div', { class: 'panel' }, h('h2', {}, 'Correos a Apple: reemplazos aprobados'),
-    h('p', {}, `Un correo por caso a ${r.para || '(falta el correo en Administración)'}${r.cc ? `, con copia a ${r.cc}` : ''}. WUR, Upgrade y cambio de color van con la plantilla «COL - Substitution»; FG, con la plantilla del CRU «Finish Good Product Replacement». Se descarga como .html: ábralo, pulse «Copiar correo» y péguelo en Outlook. Al descargarlo, el caso queda como enviado a Apple.`),
+    h('p', {}, `Un correo por caso a ${r.para || '(falta el correo en Administración)'}${r.cc ? `, con copia a ${r.cc}` : ''}. La herramienta escoge la plantilla según la solución: WUR, Upgrade y cambio de color van con «COL - Substitution»; FG, con la del CRU «Finish Good Product Replacement». Se descarga como .html: ábralo, pulse «Copiar correo» y péguelo en Outlook. Al descargarlo, el caso queda como enviado a Apple y sale de esta lista. Los datos del cliente que escriba no se guardan.`),
     r.correos.map((g) => {
       const disp = h('input', { class: 'solo', value: g.dispatch_id || '', maxlength: 40, placeholder: 'Dispatch ID (ej. G695280826)', size: 26 });
+      const f = formularioPlantilla(g, `/api/emails-apple/${encodeURIComponent(g.key)}`, 'Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.');
       return h('article', { class: 'correo' },
-        h('header', {}, h('h3', {}, `Notificación ${g.notificacion}`), h('span', { class: 'sub' }, `${g.tienda} · ${g.tipo}: ${g.parte} → ${g.sku || 'sin SKU'}`), h('span', { class: 'separa' }),
+        h('header', {}, h('h3', {}, `Notificación ${g.notificacion}`), h('span', { class: 'sub' }, `${PLANTILLAS[g.plantilla]} · ${g.tienda} · ${g.tipo}: ${g.parte} → ${g.sku || 'sin SKU'}`), h('span', { class: 'separa' }),
           g.falta.length ? h('span', { class: 'sin-correo' }, `Falta: ${g.falta.join(', ')}`) : null),
-        g.aviso ? h('div', { class: 'alerta ambar' }, g.aviso) : null,
-        h('pre', {}, `Para: ${g.para || '—'}\nCC: ${g.cc || '—'}\nAsunto: ${g.subject}\n\n${g.body}`),
+        f.cuerpo,
         h('div', { class: 'acciones' },
           puedeEditar() ? [disp, h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
             await api('PATCH', `/api/cases/${encodeURIComponent(g.key)}`, { dispatch_id: disp.value });
             aviso('Dispatch ID guardado.'); pintarCorreos();
           }) }, 'Guardar Dispatch ID')] : null,
-          h('button', { class: 'btn', type: 'button', disabled: g.falta.length ? true : null, onclick: intentar(async () => {
-            const resp = await api('POST', `/api/emails-apple/${encodeURIComponent(g.key)}`, undefined, true);
-            const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo_apple.html';
-            descargar(await resp.blob(), nombre); aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.'); insigniaCorreos(); pintarCorreos();
-          }) }, 'Descargar borrador')));
+          f.botones));
+    }));
+}
+
+// iPhone Duo (V68): sin inventario en el país, Apple reembolsa. Un correo por reparación a alac_css_escalations y luego el PNS.
+async function panelReembolsos() {
+  const r = await api('GET', '/api/emails-refund');
+  if (!r.correos.length && !r.falta_pns.length) return null;
+  return h('div', { class: 'panel' }, h('h2', {}, 'Reembolsos de iPhone Duo (V68)'),
+    h('p', {}, 'Un correo por reparación a Customer Relations de Apple; no va a alac_upgrades. Pida antes a la cuenta los datos del cliente. No cambie el asunto ni los campos: Apple devuelve lo que llega distinto. Apenas lo envíe, marque la parte PNS en Field Service Tool, sin esperar respuesta. Los datos del cliente no se guardan.'),
+    r.falta_pns.length ? h('div', { class: 'alerta ambar' }, h('b', {}, 'Escalados sin PNS: '), r.falta_pns.map((x) => h('div', {},
+      `${x.reparacion} · ${x.parte || '—'} · ${x.tienda} · enviado el ${fecha(x.enviado)} `,
+      puedeEditar() ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => {
+        await api('PATCH', `/api/cases/${encodeURIComponent(x.key)}`, { pns: hoyISO() });
+        aviso('PNS registrado.'); insigniaCorreos(); pintarCorreos();
+      }) }, 'Ya la marqué PNS') : null))) : null,
+    r.correos.map((g) => {
+      const f = formularioPlantilla(g, `/api/emails-refund/${encodeURIComponent(g.reparacion)}`, 'Descargado. Péguelo en Outlook, envíelo y marque la parte PNS en FST.');
+      return h('article', { class: 'correo' },
+        h('header', {}, h('h3', {}, `Reparación ${g.reparacion}`), h('span', { class: 'sub' }, `${PLANTILLAS.refund} · ${g.tienda} · ${g.partes.join(', ')}`)),
+        f.cuerpo, h('div', { class: 'acciones' }, f.botones));
     }));
 }
 
@@ -2184,7 +2237,8 @@ async function pintarAdmin() {
     recordatorio_cotizacion_dias: 'Recordatorio de cotización: días hábiles en «En cotización»', cotizacion_email: 'Correo para recordar las cotizaciones pendientes',
     ceva_cust_ids: 'Clientes del KGB que son de CEVA (código; lo que les llega se le compra a CEVA)',
     apple_soporte_email: 'Correo del equipo de soporte de Apple que procesa los reemplazos (alac_upgrades)',
-    apple_soporte_cc: 'Copia del correo a Apple (ALAC Field Service; varios separados por ;)',
+    apple_soporte_cc: 'Copia del correo a Apple (ALAC Field Service; varios separados por ;). La ACM se agrega sola',
+    refund_email: 'Correo de Apple para los reembolsos de iPhone Duo (alac_css_escalations)', refund_cc: 'Copia del correo de reembolso (varios separados por ;)',
     email_transit_days: 'Correo: días hábiles de tránsito confirmado que también llevan fecha (0 = solo repuestos en bodega)', currency: 'Moneda de los precios', acm_email: 'Correo de la ACM (aprueba los reemplazos; varios separados por ;)', logistica_email: 'Correo del jefe de logística (reserva en IWM)', email_signature: 'Firma de los correos',
   };
   const inputs = {};

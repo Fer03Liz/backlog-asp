@@ -158,7 +158,7 @@ def revisar_base(inf: Informe, conn) -> bool:
 
 def revisar_funciones(inf: Informe, conn) -> None:
     from ..application import (abastecimiento, calculado, casos, contexto, correos, correos_apple, gestion, indicadores,
-                               inventario, miami, reemplazos, reportes)
+                               inventario, miami, reembolsos, reemplazos, reportes)
     inf("")
     inf("4. Funciones de la app contra la base")
     estado = {}
@@ -185,6 +185,7 @@ def revisar_funciones(inf: Informe, conn) -> None:
     probar("Correo diario a las tiendas", lambda: f"{len(correos.email_groups(conn, ctx, 'Diagnóstico'))} tiendas")
     probar("Correos a la ACM y a logística", lambda: ", ".join(reemplazos.correos_internos(conn, ctx, "Diagnóstico")) or "nada pendiente")
     probar("Correos a Apple (alac_upgrades)", lambda: f"{len(correos_apple.pendientes_apple(conn, ctx, 'Diagnóstico'))} pendientes")
+    probar("Reembolsos de iPhone Duo", lambda: f"{len(reembolsos.pendientes(conn, ctx)['correos'])} pendientes")
     probar("Indicadores", lambda: indicadores.kpis(conn, ctx) and "")
     probar("Abastecimiento por parte", lambda: abastecimiento.por_parte(conn, ctx) and "")
     probar("KGB a Colombia", lambda: abastecimiento.kgb_historial(conn) and "")
