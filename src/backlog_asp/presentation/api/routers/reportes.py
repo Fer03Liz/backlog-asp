@@ -29,6 +29,14 @@ def report_excel(rid: str, desde: str | None = None, hasta: str | None = None,
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 
 
+@router.get("/api/reportes/backlog/participacion")
+def report_participacion(user=Depends(REPORTES), conn=Depends(get_db)):
+    """Porcentaje de cada motivo del backlog abierto, en un Excel aparte (interno: el reporte a Apple no lo lleva)."""
+    data, nombre = reportes.descargar_participacion(conn, user)
+    conn.commit()
+    return Response(data, media_type=reporte_ingram.XLSX, headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+
+
 class DescargaBacklogIn(BaseModel):
     keys: list[str] | None = Field(None, max_length=5000)      # sin keys: todo el backlog; con keys: solo esos casos
 

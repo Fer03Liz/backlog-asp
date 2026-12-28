@@ -18,7 +18,7 @@ from ..domain.catalogos import MOTIVOS
 from ..domain.casos import CEVA
 from . import contexto
 from .correos import parametros_tienda
-from .reportes import _categoria, _fecha_tienda, _valor, participacion
+from .reportes import _categoria, _fecha_tienda, _valor
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 NAVY, SLATE, TEAL = "1B365D", "475569", "0F766E"
@@ -65,7 +65,8 @@ def _letra(titulo: str) -> str:
 
 # ---------------------------------------------------------------- reglas de las columnas de Ingram
 def estado_ingram(c) -> str:
-    """Ingram Status: en qué punto va el caso, según lo que ya sabe la herramienta."""
+    """Ingram Status: en qué punto va el caso, según lo que ya sabe la herramienta. «Purchasing AC» sigue en la lista de la
+    plantilla de Apple, pero no se asigna: Apple pidió no usarlo (22-dic-2026). Lo comprado a CEVA es «Prepare to Ship»."""
     if c.get("finalizado"):
         return "Dispatched"
     reemplazo = c.get("aprobacion_cliente")                       # WUR, Upgrade o FG
@@ -82,9 +83,9 @@ def estado_ingram(c) -> str:
         return "Prepare to Ship"
     compra = c.get("compra_miami")
     if compra:
-        return "Purchasing AC" if compra.get("proveedor") == CEVA else "In Transit to Miami"
-    if c.get("option_jenny") == "OH":                             # el OH es de CEVA: se resuelve comprándole
-        return "Purchasing AC"
+        return "Prepare to Ship" if compra.get("proveedor") == CEVA else "In Transit to Miami"
+    if c.get("option_jenny") == "OH":                             # el OH es de CEVA y aún no se le compra
+        return "Other"
     if c.get("option_jenny") == "In Transit" and c.get("kgb_match") in ("sin_guia", "guia_no_kgb"):
         return "Waiting Intransit AWB"
     return "New Line in Progress"
@@ -104,7 +105,7 @@ def razon_retraso(c, estado, nueva, inicial) -> str | None:
         return "Delay Quote"
     if estado == "Waiting Customer Confirmation":
         return "Delay Customer Confirmation"
-    if estado in ("Purchasing AC", "In Transit to Miami") or c.get("option_jenny") in ("Miami", "OH"):
+    if estado == "In Transit to Miami" or (c.get("compra_miami") or {}).get("proveedor") == CEVA or c.get("option_jenny") in ("Miami", "OH"):
         return "No Inventory"
     evento = (c.get("kgb_evento") or "").lower()
     if "custom" in evento or "aduana" in evento:
@@ -131,6 +132,8 @@ def observaciones(c, ctx, estado, nueva, inicial) -> str | None:
             partes.append(f"Earliest possible dispatch is {_md(nueva)}, after the Apple ETA + {ctx.tol} days limit ({_md(iso(limite))}).")
         else:
             partes.append(f"Receiving and dispatch handling on the next business day after Apple ETA {_md(inicial)}: {_md(nueva)}.")
+    if estado == "Other" and c.get("option_jenny") == "OH" and not c.get("aprobacion_cliente"):
+        partes.append("To be purchased from CEVA.")
     codigos = {a["code"] for a in c["alerts"]}
     guias = ", ".join(c.get("tracking_list") or [])
     if "GUIA_NO_KGB" in codigos:
@@ -358,8 +361,9 @@ def _hoja_resumen(ws, rows: list):
         ws[f"E{i}"].alignment = Alignment(wrap_text=True, vertical="center")
 
 
-def excel(rows: list, *, resumen: bool = True, participacion_motivos: list | None = None) -> bytes:
-    """Libro con la hoja «Backlog» (y, si se pide, «Summary & Instructions» y la participación por motivo)."""
+def excel(rows: list, *, resumen: bool = True) -> bytes:
+    """Libro con la hoja «Backlog» y, si se pide, «Summary & Instructions»: las dos hojas de la plantilla de Apple, nada más.
+    La participación por motivo es interna y se descarga aparte (`reportes.descargar_participacion`)."""
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
 
@@ -372,20 +376,6 @@ def excel(rows: list, *, resumen: bool = True, participacion_motivos: list | Non
         ws = wb.active
         ws.title = "Backlog"
     hoja_backlog(ws, rows)
-    if participacion_motivos:
-        pm = wb.create_sheet("Participación por motivo")
-        pm.append(["Reason", "Reason detail", "Lines", "Share"])
-        for cell in pm[1]:
-            cell.font, cell.fill = Font(bold=True, color="FFFFFF"), PatternFill("solid", fgColor=NAVY)
-        for f in participacion_motivos:
-            pm.append([_valor(f["Reason"], "texto"), _valor(f["Reason detail"], "texto"), f["Lines"], f["Share"]])
-        pm.append(["Total", None, sum(f["Lines"] for f in participacion_motivos), 1])
-        for cell in pm[pm.max_row]:
-            cell.font = Font(bold=True)
-        for cell in pm["D"][1:]:
-            cell.number_format = "0.0%"
-        for letra, ancho in zip("ABCD", (32, 42, 10, 10)):
-            pm.column_dimensions[letra].width = ancho
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -408,6 +398,6 @@ def descargar(conn, user, ctx, keys=None) -> tuple:
     if keys is not None and not rows:
         from ..domain.errores import ErrorNegocio
         raise ErrorNegocio("Ninguno de los casos pedidos sigue en el backlog.", 404)
-    data = excel(rows, participacion_motivos=participacion(rows) if rows else None)
+    data = excel(rows)
     audit(conn, user, "reporte_ingram", "seleccion" if keys is not None else "todo", {"lineas": len(rows)})
     return data, nombre_archivo(ctx.today)

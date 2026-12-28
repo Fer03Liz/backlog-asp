@@ -415,6 +415,23 @@ def nombre_archivo(rep) -> str:
     return f"{base}_{sufijo}.xlsx"
 
 
+def _hoja_participacion(ws, resumen: list, total: int):
+    from openpyxl.styles import Font, PatternFill
+    ws.append(["Reason", "Reason detail", "Lines", "Share"])
+    for cell in ws[1]:
+        cell.font = Font(bold=True, color="FFFFFF")
+        cell.fill = PatternFill("solid", fgColor="1F3A5F")
+    for f in resumen:
+        ws.append([_valor(f["Reason"], "texto"), _valor(f["Reason detail"], "texto"), f["Lines"], f["Share"]])
+    ws.append(["Total", None, total, 1])
+    for cell in ws[ws.max_row]:
+        cell.font = Font(bold=True)
+    for cell in ws["D"][1:]:
+        cell.number_format = "0.0%"
+    for letra, ancho in zip("ABCD", (32, 42, 10, 10)):
+        ws.column_dimensions[letra].width = ancho
+
+
 def a_excel(rep: dict, usuario: str) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font, PatternFill
@@ -457,20 +474,7 @@ def a_excel(rep: dict, usuario: str) -> bytes:
     for cell in info["A"]:
         cell.font = Font(bold=True)
     if rep.get("resumen"):
-        res = wb.create_sheet("Participación por motivo")
-        res.append(["Reason", "Reason detail", "Lines", "Share"])
-        for cell in res[1]:
-            cell.font = Font(bold=True, color="FFFFFF")
-            cell.fill = PatternFill("solid", fgColor="1F3A5F")
-        for f in rep["resumen"]:
-            res.append([_valor(f["Reason"], "texto"), _valor(f["Reason detail"], "texto"), f["Lines"], f["Share"]])
-        res.append(["Total", None, rep["total"], 1])
-        for cell in res[res.max_row]:
-            cell.font = Font(bold=True)
-        for cell in res["D"][1:]:
-            cell.number_format = "0.0%"
-        for letra, ancho in zip("ABCD", (32, 42, 10, 10)):
-            res.column_dimensions[letra].width = ancho
+        _hoja_participacion(wb.create_sheet("Participación por motivo"), rep["resumen"], rep["total"])
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -481,8 +485,21 @@ def descargar(conn, user, rid, desde=None, hasta=None) -> tuple:
     rep = generar(conn, rid, desde, hasta)
     if rid == "backlog":
         from . import reporte_ingram
-        data = reporte_ingram.excel(rep["filas"], participacion_motivos=rep["resumen"])
+        data = reporte_ingram.excel(rep["filas"])
     else:
         data = a_excel(rep, user.get("full_name") or user["username"])
     audit(conn, user, "reporte_descarga", rid, {"desde": rep["desde"], "hasta": rep["hasta"], "lineas": rep["total"]})
     return data, nombre_archivo(rep)
+
+
+def descargar_participacion(conn, user) -> tuple:
+    """(contenido, nombre) del Excel interno con el porcentaje de cada motivo del backlog abierto. No va a Apple."""
+    from openpyxl import Workbook
+    rep = generar(conn, "backlog")
+    wb = Workbook()
+    wb.active.title = "Participación por motivo"
+    _hoja_participacion(wb.active, rep["resumen"], rep["total"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    audit(conn, user, "reporte_descarga", "participacion_motivos", {"lineas": rep["total"]})
+    return buf.getvalue(), f"Participacion_por_motivo_{rep['hasta'].replace('-', '_')}.xlsx"

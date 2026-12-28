@@ -70,9 +70,9 @@ def test_estado_de_ingram():
     assert e({"aprobacion_cliente": "WUR", "aprobacion_kam": "Pendiente"}) == "Other"
     assert e({"aprobacion_cliente": "WUR", "aprobacion_kam": "Aprobada", "confirmacion_cliente": "Aprobada"}) == "Prepare to Ship"
     assert e({"llegada_fuente": "Inventario propio"}) == "Prepare to Ship"
-    assert e({"compra_miami": {"proveedor": "CEVA Colombia"}}) == "Purchasing AC"
+    assert e({"compra_miami": {"proveedor": "CEVA Colombia"}}) == "Prepare to Ship"
     assert e({"compra_miami": {"proveedor": None}}) == "In Transit to Miami"
-    assert e({"option_jenny": "OH"}) == "Purchasing AC"
+    assert e({"option_jenny": "OH"}) == "Other"
     assert e({"option_jenny": "In Transit", "kgb_match": "guia_no_kgb"}) == "Waiting Intransit AWB"
     assert e({"option_jenny": "In Transit", "kgb_match": "guia_parte"}) == "New Line in Progress"
 
@@ -135,8 +135,8 @@ def test_filas_y_excel_de_la_plantilla(conn):
     assert rows[1]["FLAG Resolution (Initial)"] == "🔴"                              # To be Defined
     assert rows[2]["Ingram Status"] == "Dispatched" and rows[2]["New ETA Ingram"] == "2026-12-14"
 
-    wb = libro(reporte_ingram.excel(rows, participacion_motivos=reportes.participacion(rows)))
-    assert wb.sheetnames == ["Summary & Instructions", "Backlog", "Participación por motivo"]
+    wb = libro(reporte_ingram.excel(rows))
+    assert wb.sheetnames == ["Summary & Instructions", "Backlog"]
     ws = wb["Backlog"]
     assert [c.value for c in ws[1]] == TITULOS_APPLE
     assert ws["A2"].value == 1919847 and ws["B2"].value == 1 and ws["D2"].value == "00000001|01"
@@ -185,7 +185,10 @@ def test_reporte_backlog_de_la_pagina_es_la_plantilla(conn):
     data, nombre = reportes.descargar(conn, USUARIO, "backlog")
     assert nombre == "Backlog_Ingram_2026_12_15.xlsx"
     wb = libro(data)
-    assert wb.sheetnames == ["Summary & Instructions", "Backlog", "Participación por motivo"] and wb["Backlog"].max_row == 3
+    assert wb.sheetnames == ["Summary & Instructions", "Backlog"] and wb["Backlog"].max_row == 3
+    data, nombre = reportes.descargar_participacion(conn, USUARIO)                               # aparte, uso interno
+    hoja = libro(data)["Participación por motivo"]
+    assert nombre == "Participacion_por_motivo_2026_12_15.xlsx" and hoja["C2"].value == 1 and hoja["A" + str(hoja.max_row)].value == "Total"
     # los demás reportes no cambian
     assert reportes.descargar(conn, USUARIO, "eta_tiendas")[1].startswith("Out-of-Stock_ETA_por_tienda")
 
