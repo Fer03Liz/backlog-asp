@@ -93,7 +93,7 @@ def armar(conn, ctx) -> dict:
             out[cuenta]["pendientes"].append({**_base(c, soldto_de.get(cuenta)), "Días": c.get("edad"), "Estado": SITUACION[situacion],
                                               "Reemplazo": sku, ETA: edd,
                                               # fecha que queda como comunicada al enviar (igual que en el correo por tienda)
-                                              "_key": c["key_notif"], "_comunicar": c["fecha_cliente"] if situacion == "fecha" else None})
+                                              "_key": c["key_notif"], "_comunicar": c["eta_ingram"] if situacion == "fecha" else None})
     for k, g in out.items():
         g["soldto"] = soldto_de.get(k)
         for clave in ("pendientes", "despachadas"):

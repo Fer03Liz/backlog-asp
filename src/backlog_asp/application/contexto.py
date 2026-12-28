@@ -14,7 +14,7 @@ _CONSULTAS = [
     ("festivos", "SELECT day FROM holidays_extra"),
     ("kgb", "SELECT * FROM kgb"),
     ("backlog_primera", "SELECT MIN(file_date) m FROM loads WHERE kind='backlog'"),
-    ("kgb_ceva", "SELECT tracking, edd, current_event, sla_ind, issue, status FROM kgb_ceva WHERE tracking IS NOT NULL"),
+    ("kgb_ceva", "SELECT tracking, prod_norm, edd, current_event, sla_ind, issue, status FROM kgb_ceva"),
     ("kgb_fecha", "SELECT TOP 1 file_date FROM loads WHERE kind='kgb' ORDER BY file_date DESC, id DESC"),
     ("prices", "SELECT * FROM prices"),
     ("parts", "SELECT * FROM parts"),
@@ -104,7 +104,11 @@ class Context:
         # Guías que viajan con cliente CEVA Colombia (Anovo): no entran al cruce de partes, solo a «guía por reportar»
         self.kgb_ceva_by_trk = defaultdict(list)
         for r in f["kgb_ceva"]:
-            self.kgb_ceva_by_trk[r["tracking"]].append(dict(r))
+            if r["tracking"]:
+                self.kgb_ceva_by_trk[r["tracking"]].append(dict(r))
+        # Partes que Apple ya despachó hacia Ingram o CEVA Colombia (para el motivo). «Ship Backlog» todavía no salió
+        self.partes_en_camino = {r["prod_norm"] for r in (*f["kgb"], *f["kgb_ceva"])
+                                 if r["prod_norm"] and (r["status"] or "").strip().lower() != "ship backlog"}
         self.kgb_desc = {}
         for r in f["kgb"]:
             if r["prod_desc"]:
@@ -130,6 +134,9 @@ class Context:
         self._cadenas = {}
         self.sust_por_parte = sustitutos.vecinos((r["part_norm"], r["sustituto"], r["sustituto_norm"], r["prioridad"])
                                                  for r in f["sustitutos"])
+        self.primarios = defaultdict(set)              # sustituto -> primarios de los que es variante
+        for r in f["sustitutos"]:
+            self.primarios[r["sustituto_norm"]].add(r["part_norm"])
         self.lista_oficial = bool(f["sustitutos"])
         self.arrivals = {r["tracking"]: r["arrived_on"] for r in f["arrivals"]}
 
@@ -194,12 +201,17 @@ class Context:
 
 
 
+def con_eta(casos: list, ctx) -> list:
+    from . import eta                              # aquí y no arriba: eta usa correos, que importa este módulo
+    return eta.con_eta(casos, ctx)
+
+
 def load_cases(conn, ctx: Context, include_closed: bool = False, closed_days: int = 45) -> list:
     if include_closed:
         since = iso(ctx.today - timedelta(days=closed_days))
         rows = conn.execute("SELECT * FROM cases WHERE source_status='abierto' OR closed_on >= ?", (since,))
     else:
         rows = conn.execute("SELECT * FROM cases WHERE source_status='abierto'")
-    out = [enrich(dict(r), ctx) for r in rows]
+    out = con_eta([enrich(dict(r), ctx) for r in rows], ctx)
     out.sort(key=lambda x: x["prioridad"])
     return out

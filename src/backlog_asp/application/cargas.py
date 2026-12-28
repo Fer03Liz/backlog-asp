@@ -9,9 +9,10 @@ import json
 from datetime import date
 
 from ..domain.abastecimiento import date_from_name
-from ..domain import sustitutos as sustitutos_apple
+from ..domain import seguimiento, sustitutos as sustitutos_apple
+from ..domain.catalogos import NUEVA_SOLUCION
 from ..domain.errores import LoadError
-from ..domain.partes import norm_part, parse_parts, parse_tracking, solucion_con_aprobacion
+from ..domain.partes import norm_part, parse_parts, parse_tracking
 from . import deshacer_carga, soldto
 from .archivos import _empty, columns, pick, read_raw, read_table, require, to_date, to_num, to_str
 from .auditoria import audit, get_settings, now_iso
@@ -68,7 +69,7 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
     fotos_antes = [dict(r) for r in conn.execute(
         "SELECT key_notif, option_jenny, eta_jenny FROM snapshots WHERE file_date=?", (file_date,))]
     stats = {"nuevas": 0, "actualizadas": 0, "cambios_eta": 0, "cambios_opcion": 0, "cerradas": 0,
-             "asignadas": 0, "reabiertas": 0, "finalizadas_siguen": 0, "revisar": [], "filas": int(len(df))}
+             "asignadas": 0, "reabiertas": 0, "despachadas": 0, "nueva_solucion": 0, "a_miami": 0, "finalizadas_siguen": 0, "revisar": [], "filas": int(len(df))}
     load_id = register_load(conn, "backlog", name, file_hash, file_date, user, int(len(df)), {})
     seen = set()
     now = now_iso()
@@ -101,6 +102,10 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
             cols = list(rec) + ["key_notif", "eta_first", "first_seen", "last_seen", "oh_since", "updated_at"]
             vals = list(rec.values()) + [key, rec["eta_jenny"], file_date, file_date,
                                          file_date if rec["option_jenny"] == "OH" else None, now]
+            if rec["option_jenny"] == "Miami":           # a Ingram le toca cancelar su nota de venta en SAP
+                cols.append("miami_desde")
+                vals.append(file_date)
+                stats["a_miami"] += 1
             conn.defer(f"INSERT INTO cases({','.join(cols)}) VALUES({','.join('?' * len(cols))})", vals)
             stats["nuevas"] += 1
             continue
@@ -120,12 +125,17 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
             extra["oh_since"] = file_date
         elif rec["option_jenny"] != "OH":
             extra["oh_since"] = None
-        # Apple quitó el WUR, Upgrade o FG (y el equipo no propuso otro): ya no hay nada que aprobar
-        if (solucion_con_aprobacion(old["option_jenny"], old["propuesta"])
-                and not solucion_con_aprobacion(rec["option_jenny"], old["propuesta"]) and old["aprobacion_kam"] == "Pendiente"):
-            extra.update(aprobacion_kam="No requiere", confirmacion_cliente="No requiere")
-            if old["estado"] == "En autorización":
-                extra["estado"] = "En gestión"
+        if old["source_status"] == "cerrado":
+            extra.update(seguimiento.al_volver(old))
+        base = {**old, **extra}
+        # Apple le cambió la solución (y el equipo no propuso otra): hay que hacerle el seguimiento a la nueva
+        if not base.get("finalizado"):
+            cambio = seguimiento.cambio_de_apple(base, rec["option_jenny"], file_date)
+            if cambio:
+                stats["nueva_solucion"] += cambio.get("estado") == NUEVA_SOLUCION
+                stats["a_miami"] += bool(cambio.get("miami_desde"))
+                extra.update(cambio)
+                audit(conn, user, "case_update", key, {**{k: {"antes": base.get(k), "ahora": v} for k, v in cambio.items()}, "origen": f"backlog del {file_date}"})
         # Ya se había finalizado (despachado) y Apple lo vuelve a listar: no salió del backlog, es un caso a revisar
         if old.get("finalizado") and old["finalizado"][:10] < file_date and old["source_status"] != "cerrado":
             stats["finalizadas_siguen"] += 1
@@ -142,8 +152,10 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
     for key, old in existing.items():
         if old["source_status"] == "abierto" and key not in seen:
             reason = "Asignado" if key in allocated else "Salió del reporte"
-            conn.defer("UPDATE cases SET source_status='cerrado', closed_on=?, close_reason=?, updated_at=? WHERE key_notif=?",
-                       (file_date, reason, now, key))
+            cierre = {"source_status": "cerrado", "closed_on": file_date, "close_reason": reason, "updated_at": now,
+                      **seguimiento.al_salir(old, file_date)}       # ya no está en el backlog: quedó despachado
+            stats["despachadas"] += "finalizado" in cierre
+            conn.defer(f"UPDATE cases SET {', '.join(f'{k}=?' for k in cierre)} WHERE key_notif=?", [*cierre.values(), key])
             conn.defer(_HIST, (key, load_id, file_date, "Estado del reporte", "abierto", f"cerrado ({reason})"))
             stats["cerradas"] += 1
             stats["asignadas"] += reason == "Asignado"

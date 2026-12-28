@@ -12,6 +12,7 @@ from datetime import timedelta
 from email.message import EmailMessage
 
 from ..domain.calendario import d, fmt, today as ctx_hoy
+from ..domain.catalogos import COMPRA_LISTA, EN_AUTORIZACION, NUEVA_SOLUCION
 from ..domain.errores import GestionError
 from ..domain.partes import APRUEBA_CLIENTE, REQUIERE_CSS, cliente_conforme, es_unidad_completa, norm_part, solucion_con_aprobacion
 from . import bloqueos, contexto, correos_apple
@@ -116,12 +117,21 @@ def aprobado(c) -> bool:
                 and (c.get("apple_enviado") or cliente_conforme(c["aprobacion_cliente"], c.get("confirmacion_cliente"))))
 
 
+def falta_compra(c) -> bool:
+    """FG sin comprar: ni pedido, ni marcado como que no requiere compra, ni apartado del inventario propio."""
+    return (solucion_con_aprobacion(c.get("option_jenny"), c.get("propuesta")) == "FG"
+            and c.get("compra_fg") not in COMPRA_LISTA and not c.get("reserva_sku"))
+
+
 def falta_gsx(c):
     """Pasos que faltan, después del correo a ALAC, antes de despachar un reemplazo (None si no falta ninguno)."""
     if solucion_con_aprobacion(c.get("option_jenny"), c.get("propuesta")) not in REQUIERE_CSS:
         return None
-    if not c.get("css_linea"):
-        return "falta la respuesta de ALAC (línea nueva en GSX)"
+    faltan = [] if c.get("css_linea") else ["la respuesta de ALAC (línea nueva en GSX)"]
+    if falta_compra(c):
+        faltan.append("la compra del FG")
+    if faltan:                                    # ALAC y la compra van en paralelo: se dicen los dos
+        return f"falta {' y '.join(faltan)}"
     if not c.get("pns"):
         return "falta enviar el PNS de la línea anterior"
     if not c.get("sap_editado"):
@@ -342,6 +352,8 @@ def marcar_enviado(conn, user, tipo: str, grupo: dict) -> None:
     campo = "kam_enviado" if tipo == "acm" else "reserva_correo"
     for key in grupo["casos"]:
         conn.defer(f"UPDATE cases SET {campo}=? WHERE key_notif=?", (now_iso()[:10], key))
+        if tipo == "acm":                         # ya se le pidió a la ACM: la nueva solución está en marcha
+            conn.defer("UPDATE cases SET estado=? WHERE key_notif=? AND estado=?", (EN_AUTORIZACION, key, NUEVA_SOLUCION))
     audit(conn, user, "email_interno", tipo, {"casos": len(grupo["casos"])})
 
 

@@ -104,7 +104,7 @@ TABLAS = {
         fecha_tienda {D}, fecha_tienda_tipo {T}, opcion {T}, eta_apple {D}, llegada_estimada {D}, llegada_fuente {T},
         despacho_posible {D}, fecha_recepcion {D}, fecha_despacho {D}, novedad_despacho {TX}, limite_fr {D},
         dias_limite INT, edad INT, nivel NVARCHAR(10), alertas INT, alertas_texto {TX}, prioridad INT, super_asp INT,
-        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL, finalizado {D}""",
+        propuesta {T}, aprobacion_kam {T}, tienda_email {T}, cerrado_el {D}, calculado_at {D} NOT NULL, finalizado {D}, eta_ingram {D}""",
     # Contactos de correo de cada tienda (Para o CC); se suman al correo del archivo de tiendas.
     "contactos": f"""id INT IDENTITY(1,1) PRIMARY KEY, ship_to {K} NOT NULL, nombre {T}, cargo {T},
         email NVARCHAR(254) NOT NULL, tipo NVARCHAR(10) NOT NULL DEFAULT 'Para' CHECK(tipo IN ('Para','CC')),
@@ -151,6 +151,14 @@ MIGRACIONES: list = [
     ("miami_purchases", "proveedor", "NVARCHAR(30)"),     # Miami (vacío, compras anteriores) o CEVA Colombia
     ("cases", "dispatch_id", "NVARCHAR(40)"),             # reparación de Apple (GSX), p. ej. G695280826: va en el correo a Apple
     ("cases", "apple_enviado", D),                        # día del correo a alac_upgrades con el reemplazo aprobado
+    ("cases", "refund_enviado", D),                       # iPhone Duo: día del correo de reembolso a alac_css_escalations
+    ("cases", "cliente_enviado", D),                      # día en que se le preguntó al cliente si acepta el reemplazo
+    ("cases", "compra_fg", "NVARCHAR(30)"),               # compra del FG, en paralelo con ALAC (catálogo COMPRAS_FG)
+    ("cases", "responsable_user", "NVARCHAR(64)"),        # usuario que empezó el caso: a él le llegan los avisos
+    ("cases", "solucion_anterior", T), ("cases", "solucion_cambio_at", D),    # la solución que tenía y el día en que cambió
+    ("cases", "miami_desde", D),                          # día en que el caso pasó a Miami
+    ("cases", "nota_venta", "NVARCHAR(40)"),              # nota de venta en SAP
+    ("cases", "venta_cancelada", D), ("cases", "venta_cancelada_por", "NVARCHAR(80)"),   # se canceló porque lo envía Miami
     ("cases", "css_linea", D),                            # día en que CSS agregó la parte nueva en la orden de GSX
     ("cases", "pns", D),                                  # día en que la parte original se marcó PNS (Part Not Shipped)
     ("cases", "sap_editado", D),                          # día en que se editó la nota de venta en SAP para despachar
@@ -160,6 +168,13 @@ MIGRACIONES: list = [
     ("cases", "finalizado", D),                           # día en que la pieza salió de verdad; fecha_despacho es la comprometida
     ("cases", "finalizado_por", "NVARCHAR(64)"),
     ("caso_calculado", "finalizado", D),
+    ("caso_calculado", "eta_ingram", D),                  # la ETA que se comunica: nunca queda en el pasado
+    ("caso_calculado", "eta_anterior", D), ("caso_calculado", "eta_causa", "NVARCHAR(80)"), ("caso_calculado", "eta_detalle", "NVARCHAR(500)"),
+    ("cases", "eta_ingram", D), ("cases", "eta_anterior", D), ("cases", "eta_causa", "NVARCHAR(80)"),   # último cambio de ETA y por qué
+    ("cases", "eta_detalle", "NVARCHAR(500)"), ("cases", "eta_cambio_at", D),
+    ("cases", "eta_manual", "INT"),                       # 1 = la fecha la puso una persona
+    ("cases", "eta_edd", D),                              # entrega del tránsito (EDD del KGB) con la que se calculó la ETA Ingram
+    ("solicitudes_fecha", "causa", "NVARCHAR(80)"),       # causa del cambio de ETA que se pide
     ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PCMAC)
 ]
 # fecha_objetivo ("Fecha a comunicar") ya no se usa; la columna queda para no perder datos.
@@ -241,9 +256,15 @@ def migrar_finalizados(ejecutar, hoy: str) -> None:
 
 
 def migrar_aprobados(ejecutar) -> None:
-    """Estado «Aprobado» (23-dic-2026): lo que la ACM ya aprobó y seguía «En autorización» pasa a «Aprobado». Idempotente."""
-    ejecutar("UPDATE cases SET estado=? WHERE estado=? AND aprobacion_kam=? AND finalizado IS NULL",
-             ("Aprobado", "En autorización", "Aprobada"))
+    """Estados del 27-dic-2026: «Aprobado» (y los de la compra del FG, que ahora van en compra_fg) se reemplazan por el paso en
+    que va cada caso. Los casos de Miami abiertos entran a la lista de notas de venta por cancelar. Idempotente."""
+    ejecutar("UPDATE cases SET compra_fg=estado WHERE compra_fg IS NULL AND estado IN ('Esperando compra','Compra enviada')", ())
+    ejecutar("UPDATE cases SET estado=CASE WHEN css_linea IS NOT NULL THEN ? WHEN apple_enviado IS NOT NULL THEN ? "
+             "WHEN confirmacion_cliente=? THEN ? WHEN cliente_enviado IS NOT NULL THEN ? ELSE ? END "
+             "WHERE finalizado IS NULL AND aprobacion_kam=? AND estado IN ('Aprobado','Esperando compra','Compra enviada','En autorización')",
+             ("Línea en GSX", "Esperando GSX", "Aprobada", "Por montar en ALAC", "Por aprobar cliente", "Aprobado por ACM", "Aprobada"))
+    ejecutar("UPDATE cases SET miami_desde=first_seen WHERE miami_desde IS NULL AND source_status='abierto' "
+             "AND (propuesta='Miami' OR (option_jenny='Miami' AND (propuesta IS NULL OR propuesta IN ('','Mantener'))))", ())
 
 
 def sembrar_soldto(ejecutar, hoy: str) -> None:

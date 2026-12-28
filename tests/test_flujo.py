@@ -232,7 +232,7 @@ def test_flujo_completo(app):
 
     # Selección múltiple y deshacer
     claves = [x["key_notif"] for x in casos[:5]]
-    r = c.post("/api/lote", json={"keys": claves, "cambios": {"responsable": "Lote"}, "comentario": "Revisado"}, headers=H)
+    r = c.post("/api/lote", json={"keys": claves, "cambios": {"novedad_despacho": "Lote"}, "comentario": "Revisado"}, headers=H)
     assert r.status_code == 200 and r.json()["comentarios"] == 5, r.text
     assert c.post(f"/api/lote/{r.json()['id']}/deshacer", headers=H).json()["casos"] == 5
 
@@ -369,7 +369,7 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert c.patch(f"/api/cases/{k1}", json={"propuesta": "Upgrade", "sku_reemplazo": " 661-40001 ", "reemplazo_tipo": "Modelo superior"},
                    headers=H).status_code == 200
     caso = c.get(f"/api/cases/{k1}").json()["caso"]
-    assert caso["sku_reemplazo"] == "661-40001" and caso["aprobacion_kam"] == "Pendiente" and caso["estado"] == "En autorización"
+    assert caso["sku_reemplazo"] == "661-40001" and caso["aprobacion_kam"] == "Pendiente" and caso["estado"] in ("En autorización", "Nueva solución")
     assert caso["confirmacion_cliente"] == "Pendiente" and caso["reemplazo_pendiente"]
     assert c.patch(f"/api/cases/{k1}", json={"reemplazo_tipo": "Otro"}, headers=H).status_code == 422
     # la ACM aún no aprueba: en la tienda sale como «en gestión» (sin fecha) y la ACM recibe su correo
@@ -437,7 +437,10 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     finally:
         conn.close()
     assert cc.patch(f"/api/cases/{k2}", json={"estado": "En cotización"}, headers=hc).status_code == 200
-    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Carlos Compras"       # quien edita queda como responsable
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Admin Prueba"        # sigue a nombre de quien lo empezó
+    assert cc.patch(f"/api/cases/{k2}", json={"responsable": "Otro nombre"}, headers=hc).json()["cambios"] == 0       # nadie lo escribe
+    assert cc.post(f"/api/cases/{k2}/tomar", headers=hc).status_code == 200
+    assert c.get(f"/api/cases/{k2}").json()["caso"]["responsable"] == "Carlos Compras"
 
     # --- Perfil: nombre y firma propios en el correo
     r = ca.put("/api/me/perfil", json={"full_name": "Ana María Pérez", "firma": "Ana María Pérez\nAtención al cliente ASP\nTel. 300 000 0000"}, headers=ha)
@@ -448,10 +451,20 @@ def test_contactos_aprobacion_bloqueo_y_perfil(app):
     assert ca.put("/api/me/perfil", json={"full_name": " ", "firma": ""}, headers=ha).status_code == 422
 
 
+def _sin_motivo(key):
+    """Deja el caso sin motivo para la prueba (en la app nadie lo quita)."""
+    conn = database.connect()
+    try:
+        conn.execute("UPDATE cases SET motivo=NULL WHERE key_notif=?", (key,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def test_ajustes_sow1(app):
     """Cambios de la rama sow1: motivo Crédito, sin sustituto del Parts Data, precios protegidos y ETA + 2 días en el correo."""
     from backlog_asp.application.contexto import Context
-    from backlog_asp.domain.calendario import fmt, d
+    from backlog_asp.domain.calendario import Calendar, fmt, d
 
     # El sustituto del Parts Data ya no cuenta (SOW 6.1.8): solo vale el listado oficial de Apple
     ctx = Context.__new__(Context)
@@ -469,8 +482,12 @@ def test_ajustes_sow1(app):
     # El motivo es el «Missed Reason» de Apple: lo acepta el catálogo y rechaza los nombres del catálogo anterior
     k = abierto["key_notif"]
     c.post(f"/api/cases/{k}/liberar", json={"forzar": True}, headers=H)
+    _sin_motivo(k)
     r = c.patch(f"/api/cases/{k}", json={"motivo": "Logistics / DC Apple"}, headers=H)
     assert r.status_code == 200, r.text
+    # Ya definido, nadie lo edita (ni el administrador); un formulario viejo que lo envía vacío no lo borra
+    assert c.patch(f"/api/cases/{k}", json={"motivo": "Demand_Increased / TSL=0"}, headers=H).status_code == 409
+    assert c.patch(f"/api/cases/{k}", json={"motivo": ""}, headers=H).status_code == 200
     assert c.get(f"/api/cases/{k}").json()["caso"]["motivo"] == "Logistics / DC Apple"
     assert c.patch(f"/api/cases/{k}", json={"motivo": "Crédito (cuenta retenida)"}, headers=H).status_code in (400, 422)
 
@@ -480,7 +497,7 @@ def test_ajustes_sow1(app):
     assert r.status_code >= 400 and "menos" in r.text, r.text
     assert c.get("/api/cases").json()["casos"], "los casos siguen ahí tras el rechazo"
 
-    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció
+    # Correo: los bloques sin fecha llevan ETA estimada = ETA de Apple + 2 días, solo si aún no venció; en tránsito, la del KGB
     por_ref = {f"Notificación {x['notifctn']}-{int(x['line_item'] or 0):02d}": x for x in casos}
     vistas = 0
     for g in ca.get("/api/emails").json()["grupos"]:
@@ -490,7 +507,13 @@ def test_ajustes_sow1(app):
             x = por_ref[linea[2:].split(" | ")[0]]
             lim = d(x["limite_fr"])
             if lim and lim >= HOY:
-                assert f"ETA estimada: {fmt(lim)}" in linea, linea
+                habil = Calendar().first_business_from(lim)      # un plazo que cae en fin de semana o festivo pasa al día hábil
+                edd = d(x["kgb_edd"])
+                if x["option_jenny"] == "In Transit" and x["kgb_match"] in ("guia_parte", "guia_sustituto") and edd and edd >= HOY:
+                    habil = Calendar().next_business_after(edd)  # lo que viene en una guía sigue la entrega del tránsito
+                if habil.isoformat() != x["eta_jenny"]:          # si no es la fecha de Apple, nunca hoy ni mañana
+                    habil = max(habil, Calendar().first_business_from(HOY + timedelta(days=2)))
+                assert f"ETA estimada: {fmt(habil)}" in linea, linea
                 vistas += 1
             else:
                 assert "ETA estimada" not in linea, linea
@@ -563,7 +586,7 @@ def test_decisiones_ferxxo_28nov(app):
     try:
         previo = {r["key_notif"]: r["motivo_auto"] for r in conn.execute(
             "SELECT key_notif, motivo_auto FROM cases WHERE key_notif IN (?, ?)", marcados)}
-        conn.execute("UPDATE cases SET motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
+        conn.execute("UPDATE cases SET motivo=NULL, motivo_auto='Posible Miss' WHERE key_notif IN (?, ?)", marcados)
         conn.commit()
     finally:
         conn.close()
@@ -573,7 +596,7 @@ def test_decisiones_ferxxo_28nov(app):
     k2 = libres[-4]["key_notif"]
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 403            # no autorizado
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": "Logistics / DC Apple"}, headers=HJ).status_code == 200   # otro motivo, sí
-    assert cj.patch(f"/api/cases/{k2}", json={"motivo": ""}, headers=HJ).status_code == 200
+    _sin_motivo(k2)
     assert c.put("/api/settings", json={"settings": {"miss_usuarios": uj}}, headers=H).status_code == 200
     assert cj.patch(f"/api/cases/{k2}", json={"motivo": miss}, headers=HJ).status_code == 200            # ya autorizado
     conn = database.connect()                  # los casos quedan como estaban para las demás pruebas
@@ -825,7 +848,11 @@ def test_deshacer_carga_backlog(app):
         assert p["se_quitan"] == 3 and p["vuelven_a_abrir"] > 0 and p["exacto"] is not sin_copia
         assert c.post(f"/api/loads/backlog/deshacer/{p['id'] - 1}", headers=H).status_code == 409
         assert c.post(f"/api/loads/backlog/deshacer/{p['id']}", headers=H).status_code == 200
-        assert estado() == antes
+        if sin_copia:                       # sin la copia no se sabe qué estado tenía: vuelve abierto y sin finalizar
+            quitar = lambda e: {k: v[:5] + v[6:] for k, v in e.items()}
+            assert quitar(estado()) == quitar(antes)
+        else:
+            assert estado() == antes
         assert subir().status_code == 200                  # el registro se quitó: se puede volver a cargar
         assert c.post(f"/api/loads/backlog/deshacer/{c.get('/api/loads/backlog/deshacer').json()['id']}", headers=H).status_code == 200
     ca, HA = entrar(app, _usuario("atencion", "Atención Deshacer", "ClaveAtencion2031"), "ClaveAtencion2031")
@@ -934,20 +961,44 @@ def test_correos_apple(app):
     r = c.post(f"/api/emails-apple/{wur}", headers=H)
     assert r.status_code == 200, r.text
     assert "<b>Para:</b> alac_upgrades@apple.com" in r.text and "<b>CC:</b> mzomperomonte@apple.com" in r.text
-    assert f"<b>Asunto:</b> COL - Substitution - {HOY:%d/%m/%Y} - G695280826" in r.text
+    caso_notif = c.get(f"/api/cases/{wur}").json()["caso"]["notifctn"]       # SRO: el número que empieza por 3, no el G...
+    assert f"<b>Asunto:</b> COL - Substitution - {HOY:%d/%m/%Y} - {caso_notif}" in r.text
     caso = c.get(f"/api/cases/{wur}").json()["caso"]
     texto = r.text
-    assert "Pieza Original (cancelar)" in texto and "opción (WUR)" in texto and "G695280826</td>" in texto
+    assert "Pieza Original (CANCELAR)" in texto and "Pieza Sustituta (AGREGAR)" in texto and "Service Notification</th>" in texto and "opción (WUR)" in texto and "G695280826</td>" in texto
     assert f"El KBB que se va a retornar es el 661-40011. Por favor cancelar el RMA de la parte {caso['assembly']}." in texto
     assert caso["apple_enviado"] == HOY.isoformat()
     assert wur not in {x["key"] for x in c.get("/api/emails-apple").json()["correos"]}
     # FG: plantilla del CRU (mismo SKU = like for like) y aviso de adjuntar la aprobación de Field Services
     assert ap[fg]["plantilla"] == "fg" and "Like for Like NO CUSTOMER CONTACT IS NEDDED" in ap[fg]["body"] and ap[fg]["aviso"]
     assert c.patch(f"/api/cases/{fg}", json={"dispatch_id": "G111"}, headers=H).status_code == 200
-    pag = c.post(f"/api/emails-apple/{fg}", headers=H).text
+    r = c.post(f"/api/emails-apple/{fg}", headers=H)
+    assert r.status_code == 409 and "NOMBRE DEL CLIENTE" in r.json()["detail"]                 # sin los datos del cliente no sale
+    datos = {"aasp_tel": "6010000000", "aasp_correo": "tienda@ejemplo.com", "sold_to": "231042", "cliente": "Cliente De Prueba",
+             "cliente_tel": "3000000000", "cliente_correo": "cliente@ejemplo.com", "serie": "SERIE1", "compra": "2026-12-01",
+             "teclado": "Español", "situado": "EL AASP", "caso_gsx": "CASO1", "problema": "No enciende", "valor": "COP 100"}
+    assert c.post(f"/api/emails-apple/{fg}/vista", json={"datos": {"teclado": "Klingon"}}, headers=H).status_code == 422
+    v = c.post(f"/api/emails-apple/{fg}/vista", json={"datos": datos}, headers=H).json()
+    assert v["faltan_datos"] == [] and "NOMBRE DEL CLIENTE: Cliente De Prueba" in v["body"]
+    # Otro equipo: exige la fecha en que el cliente aprobó
+    v = c.post(f"/api/emails-apple/{fg}/vista", json={"datos": {**datos, "tipo": "NOT LIKE FOR LIKE"}}, headers=H).json()
+    assert v["faltan_datos"] == ["Fecha en que el cliente aprobó"]
+    v = c.post(f"/api/emails-apple/{fg}/vista", json={"datos": {**datos, "tipo": "NOT LIKE FOR LIKE", "aprobado_el": "2026-12-20"}}, headers=H).json()
+    assert v["faltan_datos"] == [] and "Outreach Date of Approval: 20/12/2026" in v["body"]
+    assert c.get(f"/api/cases/{fg}").json()["caso"]["apple_enviado"] is None                   # la vista no marca nada
+    r = c.post(f"/api/emails-apple/{fg}", json={"datos": datos}, headers=H)
+    assert r.status_code == 200, r.text
+    pag = r.text
     assert "<b>Asunto:</b> Colombia: Finish Good Product Replacement: G111" in pag
-    assert "NUMERO DE REPARACIÓN: <b>G111</b>" in pag
+    notif = c.get(f"/api/cases/{fg}").json()["caso"]["notifctn"]
+    assert f"NUMERO DE REPARACIÓN: <b>{notif}</b>" in pag and "FECHA DE COMPRA: <b>01/12/2026</b>" in pag
+    assert "Pieza Original (CANCELAR)" in pag and "opción (FG)" in pag and "Adjunte el correo con la aprobación" in pag
     assert "Nombre del Modelo: <b>Parte de prueba" in pag   # descripción tomada del backlog
+    conn = database.connect()
+    try:                                                    # los datos del cliente no quedan en la bitácora
+        assert not [x for x in conn.execute("SELECT detail FROM audit_log") if "Cliente De Prueba" in (x["detail"] or "")]
+    finally:
+        conn.close()
     # Upgrade de color: con la confirmación del cliente sale como «Cambio de Color»
     assert c.patch(f"/api/cases/{upg}", json={"confirmacion_cliente": "Aprobada", "dispatch_id": "G222"}, headers=H).status_code == 200
     g = next(x for x in c.get("/api/emails-apple").json()["correos"] if x["key"] == upg)
@@ -956,6 +1007,45 @@ def test_correos_apple(app):
     ca, HA = entrar(app, _usuario("atencion", "Atención Apple", "ClaveAtencion2032"), "ClaveAtencion2032")
     assert ca.get("/api/emails-apple").status_code == 200
     assert ca.patch(f"/api/cases/{upg}", json={"dispatch_id": "G9"}, headers=HA).status_code == 200
+
+
+def test_reembolso_duo(app):
+    """iPhone Duo: un correo por reparación a Customer Relations, con la plantilla exacta, y después el PNS."""
+    c, H = entrar(app, "admin.test", "ClaveSegura2026")
+    conn = database.connect()
+    try:
+        filas = [r["key_notif"] for r in conn.execute("SELECT key_notif FROM cases WHERE source_status='abierto' AND finalizado IS NULL "
+                                                      "AND fecha_recepcion IS NULL AND sku_reemplazo IS NULL ORDER BY key_notif")][:3]
+        duo1, duo2, otro = filas
+        for k, linea in ((duo1, 1), (duo2, 2)):             # dos líneas de la misma reparación
+            conn.execute("UPDATE cases SET notifctn='30999999999', line_item=?, pns=NULL, estado='Nuevo', "
+                         "product_description='IPHONE DUO,ROW,256GB,SWHT' WHERE key_notif=?", (linea, k))
+        conn.commit()
+    finally:
+        conn.close()
+    r = c.get("/api/emails-refund").json()
+    g = next(x for x in r["correos"] if x["reparacion"] == "30999999999")
+    assert sorted(g["casos"]) == sorted([duo1, duo2]) and not any(otro in x["casos"] for x in r["correos"])
+    assert g["para"] == "alac_css_escalations@apple.com" and "alac_upgrades" not in g["para"] + g["cc"]
+    url = "/api/emails-refund/30999999999"
+    assert c.post(url, json={"datos": {}}, headers=H).status_code == 409
+    datos = {"cliente": "Cliente\nDuo", "telefono": "3000000001", "correo": "duo@ejemplo.com", "monto": "USD 1.999"}
+    v = c.post(f"{url}/vista", json={"datos": datos}, headers=H).json()
+    assert v["subject"] == "Cliente Duo 30999999999 - Refund Request V68"
+    assert v["body"].splitlines()[0] == "- Refund reason: backlog - KGB part unavailable with no alternative fulfillment options."
+    r = c.post(url, json={"datos": datos}, headers=H)
+    assert r.status_code == 200 and "Total Refund Amount: USD 1.999" in r.text and "Saludos" not in r.text
+    r = c.get("/api/emails-refund").json()
+    assert not any(x["reparacion"] == "30999999999" for x in r["correos"])
+    assert {duo1, duo2} <= {x["key"] for x in r["falta_pns"]}
+    for k in (duo1, duo2):
+        assert c.patch(f"/api/cases/{k}", json={"pns": HOY.isoformat()}, headers=H).status_code == 200
+    assert not {duo1, duo2} & {x["key"] for x in c.get("/api/emails-refund").json()["falta_pns"]}
+    conn = database.connect()
+    try:
+        assert not [x for x in conn.execute("SELECT detail FROM audit_log") if "duo@ejemplo.com" in (x["detail"] or "") or "Cliente Duo" in (x["detail"] or "")]
+    finally:
+        conn.close()
 
 
 def test_version_errores_y_diagnostico(app, tmp_path, monkeypatch):
@@ -1256,7 +1346,7 @@ def test_motivo_sugerido_lote_y_participacion(app):
 def test_aprobado_en_lote(app):
     """Aprobar varios a la vez: los WUR, Upgrade o FG pasan a «Aprobado» y lo demás se omite sin frenar el lote."""
     c, H = entrar(app, "admin.test", "ClaveSegura2026")
-    assert "Aprobado" in c.get("/api/me").json()["estados"]
+    assert "Aprobado por ACM" in c.get("/api/me").json()["estados"]
     conn = database.connect()
     try:
         a, b = [r["key_notif"] for r in conn.execute("SELECT key_notif FROM cases ORDER BY key_notif")][:2]
@@ -1266,12 +1356,12 @@ def test_aprobado_en_lote(app):
         conn.commit()
     finally:
         conn.close()
-    r = c.post("/api/lote/vista-previa", json={"keys": [a, b], "cambios": {"estado": "Aprobado"}}, headers=H)
+    r = c.post("/api/lote/vista-previa", json={"keys": [a, b], "cambios": {"estado": "Aprobado por ACM"}}, headers=H)
     assert r.status_code == 200 and r.json()["con_cambios"] == 1 and any(o["key"] == b for o in r.json()["omitidos"])
-    assert c.patch(f"/api/cases/{a}", json={"estado": "Aprobado"}, headers=H).status_code == 200
+    assert c.patch(f"/api/cases/{a}", json={"estado": "Aprobado por ACM"}, headers=H).status_code == 200
     caso = c.get(f"/api/cases/{a}").json()["caso"]
-    assert caso["estado"] == "Aprobado" and caso["aprobacion_kam"] == "Aprobada"
-    assert c.patch(f"/api/cases/{b}", json={"estado": "Aprobado"}, headers=H).status_code == 422
+    assert caso["estado"] == "Aprobado por ACM" and caso["aprobacion_kam"] == "Aprobada"
+    assert c.patch(f"/api/cases/{b}", json={"estado": "Aprobado por ACM"}, headers=H).status_code == 422
 
 
 def test_reglas_acm_logic_board(app):
@@ -1344,7 +1434,7 @@ def test_recordatorios_y_reporte_de_aprobaciones(app):
     try:
         for k in (acm, cliente, cotiza):
             conn.execute("UPDATE cases SET propuesta=NULL, sku_reemplazo=NULL, aprobacion_kam='No requiere', confirmacion_cliente=NULL, "
-                         "estado='Nuevo', reserva_sku=NULL, apple_enviado=NULL, option_jenny='In Transit', description='Parte de prueba' "
+                         "estado='Nuevo', reserva_sku=NULL, apple_enviado=NULL, cliente_enviado=NULL, option_jenny='In Transit', description='Parte de prueba' "
                          "WHERE key_notif=?", (k,))
         conn.commit()
     finally:
@@ -1357,7 +1447,7 @@ def test_recordatorios_y_reporte_de_aprobaciones(app):
     conn = database.connect()
     try:
         conn.execute("UPDATE cases SET kam_enviado=? WHERE key_notif=?", (viejo, acm))
-        conn.execute("UPDATE cases SET kam_respuesta=? WHERE key_notif=?", (viejo, cliente))
+        conn.execute("UPDATE cases SET kam_respuesta=?, cliente_enviado=? WHERE key_notif=?", (viejo, viejo, cliente))
         conn.execute("UPDATE cases SET cotizacion_desde=? WHERE key_notif=?", (viejo, cotiza))
         conn.commit()
     finally:

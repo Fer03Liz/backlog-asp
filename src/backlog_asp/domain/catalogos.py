@@ -25,20 +25,34 @@ DEFAULT_SETTINGS = {
     "recordatorio_acm_dias": "2",      # días hábiles sin respuesta de la ACM antes de recordarle
     "recordatorio_cotizacion_dias": "2",   # días hábiles «En cotización» antes del recordatorio
     "recordatorio_cliente_dias": "2",  # días calendario sin confirmación del cliente antes de recordarle
+    "recordatorio_gsx_dias": "2",      # días hábiles desde el correo a ALAC sin la línea nueva en GSX antes de reclamar
     "cotizacion_email": "",            # a quién se le recuerdan las cotizaciones pendientes (varios separados por ;)
     "acm_email": "",                   # correo de la ACM para pedir aprobación de reemplazos (varios separados por ;)
     "logistica_email": "",             # jefe de logística: reserva en IWM el SKU de los reemplazos
     # Equipo de soporte de Apple que procesa los reemplazos (WUR, Upgrade, cambio de color y FG); Mariana va en copia
     "apple_soporte_email": "alac_upgrades@apple.com",
     "apple_soporte_cc": "mzomperomonte@apple.com",
+    # Reembolso de iPhone Duo (V68): Customer Relations. No es el mismo buzón de los reemplazos
+    "refund_email": "alac_css_escalations@apple.com",
+    "refund_cc": "jgarnica@apple.com; mlarranaga@apple.com",
 }
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
                     "email_transit_days", "oo_transit_days", "miami_lead_days", "ceva_lead_days", "precios_caida_max_pct",
                     "reserva_vence_dias", "eta_sin_fecha_dias", "cambio_solucion_dias",
-                    "recordatorio_acm_dias", "recordatorio_cotizacion_dias", "recordatorio_cliente_dias"}
+                    "recordatorio_acm_dias", "recordatorio_cotizacion_dias", "recordatorio_cliente_dias", "recordatorio_gsx_dias"}
 
-ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "Aprobado", "En tránsito por Miami",
+# Camino de un WUR, Upgrade o FG (27-dic-2026). El sistema lo mueve solo con cada paso que se registra (domain/seguimiento.py).
+EN_AUTORIZACION, APROBADO_ACM, POR_CLIENTE, POR_ALAC, ESPERA_GSX, EN_GSX = FLUJO = (
+    "En autorización", "Aprobado por ACM", "Por aprobar cliente", "Por montar en ALAC", "Esperando GSX", "Línea en GSX")
+NUEVA_SOLUCION = "Nueva solución"     # la solución del caso cambió por otra: hay que hacerle el seguimiento a la nueva
+ESTADOS = ["Nuevo", "En gestión", NUEVA_SOLUCION, "En cotización", *FLUJO, "En tránsito por Miami",
            "Recibido", "Despachado", "Entregado", "Sin solución"]
+# Compra de un FG ya aprobado por la ACM: va en paralelo con ALAC, en su propio campo (cases.compra_fg). Sin la compra
+# y sin la línea en GSX, el FG no se despacha.
+COMPRAS_FG = ("Esperando compra", "Compra enviada", "No requiere compra")
+COMPRA_LISTA = ("Compra enviada", "No requiere compra")
+# Quién cierra un caso que sale del backlog de Apple sin que nadie lo finalice (cases.finalizado_por)
+CIERRE_AUTO, CIERRE_MIAMI = "Sistema (salió del backlog)", "Miami (salió del backlog)"
 # Nombres anteriores de los estados: la base los actualiza sola al arrancar (infrastructure/esquema.py).
 ESTADOS_RENOMBRADOS = {"Cotización enviada": "En cotización", "Pendiente aprobación ACM": "En autorización"}
 APROBACION_KAM = ["No requiere", "Pendiente", "Aprobada", "Rechazada"]
@@ -61,6 +75,18 @@ MOTIVOS_ANTERIORES = {"Pico de demanda": "Demand_Increased / TSL < Demand", "Dem
                       "Sin TSL": "Demand_Increased / TSL=0", "Miss (estaba en el TSL y no se pidió)": "No inventory / No inventory",
                       "Novedad de recepción": None, "Crédito (cuenta retenida)": None}
 SUPPLY_CHAIN_ANTERIOR = "Supply chain"
+# Por qué cambió la ETA Ingram: causa -> (ETA Delay Reason de la plantilla de Apple, frase en inglés para Observations).
+# Lista corta a propósito (Ferxxo, 23-dic-2026): toda ETA que se atrasa lleva una de estas; «Other» no se usa. El quién
+# (ALAC, ACM, cliente, Miami, aduana…) va en el detalle. La lista de Apple no tiene CEVA: su demora va con la del transporte.
+CAUSAS_ETA = {
+    "El tránsito movió la entrega": ("Delay Shipping Apple", "delivery date moved in transit"),
+    "CEVA se demoró en entregar": ("Delay Shipping Apple", "CEVA delivery delay"),
+    "La compra se demoró": ("Delay Execution Ingram", "late purchase"),
+    "Ingram se demoró en despachar": ("Delay Shipping Ingram", "Ingram dispatch delayed"),
+    "Aprobación o cotización pendiente": ("Delay Customer Confirmation", "approval pending (ALAC, ACM or customer)"),
+    "Sin inventario, en busca de solución": ("No Inventory", "no inventory; solution being defined"),
+}
+ETA_ADELANTADA = "Se adelantó la fecha"          # no es un atraso: la pone el sistema y no lleva ETA Delay Reason
 TEMAS = ["claro", "oscuro", "morado", "rosado"]
 ROLES = ["admin", "supervisor", "comprador", "atencion", "logistica"]
 # Roles de versiones anteriores: editor/lector pasan al rol de menor alcance; acm y tienda salen de la app (se desactivan).

@@ -81,7 +81,7 @@ async function iniciar() {
   S.me = await api('GET', '/api/me');
   avisoVersion();
   S.me.pestanas = S.me.pestanas || ['casos', 'guias', 'partes', 'ceva', 'correos', 'contactos', 'indicadores', 'reportes', 'cargas', 'admin', 'usuario'];   // servidor de otra versión
-  for (const k of ['motivos', 'tipos_upgrade', 'temas', 'propuestas', 'aprobacion', 'estados', 'roles']) S.me[k] = S.me[k] || [];   // servidor de otra versión
+  for (const k of ['motivos', 'causas_eta', 'tipos_upgrade', 'temas', 'propuestas', 'aprobacion', 'estados', 'roles']) S.me[k] = S.me[k] || [];   // servidor de otra versión
   aplicarTema(S.me.tema);
   S.hoy = S.me.hoy;
   $('#quien').textContent = `${S.me.full_name || S.me.username} (${S.me.rol_nombre || S.me.role})`;
@@ -121,7 +121,7 @@ function pintarFuentes() {
   );
 }
 
-const vistas = { casos: pintarCasos, reservas: pintarReservas, guias: pintarGuias, partes: pintarPartes, ceva: pintarCeva, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
+const vistas = { casos: pintarCasos, reservas: pintarReservas, guias: pintarGuias, partes: pintarPartes, ceva: pintarCeva, miami: pintarMiami, correos: pintarCorreos, contactos: pintarContactos, indicadores: pintarIndicadores, reportes: pintarReportes, cargas: pintarCargas, admin: pintarAdmin, solicitudes: pintarSolicitudes, usuario: pintarUsuario };
 function mostrar(tab) {
   if (tab !== 'solicitudes' && !S.me.pestanas.includes(tab)) tab = S.me.pestanas[0];        // solicitudes se abre desde la campana
   if (tab !== 'casos') soltarCaso();
@@ -156,12 +156,12 @@ function filtrados() {
     if (c.finalizado && !f.cerrados && f.estado !== c.estado) return false;
     if (f.motivo === '__sin__' && c.motivo) return false;
     if (f.motivo === '__miss__' && !c.posible_miss) return false;
-    if (f.motivo === '__distinto__' && !(c.motivo_sugerido && c.motivo_sugerido !== c.motivo)) return false;
     if (f.motivo && !f.motivo.startsWith('__') && c.motivo !== f.motivo) return false;
     if (f.superAsp && !c.super_asp) return false;
     if (f.letrero && !letreros(c).some((l) => !l.apagado && (f.letrero === 'cualquiera' || l.tipo === f.letrero))) return false;
     if (f.guia && !c.tracking_list.includes(f.guia)) return false;
     if (f.alerta === 'rojo' && c.nivel !== 'rojo') return false;
+    if (f.alerta === 'eta' && !(c.pendiente && c.eta_anterior && c.eta_causa)) return false;
     if (f.alerta === 'con' && !['rojo', 'ambar'].includes(c.nivel)) return false;
     if (f.alerta === 'sin' && ['rojo', 'ambar'].includes(c.nivel)) return false;
     if (f.alerta.startsWith('code:') && !c.alerts.some((a) => a.code === f.alerta.slice(5))) return false;
@@ -219,7 +219,7 @@ function pintarCasos() {
     h('label', { class: 'campo' }, 'Tienda', h('select', { onchange: set('tienda') }, opciones(unicos(S.casos.map((c) => c.list_name)), f.tienda, 'Todas'))),
     h('label', { class: 'campo' }, 'Estado', h('select', { onchange: set('estado') }, opciones(S.me.estados, f.estado, 'Todos'))),
     h('label', { class: 'campo' }, 'Motivo', h('select', { onchange: set('motivo') },
-      [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__miss__', 'Posible Miss por revisar'], ['__distinto__', 'Distinto al sugerido'], ...S.me.motivos.map((m) => [m, m])]
+      [['', 'Todos'], ['__sin__', 'Sin motivo'], ['__miss__', 'Posible Miss por revisar'], ...S.me.motivos.map((m) => [m, m])]
         .map(([k, t]) => h('option', { value: k, selected: f.motivo === k }, t)))),
     h('label', { class: 'campo' }, 'Se puede resolver con', h('select', { id: 'f-letrero', onchange: set('letrero') },
       [['', 'Todos'], ['sustituto', 'Sustituto'], ['color', 'WUR por cambio de color'], ['ceva', 'Compra a CEVA Colombia'], ['cualquiera', 'Cualquiera de las tres']]
@@ -228,6 +228,7 @@ function pintarCasos() {
       h('option', { value: '' }, 'Todas'),
       h('option', { value: 'rojo', selected: f.alerta === 'rojo' }, 'Solo rojas'),
       h('option', { value: 'con', selected: f.alerta === 'con' }, 'Rojas y ámbar'),
+      h('option', { value: 'eta', selected: f.alerta === 'eta' }, 'ETA cambió'),
       h('option', { value: 'sin', selected: f.alerta === 'sin' }, 'Sin alertas'),
       h('option', { value: 'sustituto', selected: f.alerta === 'sustituto' }, 'Con sustituto oficial disponible'),
       codigos.map((c) => h('option', { value: `code:${c}`, selected: f.alerta === `code:${c}` }, ALERTAS_NOMBRE[c] || c)))),
@@ -357,8 +358,9 @@ function filaCaso(c) {
     letreros(c).filter((l) => !l.apagado).map((l) => h('span', { class: `sello ${l.tipo}`, title: l.detalle }, l.titulo))),
   h('td', {}, h('span', { class: `etiqueta${c.option_short === 'OH' ? ' oh' : ''}` }, c.option_short),
     c.compra_miami ? h('span', { class: 'sub' }, `Miami comprada ${fecha(c.compra_miami.fecha_compra)}`) : null),
-  h('td', { class: 'fecha' }, fecha(c.eta_jenny),
-  h('span', { class: `sub${dias !== null && dias < 0 ? ' dias-neg' : ''}` }, dias === null ? '' : dias === 0 ? 'hoy' : dias > 0 ? `en ${dias} d` : `hace ${-dias} d`)),
+  h('td', { class: 'fecha' }, fecha(c.eta_ingram || c.eta_jenny),
+  c.eta_ingram && c.eta_anterior && c.eta_causa ? h('span', { class: 'sub', title: c.eta_detalle || '' }, `Antes ${fecha(c.eta_anterior)}: ${c.eta_causa}`) : null,
+  c.eta_ingram ? h('span', { class: `sub${dias !== null && dias < 0 ? ' dias-neg' : ''}`, title: 'Fecha original de Apple' }, c.eta_jenny ? `Apple ${fecha(c.eta_jenny)}${dias < 0 ? ' (vencida)' : ''}` : 'Apple sin fecha') : null),
   h('td', {}, carril(c)),
   h('td', { class: 'fecha c-despacho' }, fecha(c.despacho_posible), h('span', { class: 'sub' }, c.finalizado ? 'despachado' : c.despacho_comprometido ? 'comprometido' : c.llegada_fuente)),
   h('td', { class: 'num c-edad' }, c.edad ?? '—', c.edad_despacho !== null ? h('span', { class: 'sub' }, `${c.edad_despacho} al desp.`) : null),
@@ -402,7 +404,7 @@ function pintarTabla() {
   }
   marco.append(h('table', {},
     h('thead', {}, h('tr', {}, puedeEditar() ? casillaTodos(lista) : null, h('th', {}, ''), h('th', {}, 'Caso'), h('th', {}, 'Tienda'), h('th', {}, 'Parte'),
-      h('th', {}, 'Solución'), h('th', {}, 'ETA Apple'), h('th', { title: 'Tres semanas: 4 días atrás y 17 adelante' }, 'Carril'),
+      h('th', {}, 'Solución'), h('th', {}, 'ETA Ingram'), h('th', { title: 'Tres semanas: 4 días atrás y 17 adelante' }, 'Carril'),
       h('th', { class: 'c-despacho' }, 'Despacho'), h('th', { class: 'num c-edad' }, 'Edad'), h('th', {}, 'Estado'), h('th', { class: 'num c-precio' }, 'Precio'))),
     tbody));
   if (!lista.length) marco.append(h('div', { class: 'vacio' }, 'Ningún caso coincide con los filtros.'));
@@ -429,21 +431,25 @@ async function insigniaCorreos() {
   const b = document.querySelector('#tabs button[data-tab=correos]');
   if (!b || !S.me.puede_correos) return;
   try {
-    const [r, ap, rec] = await Promise.all([api('GET', '/api/emails-internos'), api('GET', '/api/emails-apple'), api('GET', '/api/recordatorios')]);
-    const n = (r.acm ? r.acm.casos.length : 0) + (r.logistica ? r.logistica.casos.length : 0) + ap.correos.length + rec.length;
+    const [r, ap, rec, ref] = await Promise.all([api('GET', '/api/emails-internos'), api('GET', '/api/emails-apple'), api('GET', '/api/recordatorios'), api('GET', '/api/emails-refund')]);
+    const n = (r.acm ? r.acm.casos.length : 0) + (r.logistica ? r.logistica.casos.length : 0) + ap.correos.length + rec.length + ref.correos.length + ref.falta_pns.length;
     b.querySelector('.cuenta-tab')?.remove();
-    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Correos por enviar (ACM, logística, ALAC) y recordatorios' }, n));
+    if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Correos por enviar (ACM, logística, ALAC, reembolsos) y recordatorios' }, n));
   } catch (e) { /* la insignia no es esencial */ }
 }
 const dato = (label, ...val) => [h('dt', {}, label), h('dd', {}, ...val)];
 const CAMPOS = {
-  estado: 'Estado', responsable: 'Responsable', fecha_recepcion: 'Recepción', fecha_despacho: 'Despacho', finalizado: 'Finalizado', finalizado_por: 'Finalizado por',
+  estado: 'Estado', responsable: 'Responsable', responsable_user: 'Usuario responsable', fecha_recepcion: 'Recepción', fecha_despacho: 'Despacho', finalizado: 'Finalizado', finalizado_por: 'Finalizado por',
   novedad_despacho: 'Novedad en despacho', propuesta: 'Propuesta', aprobacion_kam: 'Aprobación ACM',
   kam_solicitado: 'ACM solicitado', kam_respuesta: 'ACM respondió', sku_reemplazo: 'SKU de reemplazo',
   reemplazo_tipo: 'Motivo del Upgrade', motivo: 'Motivo del backlog', confirmacion_cliente: 'Confirmación del cliente', kam_enviado: 'Correo a la ACM',
   reserva_sku: 'Pieza reservada', reserva_at: 'Reservada el', reserva_por: 'Reservó', reserva_correo: 'Correo a logística',
   dispatch_id: 'Dispatch ID', apple_enviado: 'Correo a Apple', css_linea: 'Respuesta de ALAC (línea nueva en GSX)', pns: 'PNS de la línea anterior', sap_editado: 'Nota de venta en SAP', justificacion_subs: 'Justificación para la ACM', cotizacion_desde: 'En cotización desde',
+  eta_ingram: 'ETA Ingram', eta_anterior: 'ETA anterior', eta_causa: 'Causa del cambio de ETA', eta_detalle: 'Detalle del cambio de ETA', eta_cambio_at: 'ETA cambiada el', eta_manual: 'ETA puesta por una persona',
 };
+Object.assign(CAMPOS, { cliente_enviado: 'Pregunta al cliente', compra_fg: 'Compra del FG', solucion_anterior: 'Solución anterior',
+  solucion_cambio_at: 'Cambió de solución el', miami_desde: 'Enviado a Miami', nota_venta: 'Nota de venta', venta_cancelada: 'Nota de venta cancelada', venta_cancelada_por: 'Nota cancelada por' });
+CAMPOS.refund_enviado = 'Correo de reembolso (iPhone Duo)';
 
 // Bloqueo: mientras un caso está abierto en pantalla, nadie más lo cambia; el servidor lo vence a los 2 minutos sin señal.
 const BLOQUEO = { key: null, timer: null };
@@ -578,8 +584,9 @@ async function abrirDetalle(key) {
 
   const g = {};
   const campo = (label, el, ancho) => h('label', { class: `campo${ancho ? ' ancho' : ''}` }, label, el);
-  g.estado = h('select', {}, S.me.estados.map((e) => h('option', { value: e, selected: e === c.estado }, e)));
-  g.responsable = h('input', { value: c.responsable || '', maxlength: 80 });
+  // «Nueva solución» lo pone el sistema; los pasos de aprobación solo son de un WUR, Upgrade o FG
+  const delFlujo = (e) => S.me.flujo.includes(e) && e !== S.me.flujo[0];
+  g.estado = h('select', {}, S.me.estados.filter((e) => e === c.estado || (e !== 'Nueva solución' && (!delFlujo(e) || c.aprobacion_cliente))).map((e) => h('option', { value: e, selected: e === c.estado }, e)));
   g.fecha_recepcion = h('input', { type: 'date', value: c.fecha_recepcion || '' });
   g.fecha_despacho = h('input', { type: 'date', value: c.fecha_despacho || '' });
   g.novedad_despacho = h('textarea', { maxlength: 500, rows: 2, placeholder: 'Inconvenientes durante el despacho (opcional)', value: c.novedad_despacho || '' });
@@ -588,14 +595,19 @@ async function abrirDetalle(key) {
   g.aprobacion_kam = h('select', {}, S.me.aprobacion.map((p) => h('option', { value: p, selected: p === c.aprobacion_kam }, p)));
   g.confirmacion_cliente = h('select', {}, S.me.aprobacion.map((p) => h('option', { value: p, selected: p === (c.confirmacion_cliente || 'No requiere') }, p)));
   g.dispatch_id = h('input', { value: c.dispatch_id || '', maxlength: 40, placeholder: 'Ej. G695280826' });
+  g.cliente_enviado = h('input', { type: 'date', value: c.cliente_enviado || '', max: S.hoy });
+  if (c.aprobacion_cliente === 'FG' && c.aprobacion_kam === 'Aprobada') g.compra_fg = h('select', {}, S.me.compras_fg.map((e) => h('option', { value: e, selected: e === (c.compra_fg || S.me.compras_fg[0]) }, e)));
   g.css_linea = h('input', { type: 'date', value: c.css_linea || '', max: S.hoy });
   g.pns = h('input', { type: 'date', value: c.pns || '', max: S.hoy });
   g.sap_editado = h('input', { type: 'date', value: c.sap_editado || '', max: S.hoy });
   g.justificacion_subs = h('textarea', { maxlength: 500, rows: 2, value: c.justificacion_subs || '', placeholder: 'Vacío: el sistema la redacta si no es la opción de Apple' });
+  g.eta_causa = h('select', {}, h('option', { value: '' }, 'Sin cambio de ETA'), S.me.causas_eta.map((x) => h('option', { value: x, selected: x === c.eta_causa }, x)));
+  g.eta_detalle = h('input', { value: c.eta_detalle || '', maxlength: 500, placeholder: 'Qué pasó: ALAC, ACM, cliente, Miami, aduana…' });
+  g.fecha_despacho.addEventListener('change', () => { g.eta_causa.value = ''; g.eta_detalle.value = ''; });   // otra fecha, otra justificación
   const editable = puedeEditar() && !ocupado;
   Object.values(g).forEach((el) => { el.disabled = !editable; });
-  g.responsable.disabled = true; g.responsable.title = 'Queda a nombre de quien edita el caso.';
   if (S.me.puede_motivo === false) { g.motivo.disabled = true; g.motivo.title = 'El motivo no lo clasifica servicio al cliente.'; }
+  if (c.motivo) { g.motivo.disabled = true; g.motivo.title = 'El motivo ya está definido y no se edita.'; }
   if (!S.me.puede_aprobar) { if (c.fecha_recepcion) g.fecha_recepcion.disabled = true; if (c.fecha_despacho) g.fecha_despacho.disabled = true; }
   const texto = h('textarea', { maxlength: 2000, placeholder: 'Cómo se está solucionando este caso…' });
   const orig = Object.fromEntries(Object.entries(g).map(([k, el]) => [k, el.value]));
@@ -623,7 +635,6 @@ async function abrirDetalle(key) {
   const leerBorrador = () => {
     const campos = {};
     for (const [k, el] of Object.entries(g)) {
-      if (k === 'responsable') continue;
       if (el.disabled) { if (borrador && borrador.campos && k in borrador.campos) campos[k] = borrador.campos[k]; }
       else if (el.value !== orig[k]) campos[k] = el.value;
     }
@@ -638,16 +649,29 @@ async function abrirDetalle(key) {
   if (avisoBorrador) panel.append(avisoBorrador);
   panel.append(h('div', { class: 'bloque' }, h('h3', {}, 'Gestión'),
     h('div', { class: 'form' },
-      campo('Estado', g.estado), campo('Responsable (quien lo editó)', g.responsable),
+      c.estado === 'Nueva solución' ? h('div', { class: 'alerta ambar ancho' }, `La solución cambió de ${c.solucion_anterior || 'otra'} a ${c.solucion_actual || 'por definir'}${c.solucion_cambio_at ? ` el ${fechaLarga(c.solucion_cambio_at)}` : ''}. Revise qué sigue con la nueva. `,
+        editable ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => {
+          await api('PATCH', `/api/cases/${encodeURIComponent(key)}`, { estado: 'En gestión' });
+          aviso('Caso revisado: sigue con la nueva solución.'); await cargarCasos(); pintarTabla(); refrescarAvisos(); abrirDetalle(key);
+        }) }, 'Ya la revisé') : null) : null,
+      campo('Estado', g.estado),
+      h('div', { class: 'campo' }, 'Responsable', h('div', { class: 'responsable' }, h('b', {}, c.responsable || 'Será quien haga el primer cambio'),
+        editable && c.pendiente && c.responsable_user !== S.me.username ? h('button', { class: 'btn sec chico', type: 'button', title: 'Quedará a su nombre y le llegarán los avisos', onclick: intentar(async () => {
+          await api('POST', `/api/cases/${encodeURIComponent(key)}/tomar`); aviso('El caso quedó a su nombre.');
+          await cargarCasos(); pintarTabla(); refrescarAvisos(); abrirDetalle(key);
+        }) }, 'Tomar el caso') : null)),
       campo('Motivo del backlog', g.motivo),
-      c.motivo_razon && S.me.puede_motivo !== false && (!c.motivo_sugerido || c.motivo_sugerido !== c.motivo)
-        ? h('p', { class: 'nota ancho' }, c.motivo_sugerido ? `El sistema sugiere «${c.motivo_sugerido}». ${c.motivo_razon} Elíjalo y guarde para confirmarlo.` : c.motivo_razon) : null,
+      !c.motivo && c.motivo_razon && S.me.puede_motivo !== false
+        ? h('p', { class: 'nota ancho' }, c.motivo_sugerido ? `El sistema sugiere «${c.motivo_sugerido}». ${c.motivo_razon} Elíjalo y guarde para confirmarlo; después no se edita.` : c.motivo_razon) : null,
       c.motivo && c.motivo === c.motivo_auto ? h('p', { class: 'nota ancho' }, `Puesto automáticamente el ${fechaLarga(c.motivo_auto_at.slice(0, 10))}. ${c.motivo_auto_razon || ''}`) : null,
-      campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho', g.fecha_despacho),
+      campo('Fecha de recepción', g.fecha_recepcion), campo('Fecha de despacho (ETA Ingram)', g.fecha_despacho),
+      campo('Por qué cambió la ETA', g.eta_causa), campo('Detalle del cambio de ETA', g.eta_detalle),
       campo('Cambio de solución propuesto', g.propuesta), campo('Aprobación del Apple Care Manager', g.aprobacion_kam),
+      campo('Se le preguntó al cliente el', g.cliente_enviado),
       campo('Confirmación del cliente (después de la ACM)', g.confirmacion_cliente),
       campo('Dispatch ID (reparación en GSX; va en el correo a Apple)', g.dispatch_id),
       campo('Respuesta de ALAC: línea nueva en GSX', g.css_linea),
+      g.compra_fg ? campo('Compra del FG (en paralelo con ALAC)', g.compra_fg) : null,
       campo('PNS de la línea anterior enviado', g.pns),
       campo('Nota de venta editada en SAP (despacho de la reparación)', g.sap_editado),
       campo('Justificación para la ACM (si no es la opción de Apple)', g.justificacion_subs, true),
@@ -658,9 +682,9 @@ async function abrirDetalle(key) {
     editable ? h('div', { class: 'acciones fija' }, sinGuardar, h('button', {
       class: 'btn', type: 'button', onclick: intentar(async () => {
         const body = {};
-        for (const [k, el] of Object.entries(g)) if (k !== 'responsable') body[k] = el.value;
+        for (const [k, el] of Object.entries(g)) body[k] = el.value;
         const r = await api('PATCH', `/api/cases/${encodeURIComponent(key)}`, body);
-        aviso(r.cambios ? 'Cambios guardados.' : 'No había cambios.');
+        aviso(r.cambios ? 'Cambios guardados.' : 'No había cambios.'); refrescarAvisos();
         BORRADORES.poner(key, { campos: {}, comentario: texto.value, base: {} });   // Gestión ya quedó guardada; el comentario a medio escribir se conserva
         await cargarCasos(); pintarTabla(); abrirDetalle(key);
       }),
@@ -691,8 +715,9 @@ async function abrirDetalle(key) {
   }
 
   panel.append(plegar(h('div', { class: 'bloque' }, h('h3', {}, 'Fechas'), h('dl', { class: 'datos' },
+    c.eta_ingram ? dato('ETA Ingram', fechaLarga(c.eta_ingram), c.eta_anterior && c.eta_causa ? ` (antes ${fechaLarga(c.eta_anterior)}: ${c.eta_causa}${c.eta_detalle ? `. ${c.eta_detalle}` : ''})` : '') : null,
     dato('ETA de Apple', fechaLarga(c.eta_jenny), c.eta_changes ? ` (inicial ${fechaLarga(c.eta_first)}, ${c.eta_changes} cambio${c.eta_changes > 1 ? 's' : ''})` : ''),
-    dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente})`),
+    dato('Llegada', fechaLarga(c.llegada), ` (${c.llegada_fuente}${c.llegada_vencida ? `; debía llegar el ${fechaLarga(c.llegada_vencida)}` : ''})`),
     dato(c.finalizado ? 'Despachado' : c.despacho_comprometido ? 'Despacho comprometido' : 'Despacho posible', fechaLarga(c.despacho_posible)),
     dato('Límite (ETA + tolerancia)', fechaLarga(c.limite_fr)),
     dato('Meta de cumplimiento (primera ETA)', fechaLarga(c.eta_first || c.eta_jenny)),
@@ -844,7 +869,7 @@ async function pintarCorreos() {
   if (internos) v.append(internos);
   const guardados = await panelCorreosGuardados();
   if (guardados) v.append(guardados);
-  if (S.me.puede_correos) { const apple = await panelCorreosApple(); if (apple) v.append(apple); }
+  if (S.me.puede_correos) { for (const panel of [await panelCorreosApple(), await panelReembolsos()]) if (panel) v.append(panel); }
   if (!v.children.length) v.append(h('div', { class: 'vacio' }, 'No hay correos para mostrar con su rol.'));
 }
 
@@ -853,19 +878,20 @@ async function panelAprobaciones() {
   const r = await api('GET', '/api/recordatorios');
   const bajar = async (resp, porDefecto) => descargar(await resp.blob(), (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || porDefecto);
   return h('div', { class: 'panel' }, h('h2', {}, 'Aprobaciones y recordatorios'),
-    h('p', {}, 'El Excel trae todo lo que espera a la ACM (FG, Upgrade, WUR y cambios de color) en la plantilla Template_Subs. Abajo aparecen los recordatorios de lo que ya pasó el plazo (se ajusta en Administración). Son borradores: el tablero no envía nada.'),
+    h('p', {}, 'El Excel trae todo lo que espera a la ACM (FG, Upgrade, WUR y cambios de color) en la plantilla Template_Subs. Abajo están la pregunta al cliente (cuando la ACM aprueba; al descargarla el caso pasa a «Por aprobar cliente») y los recordatorios de lo que ya pasó el plazo (se ajusta en Administración). Son borradores: el tablero no envía nada.'),
     h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
       await bajar(await api('GET', '/api/aprobaciones-acm.xlsx', undefined, true), 'Template_Subs.xlsx');
     }) }, 'Descargar aprobaciones pendientes (Excel)')),
     r.length ? r.map((g) => h('article', { class: 'correo' },
-      h('header', {}, h('h3', {}, `Recordatorio · ${g.titulo}`), h('span', { class: 'sub' }, `${g.casos.length} caso${g.casos.length > 1 ? 's' : ''}`), h('span', { class: 'separa' }),
+      h('header', {}, h('h3', {}, g.tipo === 'pregunta' ? g.titulo : `Recordatorio · ${g.titulo}`), h('span', { class: 'sub' }, `${g.casos.length} caso${g.casos.length > 1 ? 's' : ''}`), h('span', { class: 'separa' }),
         g.para ? null : h('span', { class: 'sin-correo' }, 'Falta el correo')),
       h('p', { class: 'nota' }, g.casos.slice(0, 15).map((x) => `${x.notificacion}${x.dias === null ? '' : ` (${x.dias} d)`}`).join(', ') + (g.casos.length > 15 ? '…' : '')),
       h('details', {}, h('summary', {}, 'Ver el texto'), h('pre', {}, `Para: ${g.para || '—'}${g.cc ? `\nCC: ${g.cc}` : ''}\nAsunto: ${g.subject}\n\n${g.body}`)),
       h('div', { class: 'acciones' }, h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
         await bajar(await api('POST', '/api/recordatorios', { tipo: g.tipo, cuenta: g.cuenta }, true), 'recordatorio.html');
         aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.');
-      }) }, 'Descargar recordatorio'))))
+        if (g.tipo === 'pregunta') { await cargarCasos(); insigniaCorreos(); refrescarAvisos(); pintarCorreos(); }
+      }) }, g.tipo === 'pregunta' ? 'Descargar pregunta' : 'Descargar recordatorio'))))
       : h('p', { class: 'nota' }, 'No hay recordatorios pendientes hoy.'));
 }
 
@@ -1001,29 +1027,122 @@ async function pintarReservas() {
     seccion('Sin unidades libres', `Necesitan la pieza pero no quedan unidades en el inventario propio${r.inventario_fecha ? ` del ${fecha(r.inventario_fecha)}` : ' (sin cargar)'}.`, r.sin_unidades));
 }
 
+// ------------------------------------------------------------------ enviados a Miami: notas de venta por cancelar en SAP
+function insigniaMiami(n) {
+  const b = document.querySelector('#tabs button[data-tab=miami]');
+  if (!b) return;
+  b.querySelector('.cuenta-tab')?.remove();
+  if (n) b.append(h('span', { class: 'cuenta-tab', title: 'Notas de venta por cancelar en SAP' }, n));
+}
+
+async function pintarMiami() {
+  const r = await api('GET', '/api/a-miami');
+  const v = vaciar($('#v-miami'));
+  insigniaMiami(r.por_cancelar.length + r.volver_a_crear.length);
+  const elegidos = new Set();
+  const marcar = async (keys, cancelada, msg) => { await api('POST', '/api/a-miami/cancelar', { keys, cancelada }); aviso(msg); await pintarMiami(); };
+  const nota = (c) => h('input', { value: c.nota_venta || '', maxlength: 40, placeholder: 'Nota de venta', 'aria-label': `Nota de venta de ${c.notificacion}`, onchange: intentar(async (ev) => {
+    await api('PUT', `/api/a-miami/${encodeURIComponent(c.key_notif)}/nota`, { nota_venta: ev.target.value }); aviso('Nota de venta guardada.');
+  }) });
+  const tabla = (filas, cabezas, celdas) => (filas.length ? h('div', { class: 'marco' }, h('table', { class: 'mini' },
+    h('thead', {}, h('tr', {}, cabezas.map((t) => h('th', {}, t)))),
+    h('tbody', {}, filas.map((c) => h('tr', {}, celdas(c).map((x) => h('td', {}, x))))))) : h('p', { class: 'nota' }, 'Nada pendiente.'));
+  const caso = (c) => [h('b', {}, c.notificacion), c.abierto ? null : h('span', { class: 'sub' }, 'Ya salió del backlog')];
+  const parte = (c) => [c.assembly, h('span', { class: 'sub' }, c.description)];
+  const boton = h('button', { class: 'btn', type: 'button', disabled: true, onclick: intentar(() => marcar([...elegidos], true, `${elegidos.size} notas de venta marcadas como canceladas.`)) }, 'Ya las cancelé en SAP');
+  const actualizar = () => { boton.disabled = !elegidos.size; boton.textContent = elegidos.size ? `Ya las cancelé en SAP (${elegidos.size})` : 'Ya las cancelé en SAP'; };
+  const casilla = (c) => h('input', { type: 'checkbox', 'aria-label': `Seleccionar ${c.notificacion}`, onchange: (ev) => { ev.target.checked ? elegidos.add(c.key_notif) : elegidos.delete(c.key_notif); actualizar(); } });
+  const todas = h('input', { type: 'checkbox', 'aria-label': 'Seleccionar todas', onchange: (ev) => v.querySelectorAll('.por-cancelar tbody input[type=checkbox]').forEach((x) => { if (x.checked !== ev.target.checked) x.click(); }) });
+  if (r.volver_a_crear.length) {
+    v.append(h('div', { class: 'panel' }, h('h2', {}, `Ya no son de Miami (${r.volver_a_crear.length})`),
+      h('p', {}, 'Se les canceló la nota de venta y después cambiaron de solución: hay que crearles una nueva en SAP para poder despacharlos.'),
+      tabla(r.volver_a_crear, ['Caso', 'Tienda', 'Parte', 'Nota cancelada', ''], (c) => [caso(c), c.tienda, parte(c), c.nota_venta || '—',
+        h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(() => marcar([c.key_notif], false, 'Registrado.')) }, 'Ya creé la nueva')])));
+  }
+  v.append(h('div', { class: 'panel por-cancelar' }, h('h2', {}, `Enviados a Miami: por cancelar (${r.por_cancelar.length})`),
+    h('p', {}, 'Estos casos los despacha Miami. Cancele su nota de venta en SAP y márquelos aquí; siguen en la lista hasta que lo haga, aunque ya hayan salido del backlog.'),
+    tabla(r.por_cancelar, [todas, 'Caso', 'Tienda', 'Parte', 'A Miami desde', 'Nota de venta'], (c) => [casilla(c), caso(c), c.tienda, parte(c), fecha(c.miami_desde), nota(c)]),
+    r.por_cancelar.length ? h('div', { class: 'acciones' }, boton) : null),
+  h('details', { class: 'plegable' }, h('summary', {}, `Canceladas (${r.canceladas.length})`),
+    tabla(r.canceladas, ['Caso', 'Tienda', 'Parte', 'Nota de venta', 'Cancelada', ''], (c) => [caso(c), c.tienda, parte(c), c.nota_venta || '—', `${fecha(c.venta_cancelada)}, ${c.venta_cancelada_por || ''}`,
+      h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(() => marcar([c.key_notif], false, 'Volvió a la lista por cancelar.')) }, 'Corregir')])));
+}
+
+// Formulario de una plantilla de Apple: cuadros con lo que la herramienta ya sabe, vista previa y descarga del borrador.
+// Lo que se escribe no se guarda en el servidor: va solo al correo. Queda en memoria mientras la página siga abierta, para no
+// perderlo si la pestaña se vuelve a pintar (por ejemplo, al guardar el Dispatch ID).
+const ESCRITO_PLANTILLAS = {};
+function formularioPlantilla(g, url, alDescargar) {
+  const escrito = ESCRITO_PLANTILLAS[url] || {};
+  const cuadros = Object.fromEntries((g.campos || []).map((x) => ({ ...x, valor: escrito[x.id] ?? x.valor })).map((x) => [x.id, x.opciones
+    ? h('select', {}, [h('option', { value: '' }, 'Elegir'), ...x.opciones.map((o) => h('option', { value: o, selected: o === x.valor }, o))])
+    : h('input', { type: x.tipo, value: x.valor, maxlength: 500 })]));
+  const datos = () => Object.fromEntries(Object.entries(cuadros).map(([id, el]) => [id, el.value]));
+  Object.values(cuadros).forEach((el) => el.addEventListener('input', () => { ESCRITO_PLANTILLAS[url] = datos(); }));
+  const pre = h('pre', {});
+  const faltan = h('div', { class: 'alerta ambar' });
+  const mostrar = (x) => {
+    pre.textContent = `Para: ${x.para || '—'}\nCC: ${x.cc || '—'}\nAsunto: ${x.subject}\n\n${x.body}`;
+    const lista = x.faltan_datos || [];
+    faltan.textContent = lista.length ? `Por completar: ${lista.join(', ')}.` : '';
+    faltan.hidden = !lista.length;
+  };
+  mostrar(g);
+  return {
+    cuerpo: [g.aviso ? h('div', { class: 'alerta ambar' }, g.aviso) : null, faltan,
+      (g.campos || []).length ? h('div', { class: 'correo-edicion' }, g.campos.map((x) => h('label', { class: 'campo' }, `${x.etiqueta}${x.obligatorio ? ' *' : ''}`, cuadros[x.id]))) : null, pre],
+    botones: [
+      (g.campos || []).length ? h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => mostrar(await api('POST', `${url}/vista`, { datos: datos() }))) }, 'Ver cómo queda') : null,
+      h('button', { class: 'btn', type: 'button', disabled: (g.falta || []).length ? true : null, onclick: intentar(async () => {
+        const resp = await api('POST', url, { datos: datos() }, true);
+        const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo_apple.html';
+        delete ESCRITO_PLANTILLAS[url];
+        descargar(await resp.blob(), nombre); aviso(alDescargar); insigniaCorreos(); pintarCorreos();
+      }) }, 'Descargar borrador')],
+  };
+}
+
+const PLANTILLAS = { sustitucion: 'Plantilla Substitution', fg: 'Plantilla Finish Good (CRU)', refund: 'Plantilla Refund V68' };
+
 // Reemplazos aprobados: un correo por caso al equipo de soporte de Apple (alac_upgrades) con copia a ALAC Field Service.
 async function panelCorreosApple() {
   const r = await api('GET', '/api/emails-apple');
   if (!r.correos.length) return null;
   return h('div', { class: 'panel' }, h('h2', {}, 'Correos a Apple: reemplazos aprobados'),
-    h('p', {}, `Un correo por caso a ${r.para || '(falta el correo en Administración)'}${r.cc ? `, con copia a ${r.cc}` : ''}. WUR, Upgrade y cambio de color van con la plantilla «COL - Substitution»; FG, con la plantilla del CRU «Finish Good Product Replacement». Se descarga como .html: ábralo, pulse «Copiar correo» y péguelo en Outlook. Al descargarlo, el caso queda como enviado a Apple.`),
+    h('p', {}, `Un correo por caso a ${r.para || '(falta el correo en Administración)'}${r.cc ? `, con copia a ${r.cc}` : ''}. La herramienta escoge la plantilla según la solución: WUR, Upgrade y cambio de color van con «COL - Substitution»; FG, con la del CRU «Finish Good Product Replacement». Se descarga como .html: ábralo, pulse «Copiar correo» y péguelo en Outlook. Al descargarlo, el caso queda como enviado a Apple y sale de esta lista. Los datos del cliente que escriba no se guardan.`),
     r.correos.map((g) => {
       const disp = h('input', { class: 'solo', value: g.dispatch_id || '', maxlength: 40, placeholder: 'Dispatch ID (ej. G695280826)', size: 26 });
+      const f = formularioPlantilla(g, `/api/emails-apple/${encodeURIComponent(g.key)}`, 'Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.');
       return h('article', { class: 'correo' },
-        h('header', {}, h('h3', {}, `Notificación ${g.notificacion}`), h('span', { class: 'sub' }, `${g.tienda} · ${g.tipo}: ${g.parte} → ${g.sku || 'sin SKU'}`), h('span', { class: 'separa' }),
+        h('header', {}, h('h3', {}, `Notificación ${g.notificacion}`), h('span', { class: 'sub' }, `${PLANTILLAS[g.plantilla]} · ${g.tienda} · ${g.tipo}: ${g.parte} → ${g.sku || 'sin SKU'}`), h('span', { class: 'separa' }),
           g.falta.length ? h('span', { class: 'sin-correo' }, `Falta: ${g.falta.join(', ')}`) : null),
-        g.aviso ? h('div', { class: 'alerta ambar' }, g.aviso) : null,
-        h('pre', {}, `Para: ${g.para || '—'}\nCC: ${g.cc || '—'}\nAsunto: ${g.subject}\n\n${g.body}`),
+        f.cuerpo,
         h('div', { class: 'acciones' },
           puedeEditar() ? [disp, h('button', { class: 'btn sec', type: 'button', onclick: intentar(async () => {
             await api('PATCH', `/api/cases/${encodeURIComponent(g.key)}`, { dispatch_id: disp.value });
             aviso('Dispatch ID guardado.'); pintarCorreos();
           }) }, 'Guardar Dispatch ID')] : null,
-          h('button', { class: 'btn', type: 'button', disabled: g.falta.length ? true : null, onclick: intentar(async () => {
-            const resp = await api('POST', `/api/emails-apple/${encodeURIComponent(g.key)}`, undefined, true);
-            const nombre = (resp.headers.get('content-disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'correo_apple.html';
-            descargar(await resp.blob(), nombre); aviso('Descargado. Ábralo, pulse «Copiar correo» y péguelo en Outlook.'); insigniaCorreos(); pintarCorreos();
-          }) }, 'Descargar borrador')));
+          f.botones));
+    }));
+}
+
+// iPhone Duo (V68): sin inventario en el país, Apple reembolsa. Un correo por reparación a alac_css_escalations y luego el PNS.
+async function panelReembolsos() {
+  const r = await api('GET', '/api/emails-refund');
+  if (!r.correos.length && !r.falta_pns.length) return null;
+  return h('div', { class: 'panel' }, h('h2', {}, 'Reembolsos de iPhone Duo (V68)'),
+    h('p', {}, 'Un correo por reparación a Customer Relations de Apple; no va a alac_upgrades. Pida antes a la cuenta los datos del cliente. No cambie el asunto ni los campos: Apple devuelve lo que llega distinto. Apenas lo envíe, marque la parte PNS en Field Service Tool, sin esperar respuesta. Los datos del cliente no se guardan.'),
+    r.falta_pns.length ? h('div', { class: 'alerta ambar' }, h('b', {}, 'Escalados sin PNS: '), r.falta_pns.map((x) => h('div', {},
+      `${x.reparacion} · ${x.parte || '—'} · ${x.tienda} · enviado el ${fecha(x.enviado)} `,
+      puedeEditar() ? h('button', { class: 'btn sec chico', type: 'button', onclick: intentar(async () => {
+        await api('PATCH', `/api/cases/${encodeURIComponent(x.key)}`, { pns: hoyISO() });
+        aviso('PNS registrado.'); insigniaCorreos(); pintarCorreos();
+      }) }, 'Ya la marqué PNS') : null))) : null,
+    r.correos.map((g) => {
+      const f = formularioPlantilla(g, `/api/emails-refund/${encodeURIComponent(g.reparacion)}`, 'Descargado. Péguelo en Outlook, envíelo y marque la parte PNS en FST.');
+      return h('article', { class: 'correo' },
+        h('header', {}, h('h3', {}, `Reparación ${g.reparacion}`), h('span', { class: 'sub' }, `${PLANTILLAS.refund} · ${g.tienda} · ${g.partes.join(', ')}`)),
+        f.cuerpo, h('div', { class: 'acciones' }, f.botones));
     }));
 }
 
@@ -1435,7 +1554,7 @@ function bloqueSoluciones(c, key, editable) {
         acm === 'Pendiente' ? (c.kam_enviado ? `Pedida el ${fecha(c.kam_enviado)}` : 'Falta enviar el correo') : acm));
       const cl = c.confirmacion_cliente;
       pasos.push(paso(cl === 'Aprobada' ? 'hecho' : cl === 'Rechazada' ? 'mal' : c.apple_enviado ? 'hecho' : acm === 'Aprobada' ? 'actual' : 'espera', 'Cliente',
-        cl === 'Aprobada' ? 'Aprobó' : cl === 'Rechazada' ? 'Rechazó' : c.apple_enviado ? 'Enviado antes a ALAC' : acm === 'Aprobada' ? 'Falta que confirme' : 'Después de la ACM'));
+        cl === 'Aprobada' ? 'Aprobó' : cl === 'Rechazada' ? 'Rechazó' : c.apple_enviado ? 'Enviado antes a ALAC' : acm === 'Aprobada' ? (c.cliente_enviado ? `Preguntado el ${fecha(c.cliente_enviado)}` : 'Falta preguntarle') : 'Después de la ACM'));
     }
     if (enReemplazo) {
       const aprobado = !!c.apple_enviado || (acm === 'Aprobada' && c.confirmacion_cliente === 'Aprobada');
@@ -1443,7 +1562,10 @@ function bloqueSoluciones(c, key, editable) {
         c.apple_enviado ? `Enviada el ${fecha(c.apple_enviado)}` : aprobado ? `Falta el correo a alac_upgrades${c.dispatch_id ? '' : ' (y el Dispatch ID)'}` : 'Después de las aprobaciones'));
       // En paralelo al correo a ALAC: comprar a CEVA si la pieza no está en el inventario propio
       const compra = c.compra_miami;
-      if (compra || (c.sku_reemplazo && !c.reserva_sku && !c.sku_propio)) {
+      if (solucion === 'FG' && acm === 'Aprobada') {
+        const lista = c.compra_fg && c.compra_fg !== S.me.compras_fg[0];
+        pasos.push(paso(lista || c.reserva_sku ? 'hecho' : 'actual', 'Compra (en paralelo)', c.reserva_sku ? 'Del inventario propio' : c.compra_fg || S.me.compras_fg[0]));
+      } else if (compra || (c.sku_reemplazo && !c.reserva_sku && !c.sku_propio)) {
         pasos.push(paso(compra ? 'hecho' : aprobado && c.sku_ceva ? 'actual' : 'espera', 'Compra (en paralelo)',
           compra ? `Comprada a ${compra.proveedor || 'Miami'} el ${fecha(compra.fecha_compra)}` : c.sku_ceva ? `CEVA tiene ${c.sku_ceva}` : 'CEVA no tiene unidades'));
       }
@@ -1715,7 +1837,7 @@ function montarCampana() {
   if (!esInterno() || $('#campana')) return;
   const cuenta = h('span', { class: 'cuenta-avisos', hidden: true });
   const panel = h('div', { class: 'avisos-panel', id: 'avisos-panel', hidden: true });
-  const boton = h('button', { id: 'campana', type: 'button', title: 'Avisos: solicitudes de cambio de fecha', 'aria-haspopup': 'true',
+  const boton = h('button', { id: 'campana', type: 'button', title: 'Avisos: lo que sigue en sus casos y solicitudes de cambio de fecha', 'aria-haspopup': 'true',
     onclick: intentar(async () => { panel.hidden = !panel.hidden; if (!panel.hidden) await pintarAvisos(); }) }, 'Avisos ', cuenta);
   $('#quien').before(h('div', { class: 'campana' }, boton, panel));
   document.addEventListener('click', (ev) => { if (!ev.target.closest('.campana')) panel.hidden = true; });
@@ -1729,6 +1851,7 @@ async function refrescarAvisos() {
   try { a = await api('GET', '/api/avisos'); } catch (e) { return null; }
   const c = document.querySelector('.cuenta-avisos');
   if (c) { c.textContent = a.total; c.hidden = !a.total; }
+  insigniaMiami(a.a_miami);
   return a;
 }
 
@@ -1747,7 +1870,16 @@ async function pintarAvisos() {
     h('button', { class: 'btn sec', type: 'button', onclick: () => { $('#avisos-panel').hidden = true; S.guiaReportar = true; mostrar('guias'); } }, 'Ver en Guías')),
   guias.map((g) => h('div', { class: 'aviso-item' }, h('small', {}, `${g.guia} · para ${g.destino}`),
     h('p', {}, `${g.motivo} · EDD ${fechaLarga(g.edd)} · ${g.casos} ${g.casos === 1 ? 'caso' : 'casos'} (${g.partes.join(', ')})`)))] : null;
-  vaciar(panel).append(h('div', {}, porReportar, cab,
+  // Lo que le toca hacer en cada caso que empezó
+  const irA = (key) => intentar(async () => {
+    panel.hidden = true; S.sel = key; mostrar('casos');
+  });
+  const sigue = (a.seguimiento || []).length ? [h('div', { class: 'avisos-cab' }, h('b', {}, `Mis casos: qué sigue (${a.seguimiento.length})`)),
+    a.seguimiento.slice(0, 60).map((n) => h('button', { type: 'button', class: `aviso-item aviso-caso${n.vencido ? ' vencido' : ''}`, onclick: irA(n.key) },
+      h('small', {}, `${n.notificacion} · ${n.tienda || ''}${n.sin_responsable ? ' · sin responsable' : ''}`),
+      h('p', {}, h('b', {}, `${n.titulo}. `), n.texto))),
+    a.seguimiento.length > 60 ? h('p', { class: 'nota' }, `Y ${a.seguimiento.length - 60} más.`) : null] : null;
+  vaciar(panel).append(h('div', {}, sigue, porReportar, cab,
     a.mis_solicitudes.length ? [h('div', { class: 'avisos-cab' }, h('b', {}, 'Mis solicitudes resueltas (7 días)')),
       a.mis_solicitudes.map((s) => h('div', { class: 'aviso-item' }, h('small', {}, `${s.key_notif} · ${s.estado} por ${s.resuelto_por}`),
         h('p', {}, `${s.campo === 'fecha_despacho' ? 'Despacho' : 'Recepción'} → ${s.valor_nuevo ? fechaLarga(s.valor_nuevo) : 'borrar'}${s.respuesta ? `. ${s.respuesta}` : ''}`)))] : null,
@@ -1795,9 +1927,10 @@ function pintarLote() {
   caja.hidden = false;
   const campo = (label, el) => h('label', { class: 'campo' }, label, el);
   const f = {
-    estado: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.estados.map((e) => h('option', { value: e }, e))),
-    responsable: h('input', { maxlength: 80, placeholder: 'Sin cambio' }),
+    estado: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.estados.filter((e) => e !== 'Nueva solución').map((e) => h('option', { value: e }, e))),
     fecha_recepcion: h('input', { type: 'date' }), fecha_despacho: h('input', { type: 'date' }),
+    eta_causa: h('select', {}, h('option', { value: '' }, '— Sin cambio —'), S.me.causas_eta.map((x) => h('option', { value: x }, x))),
+    eta_detalle: h('input', { maxlength: 500, placeholder: 'Sin cambio' }),
     novedad_despacho: h('input', { maxlength: 500, placeholder: 'Sin cambio' }),
     propuesta: h('select', {}, h('option', { value: '__' }, '— Sin cambio —'),
       h('optgroup', { label: 'Según el letrero de cada caso' }, h('option', { value: '__sustituto__' }, 'Usar el sustituto de cada caso'),
@@ -1850,8 +1983,8 @@ function pintarLote() {
       onclick: intentar(() => descargarBacklogExcel([...S.selec])) }, `Descargar selección (${S.selec.size})`),
     h('span', { class: 'separa' }), h('button', { class: 'btn sec', type: 'button', onclick: intentar(pintarTandas) }, 'Tandas de hoy')),
   h('p', { class: 'nota' }, 'Solo se aplica lo que llene. Las fechas de recepción y despacho que ya estén registradas no se cambian aquí (requieren solicitud).'),
-  h('div', { class: 'form lote-form' }, campo('Estado', f.estado), campo('Responsable', f.responsable), campo('Fecha de recepción', f.fecha_recepcion),
-    campo('Fecha de despacho', f.fecha_despacho), campo('Novedad en despacho', f.novedad_despacho), campo('Cambio de solución', f.propuesta),
+  h('div', { class: 'form lote-form' }, campo('Estado', f.estado), campo('Fecha de recepción', f.fecha_recepcion),
+    campo('Fecha de despacho (ETA Ingram)', f.fecha_despacho), campo('Por qué cambió la ETA', f.eta_causa), campo('Detalle del cambio de ETA', f.eta_detalle), campo('Novedad en despacho', f.novedad_despacho), campo('Cambio de solución', f.propuesta),
     campo('Aprobación ACM', f.aprobacion_kam), f.motivo ? campo('Motivo del backlog', f.motivo) : null),
   cierre,
   coment, h('div', { class: 'acciones' }, vis, h('button', { class: 'btn', type: 'button', onclick: previa }, 'Vista previa')), res,
@@ -1882,10 +2015,11 @@ function bloqueSolicitud(c, det, key) {
     c.fecha_recepcion ? h('option', { value: 'fecha_recepcion' }, 'Fecha de recepción') : null);
   const nueva = h('input', { type: 'date', class: 'solo' });
   const motivo = h('textarea', { maxlength: 500, placeholder: 'Motivo del cambio (obligatorio)' });
+  const causa = h('select', { class: 'solo' }, h('option', { value: '' }, 'Elija la causa'), S.me.causas_eta.map((x) => h('option', { value: x }, x)));
   const form = h('div', { class: 'solicitud-form', hidden: true },
-    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Fecha', campoSel), h('label', { class: 'campo' }, 'Nueva fecha (vacía = borrar)', nueva)), motivo,
+    h('div', { class: 'barra' }, h('label', { class: 'campo' }, 'Fecha', campoSel), h('label', { class: 'campo' }, 'Nueva fecha (vacía = borrar)', nueva), h('label', { class: 'campo' }, 'Por qué cambia la ETA', causa)), motivo,
     h('div', { class: 'acciones' }, h('button', { class: 'btn', type: 'button', onclick: intentar(async () => {
-      await api('POST', `/api/cases/${encodeURIComponent(key)}/solicitudes`, { campo: campoSel.value, valor_nuevo: nueva.value || null, motivo: motivo.value });
+      await api('POST', `/api/cases/${encodeURIComponent(key)}/solicitudes`, { campo: campoSel.value, valor_nuevo: nueva.value || null, motivo: motivo.value, causa: causa.value || null });
       aviso('Solicitud enviada al administrador.'); refrescarAvisos(); abrirDetalle(key);
     }) }, 'Enviar solicitud')));
   const protegidas = !S.me.puede_aprobar && (c.fecha_despacho || c.fecha_recepcion);
@@ -2070,7 +2204,7 @@ async function pintarCargas() {
   };
   if (!S.me.cargas.length) v.append(h('div', { class: 'panel' }, h('p', { class: 'nota' }, 'Su rol no carga archivos. Aquí puede consultar el historial.')));
   v.append(h('div', { class: 'rejilla' },
-    tarjeta('backlog', 'Backlog diario', 'El archivo de la KAM (hojas Backlog y Allocated). Actualiza los casos que siguen, crea los nuevos y cierra los que ya no aparecen. Nunca borra la gestión del equipo.', true),
+    tarjeta('backlog', 'Backlog diario', 'El archivo de la KAM (hojas Backlog y Allocated). Actualiza los casos que siguen, crea los nuevos y marca como despachados los que ya no aparecen. Nunca borra la gestión del equipo.', true),
     tarjeta('kgb', 'KGB diario', 'Tránsito de Apple. Se filtra al cliente configurado y reemplaza al KGB anterior. El cruce se hace por número de guía.', true),
     tarjeta('openorders', 'Open Orders diario', 'Reporte Colombia-Open Orders de Apple: lo pedido que todavía no sale. Reemplaza al anterior y guarda la foto del día. Cárguelo en orden de fecha.', true),
     tarjeta('ceva', 'ONHAND de CEVA Colombia', 'Lo que CEVA Colombia nos puede vender (archivo ONHANDCEVA: SKU y ONHAND-REAL, o Qty On Hand y Qty Allocated). No es inventario propio: el tablero avisa qué casos, o sus sustitutos oficiales, puede surtir CEVA. Reemplaza al anterior.', true),
@@ -2101,6 +2235,7 @@ async function pintarCargas() {
 
 function resumenCarga(kind, r) {
   if (kind === 'backlog') return `Backlog del ${fecha(r.fecha)}: ${r.nuevas} nuevas, ${r.actualizadas} siguen, ${r.cerradas} salieron (${r.asignadas} asignadas), ${r.reabiertas} reabiertas, ${r.cambios_eta} cambios de ETA. Abiertas: ${r.abiertas}.`
+    + (r.despachadas ? ` ${r.despachadas} ya no aparecen y quedaron como despachados.` : '') + (r.nueva_solucion ? ` ${r.nueva_solucion} cambiaron de solución («Nueva solución»).` : '') + (r.a_miami ? ` ${r.a_miami} pasaron a Miami: cancele sus notas de venta en la pestaña «Enviados a Miami».` : '')
     + (r.revisar && r.revisar.length ? ` ATENCIÓN: ${r.revisar.length} casos que ya se habían cerrado o finalizado volvieron a llegar (no salieron del backlog) y hay que revisarlos: ${r.reabiertas} reabiertos y ${r.finalizadas_siguen || 0} finalizados que Apple sigue listando. Filtre por Alertas.` : '');
   if (kind === 'kgb') return `KGB del ${fecha(r.fecha)}: ${r.filas_cliente} de ${r.filas_archivo} filas del cliente, ${r.guias} guías. Va a Colombia el ${pct1(r.pct_filas_co)} de las líneas${r.pct_filas_co_ant !== undefined && r.pct_filas_co_ant !== null ? ` (${pts1(Math.round((r.pct_filas_co - r.pct_filas_co_ant) * 10) / 10)} frente al ${fecha(r.fecha_ant)})` : ''}.`;
   if (kind === 'ceva') return `ONHAND de CEVA del ${fecha(r.fecha)}: ${r.unidades} unidades disponibles de ${r.partes} partes.`;
@@ -2167,11 +2302,12 @@ async function pintarAdmin() {
     oo_transit_days: 'Open Orders: días de Apple a Colombia después de la salida (Recovery ETA)',
     miami_lead_days: 'Miami: días desde la compra hasta la llegada (por defecto)',
     ceva_lead_days: 'CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)',
-    recordatorio_acm_dias: 'Recordatorio a la ACM: días hábiles sin respuesta', recordatorio_cliente_dias: 'Recordatorio al cliente: días calendario sin confirmar',
+    recordatorio_acm_dias: 'Recordatorio a la ACM: días hábiles sin respuesta', recordatorio_cliente_dias: 'Recordatorio al cliente: días calendario sin confirmar', recordatorio_gsx_dias: 'Recordatorio a ALAC: días hábiles desde el correo sin línea en GSX',
     recordatorio_cotizacion_dias: 'Recordatorio de cotización: días hábiles en «En cotización»', cotizacion_email: 'Correo para recordar las cotizaciones pendientes',
     ceva_cust_ids: 'Clientes del KGB que son de CEVA (código; lo que les llega se le compra a CEVA)',
     apple_soporte_email: 'Correo del equipo de soporte de Apple que procesa los reemplazos (alac_upgrades)',
-    apple_soporte_cc: 'Copia del correo a Apple (ALAC Field Service; varios separados por ;)',
+    apple_soporte_cc: 'Copia del correo a Apple (ALAC Field Service; varios separados por ;). La ACM se agrega sola',
+    refund_email: 'Correo de Apple para los reembolsos de iPhone Duo (alac_css_escalations)', refund_cc: 'Copia del correo de reembolso (varios separados por ;)',
     email_transit_days: 'Correo: días hábiles de tránsito confirmado que también llevan fecha (0 = solo repuestos en bodega)', currency: 'Moneda de los precios', acm_email: 'Correo de la ACM (aprueba los reemplazos; varios separados por ;)', logistica_email: 'Correo del jefe de logística (reserva en IWM)', email_signature: 'Firma de los correos',
   };
   const inputs = {};
@@ -2303,7 +2439,7 @@ async function pintarUsuario() {
   const pintarVista = () => { vista.textContent = `Saludos,\n${nombre.value.trim()}\n${firma.value.trim() || general}`; };
   nombre.addEventListener('input', pintarVista); firma.addEventListener('input', pintarVista); pintarVista();
   v.append(h('div', { class: 'panel' }, h('h2', {}, 'Mi usuario'),
-    h('p', {}, `Usuario ${me.username} · ${me.rol_nombre || me.role}. Su nombre queda como responsable de los casos que usted abre y, junto con su firma, cierra los correos que genera.`),
+    h('p', {}, `Usuario ${me.username} · ${me.rol_nombre || me.role}. Su nombre queda como responsable de los casos que usted empieza a resolver y, junto con su firma, cierra los correos que genera.`),
     h('div', { class: 'perfil-form' },
       h('div', { class: 'campo' }, 'Color de fondo de la página',
         h('div', { class: 'temas', role: 'group', 'aria-label': 'Color de fondo' }, (me.temas || Object.keys(TEMA_NOMBRE)).map((t) => {

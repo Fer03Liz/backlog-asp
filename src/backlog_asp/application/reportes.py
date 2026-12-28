@@ -14,10 +14,11 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timedelta
 
 from ..domain.calendario import d, fmt, iso
+from ..domain.catalogos import CIERRE_AUTO, CIERRE_MIAMI
 from ..domain.errores import ErrorNegocio
 from ..domain.partes import APRUEBA_CLIENTE, norm_part
-from . import contexto
-from .correos import eta_estimada, grupo_tienda, parametros_tienda
+from . import contexto, motivos
+from .correos import grupo_tienda, parametros_tienda
 from .auditoria import audit
 
 MAX_DIAS = 31          # periodo máximo de los reportes por fecha
@@ -95,15 +96,9 @@ def periodo_defecto(ctx) -> tuple:
     return dia.isoformat(), dia.isoformat()
 
 
-def _fecha_tienda(c, ctx, transit_days, horizonte) -> tuple:
-    """(fecha, tipo) que se promete por la línea: el despacho estimado si está por despachar; si no, la ETA estimada.
-    Es la misma regla del correo diario a las tiendas, para que Apple y la tienda vean la misma fecha."""
-    if c.get("despacho_comprometido"):
-        return c["fecha_cliente"], "comprometida"
-    if grupo_tienda(c, ctx, transit_days, horizonte) == "fecha":
-        return c["fecha_cliente"], "despacho"
-    f, tipo = eta_estimada(c, ctx)
-    return iso(f), tipo
+def _fecha_tienda(c, ctx, td, horizonte) -> tuple:
+    """(ETA Ingram, tipo): la misma del correo diario y de la pantalla (application/eta.py)."""
+    return c.get("eta_ingram"), c.get("eta_tipo")
 
 
 def _vieja(ctx, fecha_iso) -> bool:
@@ -164,17 +159,26 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
             sin_equivalente += 1
     avisos = []
     _aviso_fuente(ctx, fuentes, "backlog", "backlog", avisos)
+    hoy = ctx.today.isoformat()
+    if viejos := [f"{n} ({fmt(d(fuentes[k])) if fuentes.get(k) else 'sin cargar'})" for k, n in
+                  (("backlog", "backlog"), ("inventario", "inventario"), ("openorders", "Open Orders"), ("kgb", "KGB"),
+                   ("ceva", "ONHAND CEVA")) if (fuentes.get(k) or "")[:10] < hoy]:
+        avisos.append(f"Archivos que no son de hoy: {', '.join(viejos)}.")
+    if cambiaron := sum(c["pendiente"] and c.get("eta_cambio_at") == hoy for c in casos):
+        avisos.append(f"{cambiaron} líneas cambiaron hoy de ETA Ingram: revise la causa (filtro Alertas → «ETA cambió»).")
     if sin_motivo:
         avisos.append(f"{sin_motivo} líneas sin motivo (la columna Missed Reason sale en blanco)"
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
     if sin_equivalente:
         avisos.append(f"{sin_equivalente} líneas con un motivo que no tiene equivalente en la lista de Apple (Missed Reason en blanco).")
+    if esperan := motivos.sin_evaluar(conn, ctx, casos):
+        avisos.append(esperan)
     if miss:
         avisos.append(f"{miss} posibles Miss por revisar (filtro Motivo → «Posible Miss por revisar»).")
     _avisos_transito(ctx, casos, avisos)
     if sin_eta:
-        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): New ETA Ingram es estimada a "
-                      f"{ctx.settings.get('eta_sin_fecha_dias', '10')} días hábiles.")
+        avisos.append(f"{sin_eta} líneas sin ETA vigente de Apple (no tienen o ya pasó): New ETA Ingram es "
+                      "estimada según la solución.")
     avisos.append("Ingram Status, ETA Delay Reason, Missed Reason y Observations se arman con lo que sabe la herramienta: revíselas "
                   "en el Excel antes de enviarlo a Apple.")
     return cols, filas, avisos
@@ -192,6 +196,7 @@ def _eta_tiendas(conn, ctx, fuentes, desde, hasta):
         situacion = SITUACION[grupo_tienda(c, ctx, td, horizonte)]
         fecha, tipo = _fecha_tienda(c, ctx, td, horizonte)
         tipo = {"despacho": "Despacho estimado", "comprometida": "Despacho estimado", "apple": "ETA estimada (ETA de Apple + plazo)",
+                "transito": "ETA estimada (llegada de la guía o de la compra)",
                 "sin_eta": "ETA estimada (sin ETA vigente de Apple)"}[tipo]
         info = ctx.shipto.get(c.get("ship_to")) or {}
         if not info.get("email"):
@@ -312,7 +317,13 @@ def _despachos(conn, ctx, fuentes, desde, hasta):
             ("Substitution type", "texto"), ("ACM approval", "texto"), ("Customer confirmation", "texto"),
             ("Order date", "fecha"), ("Days to ship", "num"), ("Shipping note", "texto")]
     filas, con_sust = [], 0
+    de_miami = sin_registro = 0
     for c in _casos_periodo(conn, ctx, desde, hasta, "finalizado"):
+        if c.get("finalizado_por") == CIERRE_MIAMI:        # los despachó Miami, no Ingram
+            de_miami += 1
+            continue
+        automatico = c.get("finalizado_por") == CIERRE_AUTO
+        sin_registro += automatico
         prop, sku = c.get("propuesta"), c.get("sku_reemplazo")
         enviada = sku if sku else c.get("assembly")
         if prop in APRUEBA_CLIENTE:
@@ -331,9 +342,14 @@ def _despachos(conn, ctx, fuentes, desde, hasta):
                       "ACM approval": c.get("aprobacion_kam") if prop in APRUEBA_CLIENTE else None,
                       "Customer confirmation": c.get("confirmacion_cliente") or None,
                       "Order date": iso(creado), "Days to ship": (d(c["finalizado"]) - creado).days if creado else None,
-                      "Shipping note": c.get("novedad_despacho")})
+                      "Shipping note": c.get("novedad_despacho") or ("Left the backlog; ship date not recorded by Ingram" if automatico else None)})
     filas.sort(key=lambda r: (r["Ship date"], r["Key_Notif"]))
     avisos = []
+    if sin_registro:
+        avisos.append(f"{sin_registro} despachos los marcó el sistema porque salieron del backlog: la fecha es la del archivo en que ya no "
+                      "aparecieron. Compárelos con las entregas de SAP antes de enviar.")
+    if de_miami:
+        avisos.append(f"{de_miami} casos que despachó Miami no se incluyen.")
     if con_sust:
         avisos.append(f"{con_sust} despachos con sustituto o reemplazo: Apple pide registrarlos (6.1.8).")
     sin_lista = [r for r in filas if r["Substitution type"] == "Substitute"]

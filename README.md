@@ -34,6 +34,7 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 | **Casos** | Todas las líneas del backlog con filtros (solución, tienda, estado, alertas, Super ASP), agrupación y orden. El detalle de cada caso muestra alertas, fechas calculadas, gestión, tránsito (KGB), pedido en Apple (Open Orders), datos de Apple, comentarios o notas, e historial. Permite selección múltiple para aplicar cambios a varios casos. |
 | **Guías** | Casos agrupados por número de guía, con su estado en el KGB. Al registrar la llegada de una guía, todos sus casos quedan recibidos. |
 | **Abastecimiento** | Incluye el porcentaje del KGB que va a Colombia. Por parte: demanda del backlog frente a lo que viene en el KGB, lo pedido en Open Orders, el inventario propio y las compras en Miami. Señala las partes que nadie está trayendo. |
+| **Enviados a Miami** | Casos que despacha Miami: su nota de venta se cancela en SAP y se marca aquí. |
 | **Correos** | Correo diario por cuenta (todas las tiendas de un cliente, con su EDD): HTML, Excel o envío. Plegado queda el correo por tienda. Correo diario por tienda (texto para copiar o borrador `.eml` para Outlook). Identifica cada línea por notificación y número de parte; nunca incluye precios, PO ni datos de otras tiendas. Tiene buscador por tienda, ship-to o correo, y el panel para asociar tiendas con el archivo de tiendas. |
 | **Indicadores** | Aging promedio del backlog y de despacho, fill rate, líneas en riesgo, OH por despachar, espera de la ACM, flujo diario y tiendas. |
 | **Cargas** | Subir los archivos y ver el historial de cargas. Hay plantillas para inventario, precios y tiendas. |
@@ -41,14 +42,18 @@ nube ni se conecta a SAP ni a Apple: los archivos se cargan a mano.
 
 ### Estados del caso
 
-`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución`).
-Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
+`Nuevo` → `En gestión` → `En cotización` → `En autorización` → `Aprobado por ACM` → `Por aprobar cliente` → `Por montar en ALAC` → `Esperando GSX` → `Línea en GSX` → `En tránsito por Miami` → `Recibido` → `Despachado` → `Entregado` (más `Sin solución` y `Nueva solución`).
+De `En autorización` a `Línea en GSX` es el camino de un WUR, Upgrade o FG: el sistema mueve el caso con cada paso registrado (`domain/seguimiento.py`).
+La compra de un FG va aparte, en paralelo (`compra_fg`): sin la compra y sin la línea en GSX no se despacha.
+Si la solución de un caso cambia por otra, queda en `Nueva solución` hasta que alguien la revise. Un caso que ya no aparece en el backlog queda `Despachado` solo
+(«Sistema (salió del backlog)»); si vuelve a aparecer, se reabre donde iba.
+Registrar la recepción lleva a `Recibido` los casos en `Nuevo`, `En gestión`, `Nueva solución`, `Línea en GSX` o `En tránsito por Miami`. Marcar `Despachado` o `Entregado`
 sin fecha de despacho registra la de hoy. El campo **Novedad en despacho** (texto libre, 500 caracteres) guarda los inconvenientes del despacho;
 el caso muestra la etiqueta «Novedad» en la lista. La «Fecha a comunicar» se eliminó: el estado de cada caso se comunica a diario por correo.
 
 ### Avisos
 
-- **Campana "Avisos"** (equipo interno). Muestra las solicitudes de cambio de fecha pendientes (para supervisor y administrador) y las respuestas recientes a las propias.
+- **Campana "Avisos"** (equipo interno). Muestra lo que sigue en los casos que cada persona empezó (`application/notificaciones.py`; los que no tienen responsable los ven atención y supervisor), las solicitudes de cambio de fecha pendientes (para supervisor y administrador) y las respuestas recientes a las propias.
 - **Solicitudes pendientes.** Ya no hay una pestaña aparte: el botón "Revisar y resolver" de la campana abre la lista para aprobar o rechazar (supervisor y administrador).
 
 ---
@@ -64,7 +69,7 @@ muestra lo permitido.
 | Ver guías, abastecimiento, indicadores, compras e inventario propio | Sí | Sí | Sí | Sí | No |
 | Ver precios, valor del backlog y exportar CSV | Sí | Sí | Sí | Sí | No |
 | Reportes del SOW (vista previa y descarga) | Sí | Sí | No | No | No |
-| Cambiar gestión del caso (estado, responsable, novedad, propuesta, aprobación) | Sí | Sí | Sí | No | No |
+| Cambiar gestión del caso (estado, novedad, propuesta, aprobación) | Sí | Sí | Sí | No | No |
 | Registrar recepción y despacho | Sí, y puede corregirlas | Sí, y puede corregirlas | Una sola vez; para cambiar, solicitud | No | No |
 | Aprobar o rechazar solicitudes de cambio de fecha | Sí | Sí | No | No | No |
 | Selección múltiple (cambios en bloque) y deshacer la tanda | Sí | Sí (también las ajenas) | Sí (solo las propias) | No | No |
@@ -160,6 +165,9 @@ con el estado y la fecha que ve la tienda, la solución, las fechas calculadas, 
 **Fechas del caso.**
 - **Llegada:** la primera que exista, en este orden: recepción registrada, OH, EDD de la guía en el KGB y ETA de Apple.
 - **Despacho posible:** el día hábil siguiente a la llegada. Nunca el mismo día, ni fines de semana ni festivos de Colombia, que se calculan solos (Ley Emiliani y Semana Santa).
+- **ETA Ingram:** la que se comunica (pantalla, correos, reporte a Apple y Power BI). Toda línea abierta tiene una, en día hábil y nunca en el pasado. Lo que viene en una guía a Ingram sale el día hábil siguiente a la entrega del KGB; si la guía va a CEVA (Anovo), 3 días hábiles después: **si el KGB nuevo mueve la entrega, la ETA se mueve sola** (adelante o atrás). Las demás quedan fijas: cambian si vencen, si ya son para hoy o mañana y la pieza no está en Ingram, o si una persona cambia la fecha de despacho. Todo cambio guarda la fecha anterior y su causa.
+- **Causas del cambio de ETA (lista corta, sin «Other»)** y su «ETA Delay Reason» en el reporte a Apple: el tránsito movió la entrega y CEVA se demoró en entregar → *Delay Shipping Apple*; la compra se demoró → *Delay Execution Ingram*; Ingram se demoró en despachar → *Delay Shipping Ingram*; aprobación o cotización pendiente → *Delay Customer Confirmation*; sin inventario, en busca de solución → *No Inventory*.
+- **Motivo:** se define una sola vez y nadie lo edita. Un caso sin motivo se vuelve a evaluar en cada carga.
 - **Plazo de alertas:** ETA + 2 días (parámetro). Pasado ese día el caso queda en rojo.
 
 **Indicadores.**
@@ -183,11 +191,17 @@ por defecto es la compra + 2 días hábiles (parámetro).
 1. *Aprobación de la ACM:* un correo con todos los reemplazos por aprobar en el formato Template_Subs (notificación, parte,
    precio stocking, guía, EDD y aging; SKU de reemplazo, precio, diferencia, ETA y aging con el reemplazo). La tabla va
    en el cuerpo y en un Excel adjunto.
-2. *Con la aprobación:* un correo por caso a `alac_upgrades@apple.com` con copia a ALAC Field Service. WUR, Upgrade y
-   cambio de color: asunto `COL - Substitution - fecha - SRO` con las tablas «Pieza original (cancelar)» y «Pieza
-   sustituta» y la línea del KBB y el RMA. FG: asunto `Colombia: Finish Good Product Replacement: <Dispatch>` con la
-   plantilla del CRU; se adjunta a mano la aprobación de Field Services. Necesitan el **Dispatch ID** del caso
-   (reparación en GSX), que se escribe en Gestión o en la pestaña Correos.
+2. *Con la aprobación:* un correo por caso a `alac_upgrades@apple.com` con copia a ALAC Field Service y a la ACM. La
+   herramienta escoge la plantilla según la solución. Necesitan el **Dispatch ID** (reparación en GSX), que se escribe en
+   Gestión o en la pestaña Correos.
+   - WUR, Upgrade y cambio de color: asunto `COL - Substitution - fecha - SRO` (SRO es el número de reparación que empieza
+     por 3), tablas «Pieza Original (CANCELAR)» y «Pieza Sustituta (AGREGAR)» y la línea del KBB y el RMA.
+   - FG: asunto `Colombia: Finish Good Product Replacement: <Dispatch>` con las dos tablas y la plantilla del CRU. Trae
+     lleno lo que se sabe (tienda, Sold to, Ship to, serie, garantía, material, precio, like for like) y la persona escribe
+     el resto. No sale si falta un dato obligatorio. La aprobación de la ACM se adjunta a mano.
+3. *Reembolso de iPhone Duo (V68):* un correo por reparación a `alac_css_escalations@apple.com`, asunto
+   `cliente reparación - Refund Request V68`. Al descargarlo, la línea queda en «Escalados sin PNS» hasta marcarla.
+Los datos del cliente final van solo al borrador: no se guardan en la base ni en la bitácora.
 Todos salen como borradores `.eml` para revisar y enviar desde Outlook.
 
 **Prioridad.** OH primero, luego rojos, luego ámbar y, dentro de cada grupo, lo más cercano al plazo.
@@ -312,6 +326,8 @@ una referencia corta que la pantalla le muestra al usuario. Con esa referencia s
 | Lead time de CEVA Colombia | 2 | Días hábiles desde la compra hasta la llegada |
 | Correo del soporte de Apple | alac_upgrades@apple.com | Recibe los reemplazos aprobados |
 | Copia del correo a Apple | mzomperomonte@apple.com | ALAC Field Service; varios separados por ; |
+| Correo de reembolsos (iPhone Duo) | alac_css_escalations@apple.com | Customer Relations de Apple |
+| Copia del correo de reembolso | jgarnica@apple.com; mlarranaga@apple.com | Varios separados por ; |
 
 ---
 
