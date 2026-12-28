@@ -419,7 +419,12 @@ def _plan(conn, user, keys: list, cambios: dict):
         except GestionError as exc:
             propios.pop("motivo")
             omitidos.append({"key": key, "motivo": str(exc)})
-        diff = _firmar(user, calcular(old, propios))
+        try:
+            diff = _firmar(user, calcular(old, propios))
+        except GestionError as exc:                      # «Aprobado» en un caso que no es WUR, Upgrade ni FG
+            propios.pop("estado", None)
+            omitidos.append({"key": key, "motivo": str(exc)})
+            diff = _firmar(user, calcular(old, propios))
         plan.append({"key": key, "tienda": old["list_name"], "parte": old["assembly"], "diff": diff})
     if sugerido:
         cambios["motivo"] = "el sugerido"

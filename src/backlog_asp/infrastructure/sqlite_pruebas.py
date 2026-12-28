@@ -564,6 +564,7 @@ def init_db(conn) -> None:
         raw.execute("UPDATE cases SET estado=? WHERE estado=?", (ahora, antes))
     esquema.migrar_motivos(raw.execute, datetime.now().isoformat(timespec="seconds"))
     esquema.migrar_finalizados(raw.execute, today().isoformat())
+    esquema.migrar_aprobados(raw.execute)
     esquema.sembrar_soldto(raw.execute, today().isoformat())
     for k, v in catalogos.DEFAULT_SETTINGS.items():
         raw.execute("INSERT OR IGNORE INTO settings([key], value) VALUES(?, ?)", (k, v))

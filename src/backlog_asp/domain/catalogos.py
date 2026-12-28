@@ -37,7 +37,7 @@ SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_day
                     "reserva_vence_dias", "eta_sin_fecha_dias", "cambio_solucion_dias",
                     "recordatorio_acm_dias", "recordatorio_cotizacion_dias", "recordatorio_cliente_dias"}
 
-ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "En tránsito por Miami",
+ESTADOS = ["Nuevo", "En gestión", "En cotización", "En autorización", "Aprobado", "En tránsito por Miami",
            "Recibido", "Despachado", "Entregado", "Sin solución"]
 # Nombres anteriores de los estados: la base los actualiza sola al arrancar (infrastructure/esquema.py).
 ESTADOS_RENOMBRADOS = {"Cotización enviada": "En cotización", "Pendiente aprobación ACM": "En autorización"}
