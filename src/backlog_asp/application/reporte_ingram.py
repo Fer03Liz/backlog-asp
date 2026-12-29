@@ -48,7 +48,7 @@ TITULOS = [c[0] for c in COLUMNAS]
 ESTADOS = ["Quoting", "Waiting Customer Confirmation", "FG in Transit", "Prepare to Ship", "Waiting Intransit AWB",
            "In Transit Miami", "Dispatched"]
 RAZONES_RETRASO = list(dict.fromkeys(razon for razon, _ in CAUSAS_ETA.values()))
-TRANSPORTE, EJECUCION, DESPACHO, CONFIRMACION, SIN_INVENTARIO = RAZONES_RETRASO
+TRANSPORTE, EJECUCION, DESPACHO, PROVEEDOR_FG, CONFIRMACION, SIN_INVENTARIO = RAZONES_RETRASO
 RAZONES_PERDIDA = MOTIVOS          # «Missed Reason»: es el mismo catálogo de motivos del backlog, sin traducción
 # Lo que no sale en el Excel que va a la tienda
 INTERNAS = {"PO_Number", "Comments", "Notes", "ETA Delay Reason", "Missed Reason", "Observations / Action Plan"}
@@ -192,7 +192,7 @@ def fila(c, ctx, td, horizonte, interno=True) -> dict:
     diff = (d(nueva) - eta).days if nueva and eta else None
     aging_ingram = (d(nueva) - creado).days if nueva and creado else None
     definir = c.get("option_jenny") == "To be Defined"
-    soldto = next((x.strip() for x in ctx.settings.get("kgb_cust_ids", "").split(",") if x.strip()), None)
+    soldto = c.get("soldto_apple") or next((x.strip() for x in ctx.settings.get("kgb_cust_ids", "").split(",") if x.strip()), None)
     motivo = c.get("motivo")
     f = {
         "Soldto": soldto, "Notifctn": c.get("notifctn"), "Line_item": c.get("line_item"), "Key_Notif": c["key_notif"],
@@ -231,7 +231,23 @@ def casos_abiertos(conn, ctx, keys=None, ship_tos=None) -> list:
     return casos
 
 
+def filas_y_avisos(conn, ctx, keys=None) -> tuple:
+    """(filas, advertencias) del reporte a Apple. El reparto de stock y tránsito se hace con todas las líneas abiertas; si se
+    piden unas `keys`, se filtran al final: lo que sale de una línea no depende de cuáles se descarguen."""
+    from . import reporte_apple
+    td, horizonte = parametros_tienda(ctx)
+    casos = casos_abiertos(conn, ctx)
+    todas = [fila(c, ctx, td, horizonte) for c in casos]
+    _, avisos = reporte_apple.aplicar(conn, ctx, casos, todas)
+    if keys is not None:
+        pedidas = set(keys)
+        todas = [f for f in todas if f["Key_Notif"] in pedidas]
+    return todas, avisos
+
+
 def filas(conn, ctx, keys=None, ship_tos=None, interno=True) -> list:
+    if interno and ship_tos is None:
+        return filas_y_avisos(conn, ctx, keys)[0]
     td, horizonte = parametros_tienda(ctx)
     return [fila(c, ctx, td, horizonte, interno) for c in casos_abiertos(conn, ctx, keys, ship_tos)]
 

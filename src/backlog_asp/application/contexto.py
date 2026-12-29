@@ -1,4 +1,5 @@
 """Foto de datos para enriquecer los casos, cargada una sola vez por petición (en un solo viaje a la base)."""
+import json
 from collections import Counter, defaultdict
 from datetime import timedelta
 
@@ -30,7 +31,13 @@ _CONSULTAS = [
     ("inv_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='inventario'"),
     ("oo_fecha", "SELECT MAX(file_date) m FROM loads WHERE kind='openorders'"),
     ("oo_pedidas", "SELECT DISTINCT part_norm FROM open_orders WHERE remaining_qty>0"),
-    ("inv", "SELECT part_norm, SUM(cantidad) q, MAX(part) part, MAX(descripcion) descripcion FROM inventario GROUP BY part_norm"),
+    ("inv", """SELECT part_norm, SUM(cantidad) q, MAX(part) part, MAX(descripcion) descripcion FROM inventario
+               WHERE COALESCE(bodega, '')<>COALESCE((SELECT value FROM settings WHERE [key]='bodega_reservas'), '1200') GROUP BY part_norm"""),
+    ("inv_reservas", """SELECT part_norm, SUM(cantidad) q FROM inventario
+                        WHERE bodega=(SELECT value FROM settings WHERE [key]='bodega_reservas') GROUP BY part_norm"""),
+    ("inv_carga", "SELECT TOP 1 summary FROM loads WHERE kind='inventario' ORDER BY file_date DESC, id DESC"),
+    ("zros_sin_salida", """SELECT part_norm, SUM(cantidad) q FROM zros
+                           WHERE entrega IS NOT NULL AND COALESCE(gi, 0)=0 AND rechazo IS NULL GROUP BY part_norm"""),
     ("reservas", "SELECT reserva_sku FROM cases WHERE reserva_sku IS NOT NULL AND source_status='abierto' AND finalizado IS NULL"),
     ("inv_pendientes", """SELECT key_notif, assembly, option_jenny, eta_jenny, created_on, repair_strategy, reserva_sku, tracking
                           FROM cases WHERE source_status='abierto' AND finalizado IS NULL AND fecha_recepcion IS NULL"""),
@@ -164,10 +171,19 @@ class Context:
 
         # Inventario propio repartido entre los casos pendientes
         self.inv_fecha = f["inv_fecha"][0]["m"] if f["inv_fecha"] else None
-        self.inv_por_parte, self.inv_asignado, self.inv_libre = {}, {}, {}
+        self.inv_por_parte, self.inv_asignado, self.inv_libre, self.inv_reservas = {}, {}, {}, {}
+        self.inv_sin_descontar = False
         pendientes = [dict(r) for r in f["inv_pendientes"]]
         if self.inv_fecha:
             self.inv_por_parte = {r["part_norm"]: r["q"] for r in f["inv"]}
+            self.inv_reservas = {r["part_norm"]: r["q"] or 0 for r in f["inv_reservas"]}
+            # SAP sigue contando en «Unrestricted» lo que ya tiene entrega y no tiene salida contable: esas unidades ya no están
+            carga = json.loads((f["inv_carga"][0]["summary"] if f["inv_carga"] else None) or "{}")
+            self.inv_sin_descontar = bool(carga.get("sin_descontar"))
+            if self.inv_sin_descontar:
+                for r in f["zros_sin_salida"]:
+                    if r["part_norm"] in self.inv_por_parte:
+                        self.inv_por_parte[r["part_norm"]] = max(0, self.inv_por_parte[r["part_norm"]] - (r["q"] or 0))
             self.inv_asignado = inventario.asignar(self, pendientes)
             # Lo que queda libre una vez repartido: un caso sin unidad no debe ver como disponible lo que ya es de otro
             tomadas = Counter(x["parte"] for x in self.inv_asignado.values())

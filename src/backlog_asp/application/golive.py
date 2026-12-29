@@ -17,8 +17,8 @@ from .casos_csv import celda
 CONFIRMACION = "ARCHIVAR"
 TABLAS = ("cases", "case_history", "snapshots", "kgb", "kgb_ceva", "guide_arrivals", "emails_log", "open_orders", "open_order_history",
           "inventario", "inventario_history", "ceva_onhand", "miami_purchases", "solicitudes_fecha", "notas_leidas", "lotes",
-          "caso_calculado", "case_locks", "correos_guardados")
-CARGAS_DIARIAS = ("backlog", "kgb", "openorders", "inventario", "ceva")
+          "caso_calculado", "case_locks", "correos_guardados", "zros", "reporte_previo", "seguimiento")
+CARGAS_DIARIAS = ("backlog", "kgb", "openorders", "inventario", "ceva", "zros", "reporteapple", "seguimiento")
 SOLO_COPIA = ("comments", "audit_log", "loads")
 
 

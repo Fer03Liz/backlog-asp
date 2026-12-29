@@ -116,7 +116,7 @@ function pintarFuentes() {
   };
   vaciar($('#fuentes')).append(
     h('span', {}, 'Hoy: ', h('strong', {}, fecha(hoyISO()))),
-    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('CEVA', u.ceva), item('Precios', u.precios), item('Precios FG', u.preciosfg), item('Sustitutos', u.sustitutos), item('Tiendas', u.shipto),
+    item('Backlog', u.backlog), item('KGB', u.kgb), item('Open Orders', u.openorders), item('Inventario', u.inventario), item('CEVA', u.ceva), item('ZROS', u.zros), item('Último reporte a Apple', u.reporteapple), item('Precios', u.precios), item('Precios FG', u.preciosfg), item('Sustitutos', u.sustitutos), item('Tiendas', u.shipto),
     h('span', {}, `Cumplimiento de 1ª ETA: despachado en la primera ETA o antes · Plazo de alertas: ETA + ${S.me.tolerancia} días`),
   );
 }
@@ -2208,7 +2208,10 @@ async function pintarCargas() {
     tarjeta('kgb', 'KGB diario', 'Tránsito de Apple. Se filtra al cliente configurado y reemplaza al KGB anterior. El cruce se hace por número de guía.', true),
     tarjeta('openorders', 'Open Orders diario', 'Reporte Colombia-Open Orders de Apple: lo pedido que todavía no sale. Reemplaza al anterior y guarda la foto del día. Cárguelo en orden de fecha.', true),
     tarjeta('ceva', 'ONHAND de CEVA Colombia', 'Lo que CEVA Colombia nos puede vender (archivo ONHANDCEVA: SKU y ONHAND-REAL, o Qty On Hand y Qty Allocated). No es inventario propio: el tablero avisa qué casos, o sus sustitutos oficiales, puede surtir CEVA. Reemplaza al anterior.', true),
-    tarjeta('inventario', 'Inventario propio', 'Nuestro inventario en bodega (on hand). Acepta columnas como Parte o Material, y Cantidad, Libre utilización u On hand; la bodega es opcional. Reemplaza al anterior y guarda la foto del día.', true, true),
+    tarjeta('inventario', 'Inventario propio', 'Nuestro inventario en bodega (on hand). Acepta columnas como Parte o Material, y Cantidad, Libre utilización u On hand; la bodega es opcional. También el informe de SAP con número de material, si ya se cargaron el ZROS y el TSL. Reemplaza al anterior y guarda la foto del día.', true, true),
+    tarjeta('zros', 'ZROS de SAP', 'Consolidado de órdenes de venta de SAP. Solo lo que tiene entrega aquí sale como Dispatched, y del inventario se descuenta lo que ya se entregó sin salida contable. Cárguelo antes que el inventario. Reemplaza al anterior.', true),
+    tarjeta('seguimiento', 'Seguimiento de backlog', 'El Excel SEGUIMIENTO BACKLOG: proveedor de cada Finished Good, compras a CEVA, WUR y Upgrade. Reemplaza al anterior.', true),
+    tarjeta('reporteapple', 'Último reporte a Apple', 'El Backlog_Ingram que se le envió a Apple, ya corregido. Es la base del siguiente: conserva el motivo, la solución y la ETA. Los casos abiertos toman ese motivo y esa ETA, que también es la que ven las tiendas.', true),
     tarjeta('precios', 'Precios', 'Archivo de precios en COP (tabla dinámica "Average of Precio" o columnas Precio de inventario e intercambio). Cada caso se valora a stocking.', false, true),
     tarjeta('preciosfg', 'Precios de Finished Good', 'Lista de precios de Apple (PriceList .xlsx: Part Number, Descripción, DAC Ex VAT y LoB). En cada caso sugiere los VPN del equipo del cliente para cotizar. Reemplaza a la anterior.', false),
     tarjeta('sustitutos', 'Sustitutos oficiales', 'Listado oficial de sustitutos de Apple (.xlsx). Toma R1 y R2 de cada parte; ignora las filas marcadas para borrar y las R0. Reemplaza al listado anterior.', false),
@@ -2239,8 +2242,11 @@ function resumenCarga(kind, r) {
     + (r.revisar && r.revisar.length ? ` ATENCIÓN: ${r.revisar.length} casos que ya se habían cerrado o finalizado volvieron a llegar (no salieron del backlog) y hay que revisarlos: ${r.reabiertas} reabiertos y ${r.finalizadas_siguen || 0} finalizados que Apple sigue listando. Filtre por Alertas.` : '');
   if (kind === 'kgb') return `KGB del ${fecha(r.fecha)}: ${r.filas_cliente} de ${r.filas_archivo} filas del cliente, ${r.guias} guías. Va a Colombia el ${pct1(r.pct_filas_co)} de las líneas${r.pct_filas_co_ant !== undefined && r.pct_filas_co_ant !== null ? ` (${pts1(Math.round((r.pct_filas_co - r.pct_filas_co_ant) * 10) / 10)} frente al ${fecha(r.fecha_ant)})` : ''}.`;
   if (kind === 'ceva') return `ONHAND de CEVA del ${fecha(r.fecha)}: ${r.unidades} unidades disponibles de ${r.partes} partes.`;
-  if (kind === 'inventario') return `Inventario del ${fecha(r.fecha)}: ${r.unidades} unidades de ${r.partes} partes (${r.filas} filas). Columnas usadas: ${Object.values(r.columnas).join(', ')}.`;
+  if (kind === 'inventario') return `Inventario del ${fecha(r.fecha)}: ${r.unidades} unidades de ${r.partes} partes (${r.filas} filas). Columnas usadas: ${Object.values(r.columnas).join(', ')}.${r.sin_parte ? ` ${r.sin_parte} filas no se cargaron: su número de SAP no está en el ZROS ni en el TSL.` : ''}`;
   if (kind === 'openorders') return `Open Orders del ${fecha(r.fecha)}: ${r.lineas} líneas de ${r.ordenes} órdenes (${r.unidades} unid.), ${r.nuevas} nuevas, ${r.salieron} salieron, ${r.sin_fecha} sin fecha de salida.${r.columnas_nuevas.length ? ` ATENCIÓN, columnas nuevas en el archivo: ${r.columnas_nuevas.join(', ')}.` : ''}`;
+  if (kind === 'zros') return `ZROS del ${fecha(r.fecha)}: ${r.lineas} líneas, ${r.con_entrega} con entrega (última: ${fecha(r.ultima_entrega)}). ${r.sin_salida} entregas no tienen salida contable: se descuentan del inventario.`;
+  if (kind === 'seguimiento') return `Seguimiento del ${fecha(r.fecha)}: ${r.fg} FG, ${r.ceva} casos de CEVA, ${r.wur} WUR y ${r.upgrade} Upgrade.`;
+  if (kind === 'reporteapple') return `Reporte a Apple del ${fecha(r.fecha)}: ${r.lineas} líneas. ${r.motivos} casos tomaron el motivo enviado y ${r.etas}, la ETA.`;
   if (kind === 'precios') return `${r.partes} partes con precio, ${r.con_exchange} con precio exchange.`;
   if (kind === 'preciosfg') return `Precios FG del ${fecha(r.fecha)}: ${r.referencias} referencias, ${r.equipos} son equipos.`;
   if (kind === 'tsl') return `TSL: ${r.partes} partes, ${r.con_nivel} con nivel mayor que cero.`;
@@ -2299,6 +2305,10 @@ async function pintarAdmin() {
     oh_max_days: 'Días hábiles máximos de un OH sin despachar',
     cambio_solucion_dias: 'En tránsito: edad máxima en días hábiles antes de pedir otra solución (0 = no avisar)',
     recepcion_hasta: 'Último día de recepción en bodega (AAAA-MM-DD; vacío = sin cierre)',
+    iwm_caido: 'Reporte a Apple: IWM caído (1 = lo que tiene stock sale como system issue; 0 = normal)',
+    eta_desde: 'Reporte a Apple: primera ETA que se propone (AAAA-MM-DD; vacío = sin mínimo)',
+    eta_definir_dias: 'Reporte a Apple: días hábiles de ETA para las líneas sin solución (To be defined)',
+    bodega_reservas: 'Bodega de SAP con los reemplazos reservados',
     oo_transit_days: 'Open Orders: días de Apple a Colombia después de la salida (Recovery ETA)',
     miami_lead_days: 'Miami: días desde la compra hasta la llegada (por defecto)',
     ceva_lead_days: 'CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)',

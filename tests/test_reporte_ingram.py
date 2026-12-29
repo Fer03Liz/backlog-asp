@@ -94,7 +94,7 @@ def test_razon_del_retraso_es_una_lista_corta_y_sin_other():
     r = lambda c, estado="Prepare to Ship", nueva="2026-12-21", inicial="2026-12-18": reporte_ingram.razon_retraso(
         {"alerts": [], **c}, estado, nueva, inicial)
     assert reporte_ingram.RAZONES_RETRASO == ["Delay Shipping Apple", "Delay Execution Ingram", "Delay Shipping Ingram",
-                                              "Delay Customer Confirmation", "No Inventory"]
+                                              "Delay Supplier FGs", "Delay Customer Confirmation", "No Inventory"]
     assert not {"Other", "New Line in Progress", "Purchasing AC", "In Transit to Miami"} & set(reporte_ingram.ESTADOS)
     assert r({}, nueva="2026-12-18") is None and r({}, nueva="2026-12-17") is None and r({}, "Dispatched") is None
     assert r({"aprobacion_cliente": "FG"}, "Quoting") == "Delay Customer Confirmation"

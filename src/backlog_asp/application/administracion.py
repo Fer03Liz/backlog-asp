@@ -23,13 +23,13 @@ def guardar_parametros(conn, user, valores: dict) -> None:
             raise ErrorNegocio(f"Parámetro desconocido: {k}", 422)
         if k in SETTINGS_ENTEROS and not (v.isdigit() and 0 <= int(v) <= 30):
             raise ErrorNegocio(f"{k} debe ser un número entre 0 y 30.", 422)
-        if k == "recepcion_hasta" and v.strip():
+        if k in ("recepcion_hasta", "eta_desde") and v.strip():
             try:
                 date.fromisoformat(v.strip())
             except ValueError:
-                raise ErrorNegocio("La fecha límite de recepción debe ser AAAA-MM-DD o quedar vacía.", 422)
-        if k == "fr_tolerance_business" and v not in ("0", "1"):
-            raise ErrorNegocio("fr_tolerance_business debe ser 0 o 1.", 422)
+                raise ErrorNegocio("La fecha debe ser AAAA-MM-DD o quedar vacía.", 422)
+        if k in ("fr_tolerance_business", "iwm_caido") and v not in ("0", "1"):
+            raise ErrorNegocio(f"{k} debe ser 0 o 1.", 422)
         if len(v) > 500:
             raise ErrorNegocio(f"{k} es demasiado largo.", 422)
     old = get_settings(conn)

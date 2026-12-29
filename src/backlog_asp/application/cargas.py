@@ -89,6 +89,7 @@ def load_backlog(conn, data: bytes, name: str, fecha: str | None, user) -> dict:
             "warranty": to_str(r["Warranty_coverage"]), "report_date": to_date(r["Report_date"]),
             "product_family": to_str(r.get("Product Family")), "repair_strategy": to_str(r["Repair Strategy"]),
             "product_description": to_str(r.get("Product Description")),
+            **({"soldto_apple": to_str(r["Soldto"])} if "Soldto" in df.columns and not _empty(r["Soldto"]) else {}),
             "option_jenny": to_str(r["Option"]), "eta_jenny": to_date(r["Initial ETA Resolution"]),
             "comments_jenny": comments, "notes_jenny": notes,
             # La guía activa es la que la ACM escribe en Comments; la de Notes es la guía retrasada original.
@@ -314,8 +315,14 @@ def load_tsl(conn, data: bytes, name: str, user) -> dict:
         niveles[parte] = max(niveles.get(parte, 0), to_num(valor) or 0)
     if not niveles:
         raise LoadError("El TSL no tiene partes.")
+    try:
+        sap = {p: m for p, m in _parte_y_valor(data, name, "TSL", ("mpn", "part number", "parte"), ("sap primary apple", "sap", "material"))}
+    except LoadError:                      # un TSL sin el número de SAP también sirve
+        sap = {}
     stats = {"partes": len(niveles), "con_nivel": sum(1 for v in niveles.values() if v > 0)}
-    return _guardar_por_parte(conn, "tsl", "nivel", niveles, data, name, user, stats)
+    out = _guardar_por_parte(conn, "tsl", "nivel", niveles, data, name, user, stats)
+    conn.executemany("UPDATE tsl SET material=? WHERE part=?", [((to_str(m) or "").lstrip("0") or None, p) for p, m in sap.items()])
+    return out
 
 
 def load_abcno(conn, data: bytes, name: str, user) -> dict:

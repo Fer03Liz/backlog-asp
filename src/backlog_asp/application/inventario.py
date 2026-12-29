@@ -53,7 +53,7 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
     file_date = fecha or fecha_archivo(name, today()) or today().isoformat()
     check_order(conn, "inventario", file_date, file_hash)
     raw = read_raw(data, name)
-    fila, cols = None, None
+    fila, cols, materiales = None, None, None
     for i in range(min(10, len(raw))):
         headers = [_norm(v) for v in raw.iloc[i].tolist()]
         p, q = _col(headers, COL_PARTE), _col(headers, COL_CANT)
@@ -61,9 +61,13 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
         if ("onhand-real" in headers and "receiving process" not in headers) or ("qty on hand" in headers and "qty allocated" in headers):
             raise LoadError("Este archivo es el ONHAND de CEVA (inventario disponible para comprar), no el inventario propio. "
                             "Cargue el BOH de SAP (CO_ASP_BOH).")
-        if p is None and "external long material number" in headers:
-            raise LoadError("Este informe de SAP trae el número de material interno, no el número de parte (MPN): no se puede cruzar con "
-                            "el backlog. Descargue el informe con «Manufacturer Part Number» y «Available Quantity».")
+        if p is None and "external long material number" in headers and q is not None:
+            # Informe con el número interno de SAP: se traduce a la parte con el ZROS y el TSL, que traen los dos
+            materiales = {r["material"]: r["part"] for r in conn.execute("SELECT material, part FROM tsl WHERE material IS NOT NULL UNION SELECT material, part FROM zros WHERE material IS NOT NULL")}
+            if not materiales:
+                raise LoadError("Este informe de SAP trae el número de material interno, no el número de parte (MPN). Cargue primero el "
+                                "consolidado ZROS o el TSL (traen los dos números) o descargue el informe con «Manufacturer Part Number».")
+            p = headers.index("external long material number")
         if p is not None and q is not None:
             fila, cols = i, {"parte": p, "cantidad": q, "bodega": _col(headers, COL_BODEGA), "desc": _col(headers, COL_DESC)}
             nombres = [str(v).replace("\n", " ").strip() for v in raw.iloc[i].tolist()]
@@ -72,12 +76,17 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
         raise LoadError("No encontré las columnas de parte y cantidad. Use encabezados como 'Parte' y 'Cantidad' "
                         "(o Material / Libre utilización, Part Number / On hand). Puede descargar la plantilla.")
     total = defaultdict(float)
-    filas, desc = [], {}
+    filas, desc, sin_parte = [], {}, 0
     for row in raw.iloc[fila + 1:].itertuples(index=False):
         part = (to_str(row[cols["parte"]]) or "").upper()
         qty = to_num(row[cols["cantidad"]])
         if not part or qty is None or qty <= 0 or not re.search(r"\d", part):
             continue
+        if materiales is not None:
+            part = materiales.get(part.lstrip("0"))
+            if not part:
+                sin_parte += 1
+                continue
         bodega = to_str(row[cols["bodega"]]) if cols["bodega"] is not None else None
         ds = to_str(row[cols["desc"]]) if cols["desc"] is not None else None
         filas.append((part, norm_part(part), qty, bodega, ds, file_date))
@@ -92,8 +101,10 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
     conn.executemany("INSERT INTO inventario_history(file_date, part_norm, cantidad) VALUES(?,?,?)",
                      [(file_date, p, q) for p, q in total.items()])
     usadas = {k: nombres[v] for k, v in cols.items() if v is not None}
+    # «Available Quantity» ya descuenta lo comprometido; «Unrestricted» no, y hay que restarle las entregas sin salida contable
+    sin_descontar = _norm(usadas["cantidad"]).startswith(("unrestr", "libre util"))
     stats = {"filas": len(filas), "partes": len(total), "unidades": int(sum(total.values())),
-             "bodegas": len({f[3] for f in filas if f[3]}), "columnas": usadas}
+             "bodegas": len({f[3] for f in filas if f[3]}), "columnas": usadas, "sin_descontar": sin_descontar, "sin_parte": sin_parte}
     register_load(conn, "inventario", name, file_hash, file_date, user, len(filas), stats)
     audit(conn, user, "load_inventario", name, {"fecha": file_date, **stats})
     return {"fecha": file_date, **stats}
@@ -102,12 +113,13 @@ def load_inventario(conn, data: bytes, name: str, fecha, user) -> dict:
 # ---------------------------------------------------------------- asignación y resumen
 def asignar(ctx, pendientes: list) -> dict:
     """Reparte el inventario entre los casos pendientes por prioridad. Devuelve {key_notif: {parte, via}}."""
-    libre = dict(ctx.inv_por_parte)
+    libre, reservas = dict(ctx.inv_por_parte), dict(ctx.inv_reservas)      # reservas: bodega de reemplazos (1200)
     asignado = {}
     for c in [c for c in pendientes if c.get("reserva_sku")]:     # lo reservado para un reemplazo no se reparte a otros
         n = norm_part(c["reserva_sku"])
-        if libre.get(n, 0) >= 1:
-            libre[n] -= 1
+        origen = reservas if reservas.get(n, 0) >= 1 else libre
+        if origen.get(n, 0) >= 1:
+            origen[n] -= 1
             asignado[c["key_notif"]] = {"parte": n, "via": "reserva"}
     pendientes = [c for c in pendientes if c["key_notif"] not in asignado]
     pendientes.sort(key=lambda c: (c["option_jenny"] != "OH", (c["repair_strategy"] or "").upper() != "Z8.2",
