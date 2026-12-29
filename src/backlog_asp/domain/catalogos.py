@@ -15,6 +15,11 @@ DEFAULT_SETTINGS = {
     "ceva_lead_days": "2",             # CEVA Colombia: días hábiles desde la compra hasta la llegada (por defecto)
     "ceva_cust_ids": "460241",         # clientes del KGB que son de CEVA (Anovo Colombia): lo que les llega hay que comprárselo a CEVA
     "reserva_vence_dias": "15",        # días calendario tras los que una reserva sin aprobación de la ACM se libera sola
+    # Reporte a Apple (application/reporte_apple.py)
+    "iwm_caido": "1",                  # 1 = IWM caído: lo que tiene stock y no se despachó sale como «system issue»
+    "eta_desde": "2027-01-05",         # primera ETA que se propone mientras no haya despachos normales (vacío = sin mínimo)
+    "eta_definir_dias": "15",          # líneas sin solución («To be defined»): ETA a N días hábiles
+    "bodega_reservas": "1200",         # bodega de SAP con los reemplazos reservados: no se reparte a otros casos
     "eta_sin_fecha_dias": "10",        # cuando Apple no da ETA, la fecha estimada son N días hábiles desde hoy
     "miss_usuarios": "",               # usuarios (además del admin) que pueden clasificar un Posible Miss como «No inventory», separados por ;
     "acm_envio_automatico": "0",       # 1 = el sistema envía solo el correo a la ACM (requiere que TI habilite el envío)
@@ -38,7 +43,7 @@ DEFAULT_SETTINGS = {
 }
 SETTINGS_ENTEROS = {"fr_tolerance_days", "despachado_grace_days", "kam_alert_days", "oh_max_days",
                     "email_transit_days", "oo_transit_days", "miami_lead_days", "ceva_lead_days", "precios_caida_max_pct",
-                    "reserva_vence_dias", "eta_sin_fecha_dias", "cambio_solucion_dias",
+                    "reserva_vence_dias", "eta_sin_fecha_dias", "eta_definir_dias", "cambio_solucion_dias",
                     "recordatorio_acm_dias", "recordatorio_cotizacion_dias", "recordatorio_cliente_dias", "recordatorio_gsx_dias"}
 
 # Camino de un WUR, Upgrade o FG (27-dic-2026). El sistema lo mueve solo con cada paso que se registra (domain/seguimiento.py).
@@ -83,6 +88,7 @@ CAUSAS_ETA = {
     "CEVA se demoró en entregar": ("Delay Shipping Apple", "CEVA delivery delay"),
     "La compra se demoró": ("Delay Execution Ingram", "late purchase"),
     "Ingram se demoró en despachar": ("Delay Shipping Ingram", "Ingram dispatch delayed"),
+    "El proveedor del FG no ha entregado": ("Delay Supplier FGs", "FG supplier has not delivered"),
     "Aprobación o cotización pendiente": ("Delay Customer Confirmation", "approval pending (ALAC, ACM or customer)"),
     "Sin inventario, en busca de solución": ("No Inventory", "no inventory; solution being defined"),
 }

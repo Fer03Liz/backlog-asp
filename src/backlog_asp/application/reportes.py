@@ -143,7 +143,7 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
     """Daily Backlog en la plantilla «Ingram Update Template» de Apple (34 columnas, application/reporte_ingram.py)."""
     from . import reporte_ingram
     cols = [(t, tipo) for t, tipo, _, _ in reporte_ingram.COLUMNAS]
-    filas = reporte_ingram.filas(conn, ctx)
+    filas, del_reporte = reporte_ingram.filas_y_avisos(conn, ctx)
     sin_motivo, sugeridos, sin_eta, miss, sin_equivalente = 0, 0, 0, 0, 0
     td, horizonte = parametros_tienda(ctx)
     casos = contexto.load_cases(conn, ctx)
@@ -162,11 +162,12 @@ def _backlog(conn, ctx, fuentes, desde, hasta):
     hoy = ctx.today.isoformat()
     if viejos := [f"{n} ({fmt(d(fuentes[k])) if fuentes.get(k) else 'sin cargar'})" for k, n in
                   (("backlog", "backlog"), ("inventario", "inventario"), ("openorders", "Open Orders"), ("kgb", "KGB"),
-                   ("ceva", "ONHAND CEVA")) if (fuentes.get(k) or "")[:10] < hoy]:
+                   ("ceva", "ONHAND CEVA"), ("zros", "ZROS"), ("seguimiento", "seguimiento")) if (fuentes.get(k) or "")[:10] < hoy]:
         avisos.append(f"Archivos que no son de hoy: {', '.join(viejos)}.")
     if cambiaron := sum(c["pendiente"] and c.get("eta_cambio_at") == hoy for c in casos):
         avisos.append(f"{cambiaron} líneas cambiaron hoy de ETA Ingram: revise la causa (filtro Alertas → «ETA cambió»).")
-    if sin_motivo:
+    avisos += del_reporte
+    if sin_motivo := sum(1 for f in filas if not f["Missed Reason"]):
         avisos.append(f"{sin_motivo} líneas sin motivo (la columna Missed Reason sale en blanco)"
                       + (f"; {sugeridos} tienen un motivo sugerido por confirmar." if sugeridos else "."))
     if sin_equivalente:

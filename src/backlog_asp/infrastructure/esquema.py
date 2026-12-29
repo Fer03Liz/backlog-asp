@@ -79,6 +79,13 @@ TABLAS = {
     "inventario_history": f"file_date {D} NOT NULL, part_norm {K} NOT NULL, cantidad {N}, PRIMARY KEY(file_date, part_norm)",
     # Lista de precios de Finished Good (VPN comerciales), para cotizar.
     "fg_precios": f"part {K} PRIMARY KEY, descripcion {T}, precio {N}, lob {T}, file_date {D}",
+    # Órdenes de venta de SAP (consolidado ZROS): qué tiene entrega y qué unidades siguen contadas en el on hand.
+    "zros": f"""orden {K} NOT NULL, item {K} NOT NULL, notif {K}, material {K}, part {K}, part_norm {K}, cantidad {N},
+        rechazo {T}, entrega {K}, entrega_fecha {D}, gi {N}, tienda {T}, file_date {D}""",
+    # Último reporte que se envió a Apple (Backlog_Ingram_AAAA_MM_DD): es la base del siguiente.
+    "reporte_previo": f"""key_notif {K} PRIMARY KEY, soldto {T}, estado {T}, eta {D}, razon {T}, motivo {T}, observacion {TX}, file_date {D}""",
+    # Archivo SEGUIMIENTO BACKLOG: proveedor de cada FG, compras a CEVA y reemplazos (WUR y Upgrade).
+    "seguimiento": f"tipo {K} NOT NULL, caso {K} NOT NULL, part {K}, proveedor {T}, estado {T}, file_date {D}",
     # ONHAND de CEVA Colombia: lo que CEVA tiene disponible para vendernos (no es inventario propio).
     "ceva_onhand": f"part {T}, part_norm {K}, disponible {N}, en_mano {N}, asignado {N}, descripcion {T}, file_date {D}",
     "miami_purchases": f"""id INT IDENTITY(1,1) PRIMARY KEY, key_notif {K} NOT NULL, part {T}, part_norm {K},
@@ -131,6 +138,7 @@ INDICES = [
     ("idx_oo_part", "open_orders", "part_norm"), ("idx_ooh_part", "open_order_history", "part_norm"),
     ("idx_inv_part", "inventario", "part_norm"), ("idx_ceva_part", "ceva_onhand", "part_norm"), ("idx_miami_key", "miami_purchases", "key_notif"),
     ("idx_miami_part", "miami_purchases", "part_norm"), ("idx_solicitudes_key", "solicitudes_fecha", "key_notif"),
+    ("idx_zros_notif", "zros", "notif"), ("idx_zros_part", "zros", "part_norm"), ("idx_seguimiento_caso", "seguimiento", "caso"),
     ("idx_sessions_user", "sessions", "user_id"), ("idx_loads_kind", "loads", "kind, file_date"),
 ]
 
@@ -174,6 +182,8 @@ MIGRACIONES: list = [
     ("cases", "eta_detalle", "NVARCHAR(500)"), ("cases", "eta_cambio_at", D),
     ("cases", "eta_manual", "INT"),                       # 1 = la fecha la puso una persona
     ("cases", "eta_edd", D),                              # entrega del tránsito (EDD del KGB) con la que se calculó la ETA Ingram
+    ("cases", "soldto_apple", "NVARCHAR(40)"),            # Soldto que trae Apple en su archivo (no se cambia)
+    ("tsl", "material", K),                               # número de SAP de la parte (para leer el informe de inventario de SAP)
     ("solicitudes_fecha", "causa", "NVARCHAR(80)"),       # causa del cambio de ETA que se pide
     ("soldto", "sin_casos", "INT"),                       # 1 = no debe haber tiendas con casos abiertos en este soldto (PowerMac)
 ]

@@ -20,7 +20,7 @@ TABLAS = ("users", "sessions", "settings", "loads", "cases", "case_history", "sn
           "kgb", "kgb_ceva", "prices", "parts", "sustitutos", "shipto", "guide_arrivals", "holidays_extra", "emails_log", "open_orders",
           "open_order_history", "inventario", "inventario_history", "ceva_onhand", "miami_purchases", "shipto_alias", "soldto", "shipto_soldto",
           "user_shipto", "solicitudes_fecha", "notas_leidas", "lotes", "caso_calculado", "contactos", "case_locks",
-          "correos_guardados", "tsl", "abcno", "fg_precios")
+          "correos_guardados", "tsl", "abcno", "fg_precios", "zros", "reporte_previo", "seguimiento")
 _RX_TABLA = re.compile(r"\b(FROM|JOIN|INTO|UPDATE)\s+(" + "|".join(TABLAS) + r")\b", re.I)
 LOTE_MAX = 400                     # sentencias por viaje en las escrituras acumuladas
 

@@ -31,6 +31,9 @@ CARGAS = {                                              # quién carga cada arch
     "shipto": ("admin", "supervisor", "atencion"),
     "tsl": ("admin", "supervisor", "comprador"),
     "abcno": ("admin", "supervisor", "comprador"),
+    "zros": ("admin", "supervisor", "comprador"),
+    "reporteapple": ("admin", "supervisor"),
+    "seguimiento": ("admin", "supervisor", "comprador"),
 }
 LOGISTICA = ("admin", "supervisor", "logistica")        # confirmar reservas hechas en IWM
 PRECIOS = ("admin", "supervisor", "comprador", "atencion")                 # precios, valor del backlog y exportación
